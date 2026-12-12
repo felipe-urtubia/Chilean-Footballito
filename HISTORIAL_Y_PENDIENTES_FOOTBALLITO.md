@@ -9802,3 +9802,4157 @@ Estas lineas no tenian equivalente textual en el TODO mas reciente. Se preservan
 > Original L6299: Después de cada modificación se ejecuta:
 > Original L6301: ```bash
 > Original L6302: cmake --build out/build -- -j1
+
+
+---
+
+## Continuacion documentada del desarrollo - 2026-10-13 al 2026-10-15
+
+### Alcance y continuidad del historial
+
+Esta ampliacion registra los avances posteriores al historial consolidado del 13 de octubre de 2026 y las comprobaciones realizadas hasta el Paso 1109.
+
+Se conserva integralmente el historial anterior: inicio del proyecto, desarrollo del simulador, divisiones, planteles, carrera, interfaz, Match Center, editores tacticos, convocatorias, releases, correcciones visuales y auditorias de Git.
+
+No se reproducen los apartados anteriores porque ya forman parte de este mismo documento. Las correcciones de la barra inferior y del clipping del scroll posteriores a v0.1.2.2-alpha permanecen registradas en sus secciones originales.
+
+Esta ampliacion distingue implementaciones aprobadas, comprobaciones, intentos revertidos y pendientes. Las modificaciones funcionales posteriores al ultimo commit siguen en el directorio de trabajo hasta que sean confirmadas expresamente.
+
+### 1. Objetivos mensuales y directiva - 2026-10-13
+
+- [x] Corregida la evaluacion de objetivos sugeridos de rotacion y recuperacion.
+- [x] Corregida la interpretacion del objetivo de evitar el descenso y su zona de riesgo.
+- [x] Conservada la compatibilidad con objetivos antiguos en partidas guardadas.
+- [x] Incorporadas comprobaciones de progreso, cumplimiento e incumplimiento.
+- [x] Centralizada la logica de objetivos mensuales y adopcion de sugerencias.
+- [x] Incorporada la persistencia de identificadores estables de objetivos.
+- [x] Verificada la compilacion y las pruebas de esta etapa.
+
+Commits existentes en main:
+- f268562: corregir objetivos mensuales de directiva y compatibilidad de guardados.
+- d22d652: centralizar objetivos mensuales y adopcion de sugerencias.
+- 4f76856: persistir identificadores estables de objetivos mensuales.
+
+Los detalles de condiciones, compatibilidad y arquitectura permanecen en el bloque consolidado original del documento.
+
+### 2. Calendario y avance diario - 2026-10-14 y 2026-10-15
+
+- Se trabajo en el modelo de fechas reales mediante career/calendar_date.h.
+- Se incorporo la logica auxiliar de fechas de partidos de liga mediante career/league_fixture_dates.h.
+- Se revisaron currentDate y currentDay en el estado de carrera.
+- Se conecto el avance diario con el calendario y el procesamiento de la semana.
+- Se reviso la distincion entre dias de calendario y jornadas de liga.
+- Se implementaron condiciones para identificar si corresponde disputar el partido del equipo dirigido en la fecha actual.
+- La ruta del domingo y de la jornada semanal se trato separadamente del avance de dias ordinarios.
+- Se reviso la inicializacion de fechas en carreras nuevas y la compatibilidad de guardados.
+- Se conecto el proceso de simulacion grafico con la deteccion de la fecha de partido.
+- La interfaz muestra mensajes distintos al avanzar un dia y al disputar un encuentro.
+- Se reviso el modelo grafico de calendario y la presentacion de fechas de partidos.
+- Se incluyeron pruebas de regresion durante las etapas de implementacion.
+- Los archivos de fechas auxiliares seguian sin seguimiento en Git al cierre del Paso 1107; no deben eliminarse ni ignorarse accidentalmente.
+
+### 3. Partidos con planteles incompletos - Paso 1069 y revisiones posteriores
+
+- [x] Revisada la posibilidad de simular encuentros con menos de siete jugadores disponibles.
+- [x] Incorporado el tratamiento de resultados administrativos cuando un equipo no alcanza el minimo reglamentario utilizado por el simulador.
+- [x] Revisadas las rutas de simulacion normal e interactiva para evitar disputar encuentros que no pueden celebrarse.
+- [x] Incluida la doble incomparecencia como escenario diferenciado.
+- [x] Verificadas las condiciones de resultado, estadisticas y ausencia de fases ficticias en encuentros no disputados.
+- [x] Incorporadas pruebas de regresion para los escenarios administrativos.
+
+### 4. Informes administrativos y Match Center - Paso 1074
+
+- [x] Revisados los informes de partidos resueltos administrativamente.
+- [x] Corregida la presentacion del resumen del Match Center para esos encuentros.
+- [x] Incorporadas comprobaciones sobre los datos reportados y los partidos no disputados.
+- [x] Ejecutadas pruebas de regresion y compilacion de FootballManager.
+
+### 5. Copa y doble incomparecencia - Paso 1076
+
+- [x] Corregido el tratamiento de la doble incomparecencia en la Copa.
+- [x] Incorporada la eliminacion de ambos equipos cuando corresponde.
+- [x] Contemplado el caso de finalizacion de la competicion sin campeon.
+- [x] Verificados los escenarios mediante pruebas y compilacion.
+
+### 6. Integracion de dificultad en la IA - Pasos 1079, 1081 y 1082
+
+- [x] Revisado el recorrido entre configuracion, controlador, contexto de carrera y motor de simulacion.
+- [x] Incorporada GameDifficulty al contexto de ejecucion de carrera.
+- [x] Conectada la dificultad de consola con el contexto de IA.
+- [x] Conectada la dificultad de la interfaz grafica con el contexto de ejecucion del proceso de simulacion.
+- [x] Mantenidos los cuatro niveles: Accesible, Normal, Desafiante y Realista.
+- [x] Modificada la seleccion de tacticas previas del rival cuando enfrenta al usuario.
+- [x] Accesible reduce la exigencia inicial de presion y ritmo.
+- [x] Normal conserva la politica tactica original.
+- [x] Desafiante incorpora respuestas de presion y transicion sujetas a condiciones fisicas y tacticas.
+- [x] Realista administra el esfuerzo y adapta respuestas al estado fisico y rival.
+- [x] Protegidos los encuentros CPU contra CPU frente a cambios de dificultad exclusivos del usuario.
+- [x] Incorporada la prueba ai_difficulty_tactics.
+- [x] Verificadas pruebas y compilacion.
+
+### 7. Investigacion de sustituciones y regresiones - Pasos 1086 a 1094
+
+Durante los primeros intentos de adaptar las sustituciones de la IA a la dificultad se detectaron problemas que exigieron revisar el planteamiento.
+
+- Se encontraron riesgos de reingreso de futbolistas sustituidos relacionados con la gestion del banquillo.
+- Se detectaron regresiones en background_division_regression cuando cambios del motor alteraban el consumo compartido de numeros aleatorios.
+- El motor automatico y los encuentros de divisiones de fondo debian mantener la misma secuencia y comportamiento historico.
+- Los intentos que no superaron las verificaciones fueron revertidos, en lugar de conservar cambios defectuosos.
+- Se decidio limitar el nuevo tratamiento del banquillo y de la dificultad de sustituciones a los encuentros interactivos.
+- Se mantuvieron las firmas y los valores predeterminados compatibles con llamadas anteriores cuando fue necesario.
+- No se consideran entregadas las implementaciones fallidas; se documentan como parte del proceso de diagnostico.
+
+### 8. Banquillo fijo de partidos interactivos - Paso 1097
+
+- [x] Incorporado un banquillo de partido estable en la ruta interactiva.
+- [x] Evitado reutilizar como suplentes a jugadores que ya participaron y salieron.
+- [x] Separada la gestion del banquillo interactivo de la politica original de los partidos automaticos.
+- [x] Revisadas las funciones relacionadas con los participantes, titulares y reemplazos.
+- [x] Incorporada la prueba ai_fixed_match_bench.
+- [x] Aprobada background_division_regression.
+- [x] Compiladas correctamente las pruebas y FootballManager.
+
+Archivos principales de la etapa:
+- include/ai/ai_match_manager.h
+- src/ai/ai_match_manager.cpp
+- include/simulation/match_engine_internal.h
+- src/simulation/match_engine.cpp
+- src/simulation/match_tactics.cpp
+- tests/project_tests.cpp
+
+### 9. Sustituciones de IA segun dificultad - Paso 1099
+
+- [x] Agregado un indicador facingHuman para identificar a la IA que juega contra el usuario.
+- [x] La politica de dificultad no se activa en duelos CPU contra CPU.
+- [x] Accesible retrasa las sustituciones planificadas y exige mayor necesidad de cambio.
+- [x] Normal conserva los minutos y umbrales existentes.
+- [x] Desafiante puede sustituir antes y responde mas rapido a necesidades tacticas.
+- [x] Realista adapta las sustituciones al cansancio del XI, al marcador y al estado del encuentro.
+- [x] Las sustituciones de emergencia por lesion conservan su prioridad.
+- [x] Incorporada la prueba ai_difficulty_substitutions.
+- [x] Aprobadas las pruebas de banquillo fijo y regresion de divisiones de fondo.
+- [x] Compilados correctamente el ejecutable de pruebas y FootballManager.
+
+### 10. Tacticas durante el encuentro - Pasos 1100 y 1101
+
+Paso 1100:
+- Revisadas las decisiones tacticas existentes ante marcador, impulso, cansancio, superioridad numerica, disciplina y tramo final.
+- Confirmado que inicialmente esas decisiones no diferenciaban la dificultad durante el encuentro.
+
+Paso 1101:
+- [x] Agregado facingHuman de forma opcional a team_ai::applyInMatchCpuAdjustment.
+- [x] Conservadas las llamadas antiguas con comportamiento predeterminado sin ajustes de dificultad.
+- [x] Accesible reduce la intensidad al intentar remontar.
+- [x] Normal conserva exactamente las decisiones anteriores.
+- [x] Desafiante puede incrementar presion y ritmo para remontar con condicion fisica suficiente.
+- [x] Desafiante puede retrasar la linea defensiva para proteger ventajas.
+- [x] Realista adapta ritmo, presion e instrucciones al desgaste.
+- [x] Realista ajusta la linea defensiva en el cierre cuando conserva una ventaja.
+- [x] Aplicados los ajustes solo cuando la politica permite una nueva decision tactica.
+- [x] Registradas notas tacticas y minuto del ultimo cambio cuando corresponde.
+- [x] Incorporada ai_in_match_difficulty_tactics.
+- [x] Aprobadas las pruebas existentes y la compilacion.
+
+### 11. Cronologia e intervalo tactico - Paso 1102
+
+- [x] Incorporada la prueba ai_tactical_timeline_cooldown.
+- [x] Verificado el registro de ajustes de IA en MatchTimeline como TacticalChange.
+- [x] Verificado que una orden especifica de dificultad no se repita inmediatamente.
+- [x] Comparada la dificultad Normal con Desafiante.
+- [x] Comparados la cronologia y los estados tacticos de duelos CPU contra CPU.
+- [x] Aprobada la suite completa y compilado FootballManager.
+
+### 12. Auditoria de propagacion de dificultad - Pasos 1103 a 1105
+
+Paso 1103:
+- Revisado setGameDifficulty y currentCareerRuntimeContext.
+- Confirmada la configuracion del controlador de consola.
+- Confirmado que la interfaz grafica pasa settings.difficulty al contexto ScopedCareerRuntimeContext.
+- Revisada la identificacion de equipo humano local o visitante en el motor.
+- Confirmada la existencia de las pruebas de IA incorporadas.
+
+Paso 1104:
+- Verificadas las rutas separadas simulate y simulateInteractive.
+- Confirmada la seleccion de Match Center en partidos del usuario.
+- Revisada la diferencia entre simulacion semanal automatica y partido interactivo.
+- Revisado el paso del contexto a traves de los servicios de carrera.
+
+Paso 1105:
+- Examinadas las pruebas existentes de decisiones humanas en minutos 15, 30, 45, 60 y 75.
+- Revisadas pruebas de tacticas, instrucciones, sustituciones, cronologia y contexto de carrera.
+- Preparado el diseño de la prueba de integracion sin modificar el motor.
+
+### 13. Integracion del motor completo - Paso 1106
+
+- [x] Incorporada ai_full_match_difficulty_integration.
+- [x] Ejecutados ocho escenarios interactivos: cuatro dificultades con usuario local y visitante.
+- [x] Conservados los cinco puntos de decision del entrenador humano.
+- [x] Conservadas las seis fases del partido.
+- [x] Comprobado que la IA no cambia automaticamente las tacticas del equipo humano.
+- [x] Comprobado que las sustituciones permanecen dentro del limite de cinco.
+- [x] Comparadas simulaciones automaticas con misma semilla, equipos y condiciones.
+- [x] Verificada la identidad de marcadores, sustituciones y eventos CPU contra CPU entre dificultades.
+- [x] Suite completa aprobada y FootballManager compilado.
+
+Resultados de los escenarios con la semilla utilizada:
+- Accesible, usuario local: cero notas especificas; marcador 0-1.
+- Normal, usuario local: cero notas especificas; marcador 0-1.
+- Desafiante, usuario local: cero notas especificas; marcador 0-1.
+- Realista, usuario local: una nota especifica; marcador 0-1.
+- Accesible, usuario visitante: cero notas especificas; marcador 0-0.
+- Normal, usuario visitante: cero notas especificas; marcador 0-0.
+- Desafiante, usuario visitante: cero notas especificas; marcador 0-0.
+- Realista, usuario visitante: dos notas especificas; marcador 0-0.
+
+Los valores cero no prueban una ausencia de funcionalidad: algunas reglas requieren situaciones de marcador y minuto que no surgieron en estos escenarios. Las pruebas unitarias cubren esos comportamientos.
+
+### 14. Refuerzo de integracion Realista contra Normal - Paso 1107
+
+- [x] Ampliada la prueba del motor completo para comparar notas tacticas especificas entre Normal y Realista.
+- [x] Exigida una diferencia observable en ambas orientaciones del usuario con la semilla fijada.
+- [x] Realista produjo una nota adicional jugando el usuario de local y dos jugando de visitante.
+- [x] Normal no produjo notas especificas en estos escenarios.
+- [x] Aprobadas ai_full_match_difficulty_integration, ai_tactical_timeline_cooldown, ai_in_match_difficulty_tactics, ai_difficulty_substitutions, ai_fixed_match_bench y background_division_regression.
+- [x] Aprobado el 100 % de los tests registrados en CTest.
+- [x] Compilado FootballManager correctamente.
+- [x] Sin commit ni push de los cambios de esta etapa.
+
+### 15. Reorganizacion documental - Pasos 1108 y 1109
+
+Paso 1108:
+- La busqueda inicial de TODO.md en la raiz fallo porque ya no existe con ese nombre.
+- El comando se detuvo antes de modificar archivos.
+
+Paso 1109:
+- Identificado el nombre correcto HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md.
+- Confirmada la existencia del historial en la raiz del proyecto.
+- Confirmadas 9804 lineas antes de esta ampliacion.
+- Confirmado que el archivo consolidado conserva la historia hasta el 13 de octubre.
+- Confirmado que el historial documenta los dos arreglos posteriores a v0.1.2.2-alpha.
+- Confirmado que el documento no presentaba cambios pendientes en Git.
+- HEAD, main y origin/main apuntaban al commit 4f76856.
+- Se acordo agregar al final sin cambiar el texto anterior.
+
+### 16. Verificaciones y reglas de seguridad utilizadas
+
+- Compilacion de pruebas: cmake --build ./build-ci --config Release --target FootballManagerTests.
+- Ejecucion de pruebas: ctest --test-dir ./build-ci -C Release --output-on-failure.
+- Compilacion del juego: cmake --build ./build-ci --config Release --target FootballManager.
+- Revision de formato: git diff --check.
+- Se observaron avisos LF/CRLF de Git, sin error de validacion en los pasos aprobados.
+- Las modificaciones funcionales se ensayaron con comprobaciones de compilacion y regresion.
+- Cuando una prueba fallo, los comandos de implementacion protegieron y restauraron los archivos correspondientes.
+- Se conservaron los cambios anteriores del usuario sin git reset ni descarte general.
+- No se realizaron commit ni push durante esta fase de pruebas.
+- La carpeta local logos equipo/ no se modifico durante las comprobaciones de IA y documentacion.
+
+### 17. Archivos y areas del proyecto involucradas
+
+IA y dificultad:
+- include/ai/ai_match_manager.h
+- include/ai/team_ai.h
+- include/career/career_runtime.h
+- src/ai/ai_match_manager.cpp
+- src/ai/team_ai.cpp
+- src/career/career_runtime.cpp
+
+Motor y resultados:
+- include/simulation/match_engine_internal.h
+- include/simulation/match_postprocess.h
+- src/simulation/match_engine.cpp
+- src/simulation/match_tactics.cpp
+- src/simulation/simulation.cpp
+- src/simulation/match_center.cpp
+- src/simulation/match_postprocess.cpp
+
+Calendario, carrera y persistencia:
+- include/career/calendar_date.h
+- include/career/league_fixture_dates.h
+- include/career/app_services.h
+- src/career/app_services_career.cpp
+- src/career/career_service_cup.cpp
+- src/career/week_simulation.cpp
+- src/engine/career_state.cpp
+- src/io/save_serialization.cpp
+
+Interfaz, transferencias y otras areas con cambios en el arbol de trabajo:
+- src/engine/game_controller.cpp
+- src/engine/team_selection.cpp
+- src/gui/gui_actions.cpp
+- src/gui/gui_layout.cpp
+- src/gui/gui_runtime.cpp
+- src/gui/gui_view_common.cpp
+- src/transfers/negotiation_system.cpp
+- src/ai/ai_transfer_manager.cpp
+- include/transfers/negotiation_system.h
+- include/transfers/transfer_types.h
+- src/career/app_services_transfers.cpp
+- src/career/match_analysis_store.cpp
+
+Pruebas:
+- tests/project_tests.cpp
+
+La presencia de un archivo en esta relacion no significa que todos sus cambios sean de IA: el arbol de trabajo contiene tambien avances previos y otras funciones en desarrollo.
+
+### 18. Pendientes despues de esta ampliacion
+
+- [ ] Revisar el diff funcional acumulado y separar cambios de calendario, transferencias, interfaz, partidos e IA antes de futuros commits.
+- [ ] Ejecutar una prueba manual de Match Center con los cuatro niveles de dificultad, como local y visitante.
+- [ ] Mantener protegida background_division_regression cuando se altere el motor o el uso de numeros aleatorios.
+- [ ] Revisar posibles escenarios adicionales de Accesible y Desafiante en partidos completos sin depender de un marcador concreto.
+- [ ] Verificar todos los archivos nuevos sin seguimiento antes de cualquier integracion en Git.
+- [ ] Continuar con los pendientes funcionales del historial consolidado original, sin duplicarlos aqui.
+- [ ] Preparar nuevos commits solo cuando el usuario lo autorice expresamente.
+- [ ] Revisar versiones, documentacion y distribucion antes de una nueva release.
+
+### 19. Estado al cierre de la documentacion
+
+- Rama de trabajo observada: main.
+- Ultimo commit confirmado antes de los cambios sin commit: 4f76856.
+- El historial anterior cubre los hitos iniciales y releases publicadas.
+- La presente seccion registra las mejoras y las comprobaciones posteriores.
+- La carpeta logos equipo/ y los demas archivos externos a esta actualizacion deben conservarse.
+- No se ha creado un nuevo tag o release para las mejoras de esta etapa.
+- El siguiente trabajo debe continuar desde los cambios locales existentes, nunca asumir que estan publicados.
+
+Fin del registro complementario hasta el Paso 1109.
+
+
+---
+
+## Ampliacion complementaria de modelos, transferencias, calendario y escudos - 2026-10-15
+
+### Alcance de la segunda ampliacion
+
+Esta seccion complementa el registro incorporado en el Paso 1110 y documenta los hallazgos del Paso 1112.
+
+Se mantiene intacta la cronologia existente. No se modifican las entradas anteriores ni se considera finalizada una funcionalidad por el solo hecho de encontrar archivos o codigo relacionado.
+
+### 1. Cambios en el modelo principal
+
+Archivo: include/engine/models.h.
+
+- [x] Incorporada la dependencia career/calendar_date.h.
+- [x] Agregado al jugador el campo lastRenewedSeason, inicializado en -1.
+- [x] Incorporado currentDay al estado de carrera.
+- [x] Incorporado currentDate como fecha del calendario.
+- [x] Incorporado leagueMatchesPlayedThisWeek.
+- [x] Incorporado leaguePointsDeltaThisWeek.
+
+Estos datos forman parte del trabajo de calendario, seguimiento de jornadas y contratos realizado durante esta etapa.
+
+El campo lastRenewedSeason permite almacenar la temporada de renovacion de un futbolista. Su uso completo debe considerarse junto con la logica de contratos y persistencia.
+
+### 2. Persistencia y compatibilidad de partidas
+
+Archivo: src/io/save_serialization.cpp.
+
+- [x] Actualizada kCareerSaveVersion de 16 a 19.
+- [x] Incorporada la validacion del dia de la semana.
+- [x] Incorporada la validacion de la fecha absoluta.
+- [x] Incorporada la serializacion de lastRenewedSeason.
+- [x] Incorporada su lectura con valor predeterminado -1 cuando falta el dato.
+- [x] Ampliado el registro SEASON/WEEK con DAY y DATE.
+- [x] Incorporada la persistencia de PLAYED para la jornada.
+- [x] Incorporada la persistencia de POINTS para el cambio semanal de puntos.
+- [x] Incorporado tratamiento de partidas anteriores que no contienen los nuevos campos.
+- [x] Conservados valores predeterminados durante la lectura de registros antiguos.
+
+La compatibilidad debe mantenerse cubierta por pruebas de guardado y carga en las siguientes modificaciones del calendario.
+
+### 3. Negociacion interactiva de transferencias
+
+Archivos principales:
+- include/transfers/negotiation_system.h
+- include/transfers/transfer_types.h
+- src/transfers/negotiation_system.cpp
+- include/career/app_services.h
+- src/career/app_services_transfers.cpp
+
+Se amplio de forma considerable el sistema de negociaciones.
+
+Funciones identificadas:
+- evaluateClubTransferNegotiationOffer
+- finalizeInteractiveTransferService
+
+La evaluacion de ofertas entre clubes incluye:
+
+- Comprobacion de sesiones finalizadas, retiradas o aceptadas.
+- Comprobacion de identidad de comprador, vendedor y futbolista.
+- Comprobacion de temporada y semana de inicio.
+- Comprobacion del numero de rondas disponibles.
+- Comprobacion de condiciones economicas de la oferta.
+- Rechazo de importes no validos o superiores al presupuesto disponible.
+- Restricciones de condiciones adicionales durante la primera fase de negociacion.
+- Evaluacion de la propuesta economica frente a las exigencias del vendedor.
+- Respuestas diferenciadas de aceptacion o rechazo.
+
+La formalizacion de una negociacion incluye:
+
+- Comprobacion de carrera activa.
+- Proteccion frente a fichajes ya formalizados.
+- Comprobacion de apertura del mercado de fichajes.
+- Exigencia de acuerdos validos con club y jugador.
+- Comprobacion de que ambos acuerdos corresponden a la misma operacion.
+- Comprobacion de que el vendedor sigue existiendo.
+- Comprobacion de que el jugador sigue perteneciendo al vendedor.
+- Comprobacion de que el jugador no se encuentra ya en el club comprador.
+
+Estas condiciones se identificaron en el codigo inspeccionado. La auditoria del Paso 1112 mostro fragmentos limitados del diff y no constituye una revision exhaustiva de todas las ramas de negociacion.
+
+### 4. Estrategia de fichajes de clubes CPU
+
+Archivo: src/ai/ai_transfer_manager.cpp.
+
+La revision del diff mostro ajustes de ubicacion de condiciones dentro de buildClubTransferStrategy.
+
+Condiciones observadas:
+- Clubes con estilos Bloque ordenado o Control de posesion.
+- Clubes con estilo Presion vertical.
+- Influencia del apetito de riesgo del perfil.
+- Calculo del presupuesto salarial.
+- Determinacion del numero de objetivos de fichaje.
+
+La inspeccion no demuestra por si sola un cambio funcional de estas reglas. Debe comprobarse el comportamiento completo antes de describirlas como una mejora nueva.
+
+### 5. Calendario visible en la interfaz grafica
+
+Archivos:
+- src/gui/gui_layout.cpp
+- src/gui/gui_runtime.cpp
+
+- [x] Incorporada la fecha de carrera al encabezado del panel principal.
+- [x] Preparados nombres de dias y meses para mostrar la fecha.
+- [x] Incorporada la comprobacion de fecha valida.
+- [x] Actualizado el texto de informacion de temporada y division.
+- [x] Incorporado el texto Jugar partido cuando corresponde disputar la jornada.
+- [x] Incorporado el texto Avanzar dia cuando corresponde avanzar el calendario.
+- [x] Incorporado el texto Procesando durante una operacion activa.
+- [x] Conectado el texto del boton con canPlayManagedLeagueMatchToday.
+
+Estos cambios complementan el desarrollo del calendario diario ya documentado.
+
+### 6. Recursos graficos de equipos chilenos
+
+Durante el Paso 1112 se comprobo la existencia de la carpeta logos_equipo.
+
+Archivos encontrados: 71.
+
+Distribucion por extension:
+- 64 archivos SVG.
+- 2 archivos CSV.
+- 1 archivo PS1.
+- 3 archivos URL.
+- 1 archivo ZIP.
+
+Distribucion por carpeta principal:
+- Primera Division: 16 archivos.
+- Primera B: 16 archivos.
+- Segunda Division: 39 archivos.
+
+Se encontraron escudos SVG de clubes de Primera Division y Primera B, junto con materiales de Segunda Division.
+
+Estos archivos estaban sin seguimiento en Git durante la auditoria.
+
+La presencia de los escudos no demuestra que el juego los cargue o muestre automaticamente. Se documentan como recursos locales preparados o recopilados, no como una funcionalidad grafica ya integrada.
+
+La carpeta y todos sus archivos deben conservarse sin modificaciones.
+
+### 7. Diferencias verificadas y limites de la auditoria
+
+El Paso 1112 inspecciono diferencias de:
+- include/engine/models.h
+- src/transfers/negotiation_system.cpp
+- src/ai/ai_transfer_manager.cpp
+- src/career/app_services_transfers.cpp
+- src/gui/gui_layout.cpp
+- src/gui/gui_runtime.cpp
+- src/io/save_serialization.cpp
+
+Los cambios del sistema de negociaciones son extensos. La salida consultada incluyo solamente un fragmento de cada archivo.
+
+Por ello, esta seccion documenta los comportamientos efectivamente observados, sin afirmar que se revisaron todas las condiciones internas.
+
+La revision del historial confirmo referencias anteriores a transferencias, modelos y gestion del mercado. Esta ampliacion detalla especificamente el nuevo trabajo local.
+
+### 8. Comprobaciones documentales
+
+- [x] Paso 1110: agregadas 314 lineas sin alterar el contenido anterior.
+- [x] Paso 1111: comprobado el diff con 314 inserciones y cero eliminaciones.
+- [x] Paso 1111: comprobada la presencia de las 19 secciones agregadas.
+- [x] Paso 1111: revisada la cobertura documental de 11 areas funcionales.
+- [x] Paso 1112: inspeccionadas diferencias de modelos, transferencias, interfaz y persistencia.
+- [x] Paso 1112: inventariados los recursos de logos_equipo.
+- [x] Paso 1112: git diff --check del historial sin errores.
+
+Estas comprobaciones documentales no reemplazan la ejecucion de pruebas funcionales del sistema de transferencias ni la verificacion visual de los escudos.
+
+### 9. Pendientes especificos identificados
+
+- [ ] Revisar completamente el flujo de negociacion interactiva entre clubes y jugadores.
+- [ ] Probar aceptacion, contraoferta, rechazo, retirada y agotamiento de rondas.
+- [ ] Verificar que no se pueda formalizar dos veces una transferencia.
+- [ ] Confirmar que la estrategia CPU mantiene el comportamiento esperado.
+- [ ] Revalidar compatibilidad de guardados con los campos de la version 19.
+- [ ] Probar manualmente el avance diario y la fecha de partido en la interfaz.
+- [ ] Revisar la futura integracion de escudos SVG con sus equipos correspondientes.
+- [ ] Mantener los recursos de logos_equipo sin eliminar ni sobrescribir archivos.
+- [ ] Revisar los cambios locales acumulados antes de preparar una nueva release.
+- [ ] Conservar la documentacion anterior y continuar agregando solamente los avances nuevos.
+
+### 10. Estado de continuidad
+
+El historial consolidado contiene el trabajo anterior y los anexos de octubre de 2026.
+
+Esta seccion complementa las areas que requerian mayor detalle despues de revisar el diff.
+
+No se crea ninguna release, commit ni publicacion en Git mediante esta actualizacion.
+
+Los avances funcionales sin commit continuan pendientes de revision e integracion cuando corresponda.
+
+Fin de la ampliacion complementaria del Paso 1113.
+
+
+---
+
+## Validaciones de transferencias y calendario - Pasos 1114 a 1122
+
+### Transferencias interactivas
+
+- [x] Pasos 1114 y 1115: revisadas las negociaciones entre clubes y con jugadores.
+- [x] Confirmada la existencia de pruebas de aceptacion, contraofertas, retirada y agotamiento de rondas.
+- [x] Confirmada una prueba que rechaza la doble formalizacion sin repetir pagos ni movimientos de jugadores.
+- [x] Paso 1116: compilado FootballManagerTests.
+- [x] Paso 1116: CTest aprobado, 1/1.
+- [x] Identificadas 27 pruebas relacionadas con transferencias, contratos y renovaciones, todas aprobadas.
+- [x] Aprobada interactive_transfer_finalization.
+- [x] git diff --check sin errores de formato.
+
+### Guardados y calendario
+
+- [x] Paso 1117: confirmada la version 19 del formato de guardado.
+- [x] Confirmadas pruebas de compatibilidad con versiones 16, 17 y 18.
+- [x] Confirmadas pruebas de fecha real, avance diario, cierre semanal y prevencion de encuentros repetidos.
+- [x] Identificadas 45 pruebas relacionadas con calendario, guardados y procesos semanales, todas aprobadas en la ultima ejecucion.
+- [x] Paso 1118: Footballito compilado y abierto para inspeccion visual.
+- [x] Paso 1119: calendario de CD Cobreloa mostrado con fecha jueves 11 de marzo de 2027.
+- [x] Confirmado el proximo encuentro de visitante ante Deportes Limache para el domingo 14 de marzo de 2027.
+- [x] Pasos 1120 y 1121: observado el procesamiento de avance, incluida la pantalla de finalizacion y el regreso a Inicio.
+- [x] Paso 1122: el usuario confirmo que el boton alterna entre Avanzar dia y Jugar partido segun corresponda.
+
+### Observaciones y verificaciones pendientes
+
+- [ ] Comprobar manualmente que una jornada disputada no pueda repetirse.
+- [ ] Revisar la persistencia real del progreso despues del autosave en una partida de prueba.
+- [ ] Revisar el truncamiento visual de algunas fechas de calendario.
+- [ ] Revisar el recorte horizontal de textos en Proximas acciones.
+- [ ] Continuar utilizando pruebas automatizadas antes de modificar codigo.
+
+La validacion visual se realizo sobre una carrera existente de CD Cobreloa. El usuario confirmo el avance, pero no se realizo una auditoria de persistencia del autosave.
+
+No se efectuaron commit ni push durante estas comprobaciones.
+
+Fin del registro del Paso 1123.
+
+---
+
+## Paso 1132 - Correccion y verificacion del autosave posterior
+
+### Investigacion del problema
+
+- [x] Paso 1124: identificada la logica de autosave en src/gui/gui_actions.cpp.
+- [x] Paso 1125: revisados los guardados de CD Cobreloa y sus respaldos.
+- [x] Paso 1126: comprobado que la interfaz guardaba automaticamente antes de simular.
+- [x] Paso 1127: revisado completeSimulationWeek y confirmado que no guardaba los resultados posteriores.
+- [x] Identificado el riesgo de perder el ultimo avance al cerrar sin guardar manualmente.
+
+### Correccion implementada
+
+- [x] Paso 1128: incorporado el guardado automatico posterior a una simulacion exitosa.
+- [x] El guardado se realiza despues de actualizar la carrera con los resultados del proceso.
+- [x] Se muestra una advertencia si el guardado posterior falla.
+- [x] Se conserva el autosave previo a la simulacion.
+- [x] Compilacion Release de FootballManager aprobada.
+- [x] Compilacion Release de FootballManagerTests aprobada.
+- [x] CTest aprobado: 1/1.
+- [x] git diff --check aprobado.
+
+### Comprobacion real con partida independiente
+
+- [x] Paso 1129: creada una copia independiente de la carrera para realizar la prueba.
+- [x] Copia de prueba: saves/career_prueba_autosave_1129.txt.
+- [x] El usuario cargo la copia y ejecuto una simulacion dentro de Footballito.
+- [x] No aparecio ninguna ventana de error de guardado.
+- [x] Paso 1131: comparados el guardado principal y su respaldo.
+- [x] Respaldo: temporada 2, semana 8, domingo 21/03/2027, PLAYED 0, POINTS 0.
+- [x] Guardado posterior: temporada 2, semana 8, domingo 21/03/2027, PLAYED 1, POINTS 1.
+- [x] Confirmado que el guardado posterior conserva el estado del encuentro ya disputado.
+- [x] Confirmado que la correccion funciona en la prueba realizada.
+
+### Seguridad y pendientes
+
+- La prueba se realizo sobre un archivo independiente, no sobre el guardado principal de CD Cobreloa.
+- En la ultima inspeccion, el guardado principal de CD Cobreloa mostraba 17/03/2027 y habia sido modificado antes de la ultima comprobacion de la copia.
+- [ ] Considerar una prueba automatizada especifica de fallo del guardado posterior.
+- [ ] Continuar revisando los problemas visuales pendientes de la interfaz.
+- [ ] No eliminar la partida de prueba hasta finalizar las verificaciones.
+- No se realizo commit ni push.
+
+Fin del registro del Paso 1132.
+
+### Paso 1159 - Correccion visual verificada
+
+Fecha: 2026-10-15.
+
+Se corrigio la visualizacion de textos largos en la columna
+"Motivo" del panel "Proximas acciones" de Inicio.
+
+Resumen del trabajo:
+- Se habilitaron ayudas emergentes para consultar celdas truncadas.
+- Se ajusto el comportamiento de los textos emergentes.
+- Se implementaron filas de mayor altura exclusivamente para el
+  panel ActionCuePanel.
+- La columna Motivo ahora dibuja sus explicaciones utilizando
+  DT_WORDBREAK, permitiendo continuar el texto en varias lineas.
+- Se conservo la seleccion y el funcionamiento de las acciones.
+- Se restauro el fondo azul grisaceo de Motivo para mantener
+  coherencia visual con Prioridad, Destino y Accion.
+- Las demas tablas y los escudos mantienen su comportamiento.
+
+Validacion:
+- FootballManager y FootballManagerTests compilaron correctamente.
+- CTest finalizo con 1 de 1 pruebas aprobadas.
+- La captura del Paso 1158 confirmo dos lineas en explicaciones
+  largas de Directiva y Vestuario.
+- No se observaron filas superpuestas.
+- Las cuatro columnas quedaron visibles.
+- La navegacion vertical permite consultar las otras acciones.
+
+Estado: CORREGIDO Y VERIFICADO VISUALMENTE.
+
+No se realizaron commit ni push durante esta correccion.
+No se modificaron partidas guardadas ni archivos de escudos.
+
+
+<!-- ANEXO_FOOTBALLITO_20261017_HASTA_PASO_1313_V1 -->
+
+---
+
+# ANEXO CRONOLÓGICO DE CONTINUIDAD — FOOTBALLITO (corte: 17 de octubre de 2026, Paso 1313)
+
+> **Naturaleza de este anexo:** incorporación histórica exclusivamente aditiva al archivo `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md`. No sustituye, reordena, rectifica ni elimina ninguna entrada previa del historial, el antiguo `TODO.md`, el código ni las partidas. Se confeccionó con los resúmenes de continuidad aportados el 9 y 16 de octubre de 2026, salidas de PowerShell y pruebas visuales comunicadas por el usuario hasta el Paso 1313. Los hitos antiguos ya documentados en otras secciones se referencian para continuidad; las cifras representan el momento en que se midieron, no una auditoría nueva del árbol de trabajo.
+>
+> **Límite documental:** no se ha tenido acceso directo al archivo histórico local completo ni a la totalidad de los más de mil pasos antiguos; por tanto, no se afirma haber transcrito cada intervención desde el comienzo del proyecto. Este anexo preserva todos los hitos recuperables de las fuentes de continuidad y de los registros recientes disponibles, además de las correcciones, pruebas y pendientes confirmados en el chat.
+
+## A. Identificación del proyecto y reglas de conservación
+
+- **Proyecto:** Footballito, también referido en documentación anterior como Chilean Footballito o Football Manager de fútbol chileno. Aplicación de escritorio en **C++ / Win32**, compilada con **CMake**; ejecutable GUI `build-ci/bin/FootballManager.exe`, herramientas y tests en `build-ci/bin`.
+- **Carpeta original de trabajo en Windows:** `C:\Users\moise\OneDrive\Escritorio\Juego`.
+- **Repositorio Git:** carpeta `.git` dentro de `Juego`; se ha trabajado principalmente en `main`. No interpretar referencias históricas a `origin/main` como constatación de su estado al 17/10/2026.
+- **Pautas reiteradas:** avanzar de un paso PowerShell por vez, comprobar la salida real, evitar ediciones masivas sin anclajes ni comprobaciones; no realizar `git commit` o `git push` sin petición; no tocar arbitrariamente `saves`, copias `.bak`, escudos, SVG de `logos_equipo`, ni archivos que el usuario decida conservar.
+- **Directriz posterior a la limpieza (17/10):** el usuario retiró también la **carpeta de copias de partidas guardadas** y la carpeta externa `Respaldos_Footballito`. No suponer que exista ni recrearla sin autorización. Los archivos de guardado originales que permanecen en `Juego/saves` no deben confundirse con la carpeta externa eliminada. Las `.bak` de las partidas reales que estén en `saves` permanecieron protegidas y no se ordenó eliminarlas.
+- **Archivos históricos:** `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md` es el documento histórico de referencia. El antiguo `TODO.md` fue dado por eliminado intencionalmente en el informe de continuidad del 16/10; no reponerlo ni reemplazar el histórico sin una instrucción separada. Este anexo se incorpora al **historial existente**, no restablece `TODO.md`.
+
+## B. Antecedentes del proyecto, auditorías y releases previas
+
+Los documentos de continuidad del 9 y 16/10 describen etapas anteriores de desarrollo que ya formaban parte del historial: arquitectura y refactorización de servicios; simulación de fútbol y Match Center; sistema de carrera, calendario, ascensos/descensos, contratos y fichajes; guardados y compatibilidad; plantillas y equipos; noticias e informes; finanzas, tácticas, entrenamiento, y evolución de la interfaz Win32. Consta trabajo histórico en las versiones `v0.1.1-alpha`, `v0.1.2.0-alpha` y `v0.1.2.1-alpha`.
+
+### B.1. Editor táctico y convocatoria
+
+- Editor de tácticas personalizadas con formación, mentalidad, presión, línea defensiva, ritmo, anchura, instrucciones de partido y marcaje; rediseño visual de táctica/pizarra y correcciones de scroll. Commit funcional de referencia: `b210a58` (`feat: add custom tactics editor`) y documentación `c38895e`.
+- Selección táctica de **11 titulares y 7 suplentes**, con jugadores fuera de convocatoria, puestos concretos `ARQ`, `DEF`, `MED`, `DEL`, selector `Destino`, botones de selección rápida, auto convocatoria y aplicación, limitaciones por lesión/suspensión, persistencia con `Team::preferredXI` y `Team::preferredBench`, congelación de banca en `TeamRuntimeState::bench`, conexión con Match Center y controles de regresión. Commit funcional `0fd6ebd`, documento `4d9c99a`.
+- Los documentos anteriores registran validaciones de compilación, CTest y la herramienta de validación; no equivalen a una auditoría integral repetida durante este anexo.
+
+### B.2. Publicación de `v0.1.2.2-alpha`
+
+- Referencia de release: `87ecf95` (`release: preparar v0.1.2.2-alpha`); documentación posterior `66e486d` (`docs: document v0.1.2.2-alpha release`).
+- GitHub Release histórica: `https://github.com/felipe-urtubia/Juego/releases/tag/v0.1.2.2-alpha`.
+- ZIP de release: `FootballManager-v0.1.2.2-alpha.zip`, **28.264.716 bytes**, SHA-256 histórico `3137F7027E654F8D808ED9DFAB58D8F1F0B26CCD5E0CB4B94380955C92DBB3E7`; el documento del 9/10 indica que se descargó el asset remoto y se cotejaron longitud y huella.
+- Estado validado en **esa release**, no al cierre de 2026: **5 divisiones, 90 equipos, aproximadamente 2.200 jugadores, 0 errores y 0 advertencias**. Es intencional conservar esta cifra histórica aunque posteriormente el catálogo **activo de la temporada 2026** se haya fijado en 88 clubes.
+- Durante preparación de la release se detectó y corrigió una edición no deseada de secciones de `README.md`; se preservaron encabezados y el bloque correcto de cambios principales.
+- Dos arreglos **posteriores al tag**: `af6a192` eliminó la barra inferior de estado; `76f6960` corrigió el recorte de controles al desplazar en pantallas como Noticias. Ambos fueron compilados, probados y comprobados visualmente; **no están incluidos en el ZIP anterior**.
+- El informe del 9/10 documentaba `main` y `origin/main` en `76f6960`, pero esa observación es solo histórica. En los cambios recientes al 17/10 no se ejecutaron commits ni pushes como parte de los scripts auditados.
+
+### B.3. Consolidación de documentación
+
+- Existieron `TODO.md` y `TODO_actualizado.md`; en una etapa posterior se consolidaron antecedentes en `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md`. Un corte de continuidad mencionó **9.781 líneas, 28 fragmentos históricos preservados y 25 pendientes**, como cifras de aquel momento, **no un recuento actualizado**.
+- Auditorías históricas contrastaron `TODO.md`, mensajes de Git, tags, changelog, mejoras GUI, Match Center, documentación de tácticas y releases. En el Paso 1219 se hizo **lectura** del histórico, sin alterarlo ni recrear TODO.
+- Compromiso actual: cuando se documente avance nuevo, **añadir una sección**, nunca sustituir ni truncar el archivo histórico ni dar por terminado un pendiente solo porque aparece citado en una entrada previa.
+
+## C. Pasos 1153–1197: GUI, despidos y continuidad de carrera sin equipo
+
+### C.1. Interfaz y revisión inicial
+
+- **1153–1159:** ajuste visual de Inicio / Próximas acciones / Motivo, tamaños y recortes; comprobaciones visuales y tests; anotaciones históricas parciales.
+- **1160–1164:** corrección del campo Fecha en Calendario, disposición y clipping; build y CTest `1/1` aprobados en el corte del 16/10.
+- **1165–1171:** lectura del flujo de despido, ofertas laborales, motor, hilos y GUI antes de editar.
+
+### C.2. Ofertas después del despido
+
+- **1172:** `src/career/app_services_career.cpp` recibe selección mediante `ManagerJobSelectionCallback` desde contexto; existe fallback para entornos sin callback, no extrapolable a la GUI que sí ofrece selección.
+- **1173–1174:** `ManagerJobDecisionBridge` y mensaje Win32 `WM_APP + 22` para coordinar hilo trabajador con UI.
+- **1175–1177:** modal que muestra varios clubes candidatos y los comandos **Elegir club** / **Rechazar todas**. El retorno de rechazo es `-1`; espera con sincronización y ruta de cancelación.
+- **1178–1180:** representación correcta de entrenador sin equipo, incluido `Career::syncActiveHumanManager()` que guarda `teamName = ""` al perder el club.
+- **1181–1182-B:** servicio de despido consulta selección; rechazo deja `myTeam == nullptr`; conexión `runtime.managerJobSelection = waitForWorkerManagerJobDecision;` dentro de la simulación. Un intento de anclaje en 1182 falló antes de aplicarse; 1182-B sí se aplicó, con build/CTest.
+- **1183–1184:** `buildJobMarket` admite entrenador desempleado; cancelación del hilo informa también al puente de decisión.
+
+### C.3. Persistencia, informes y propuestas posteriores
+
+- **1185–1188:** detección de rutas de GUI donde `!myTeam` se confundía con carrera inexistente; predicado local para carrera desempleada activa en `src/gui/gui_runtime.cpp`. Parte de botones habilitada, pero la simulación GUI aún se encontraba intencionalmente deshabilitada en ese corte.
+- **1189:** `takeManagerJobService` permite aceptar un club desde perfil humano desempleado válido y preserva fecha/estado según tests.
+- **1190-B:** informe Directiva muestra entrenador sin club, reputación, temporada/semana y destinos potenciales, marcados como **candidatos, no ofertas confirmadas**. Primer 1190 abortó por anclaje ambiguo.
+- **1191–1192:** inspección de calendario, servicios semanales, transferencias, finanzas, partidos y puntos que usan `myTeam`; revisión de salvaguardas y posibles dependencias de fin de temporada.
+- **1193:** búsqueda semanal de empleo mientras se sigue desempleado: callback opcional, aceptación válida o rechazo, mismo perfil y carrera; reporte de noticia.
+- **1194–1195-C:** regresión de rechazo y aceptación laboral. Los intentos 1195 y 1195-B se detuvieron al no poder insertar duplicados; se confirmó una prueba ya existente.
+- **1196:** compilación de `FootballManager` y `FootballManagerTests`, CTest `1/1 Passed` (tiempo reportado 1,87 s), `git diff --check` conforme.
+- **1197:** inspección de ruta `continueCareer`, `simulateWeek`, botón `simulateButton`, vista principal vacía, `simulateCareerWeek`, `simulateCareerDayService`, hilos, re-enlace de equipo y menús. En ese corte permanecía pendiente cerrar GUI de desempleo y simular días/semanas sin club. Ese estado fue un **punto intermedio**, no la conclusión final.
+
+## D. Pasos 1198–1251: avance desempleado, calendarios y GUI (16/10/2026)
+
+Se continuó con verificaciones de `continueCareer` y estado desempleado, pruebas de persistencia, lógica de cambio de temporada, salida/reingreso por menú, elección de guardado y aislamiento de carreras de prueba. Se añadieron y ejecutaron pruebas de regresión de desempleo y de calendario; el **Paso 1208** dejó compilación y CTest `1/1` correctos, con cero cambios en la instantánea de `saves`. Los registros del Paso 1210 reportan las regresiones `unemployed_disk_roundtrip` y `unemployed_season_transition` aprobadas. El Paso 1219 auditó el histórico en solo lectura.
+
+En la interfaz se trabajó en calendarios con fechas, columnas y equipos, distinguiendo al entrenador sin club de una carrera inexistente. El **Paso 1225** aplicó correcciones de un calendario informativo para el entrenador desempleado en `src/gui/gui_view_common.cpp` y `src/gui/gui_view_competition.cpp`; un paso posterior probó el conjunto. Hubo preparación de pruebas visuales aisladas para evitar tocar los guardados reales. Se investigaron los mensajes correctos de ofertas laborales y la existencia de distintos estados para sus posibilidades, así como anchos y clipping del calendario.
+
+**Matices en la evidencia:** algunos intentos de estas fechas terminaron con un error de PowerShell (por ejemplo, una transcripción del 1214 incluyó errores de pegado/análisis); no interpretar la etiqueta del paso en el encabezado como garantía de éxito. Las funciones incorporadas se consideraron sujetas a posteriores builds, tests y revisión GUI. Las pruebas de aislamiento y archivos temporales antiguos fueron limpiadas más adelante (Paso 1294): no se debe depender de esas rutas de `%TEMP%` en el estado actual.
+
+## E. Pasos 1252–1275: auditoría e integración de estadios reales
+
+- Diagnóstico de sedes y estadios, datos verificables, listado exacto de clubes por división y diseño de un registro maestro (Pasos 1252–1256).
+- Estudio y carga progresiva de estadios de **Primera División (1257), Primera B (1258), Segunda División (1259 y diagnóstico 1259-A), Tercera A (1260) y Tercera B (1261)**.
+- Preparación/instalación del registro central de sedes (1262–1263), ajustes en la lectura por C++ y su integración a Calendario (1264–1265), compilaciones y pruebas posteriores (1266–1268).
+- Investigación del recinto al actualizar divisiones o después de **ascensos/descensos** (1270–1272); auditoría global de **90 entradas** del registro (1275). Los informes de cada paso distinguen estadios verificados, referencias históricas 2025 y pendientes; no convertir una referencia histórica en un estadio actual certificado.
+- Archivo resultante: `data/configs/stadium_registry.csv`, con **90 registros** del catálogo histórico. Huella SHA-256 verificada durante los pasos posteriores: `BFE1F8B2D0E341E70B9AC0F48B08D60E87B8A7B9A1FF91396AD3E823EB3D5DFA`.
+- También se aportó una hoja de cálculo de auditoría de estadios, `Auditoria_Estadios_Footballito_90_Clubes.xlsx`; sirve como evidencia auxiliar, no debe confundirse con el CSV consumido por el juego.
+
+## F. Pasos 1276–1302: divisiones chilenas oficiales 2026, calendario y menú
+
+### F.1. Cambio de participantes activos de 90 a 88 (1276–1282)
+
+Se revisaron los clubes vigentes y los históricos. El resultado aprobado para la temporada activa de 2026 fue:
+
+| Competición | Equipos activos |
+|---|---:|
+| Primera División | 16 |
+| Primera B | 16 |
+| Segunda División Profesional | 14 |
+| Tercera A | 14 |
+| Tercera B | 28 |
+| **Total** | **88** |
+
+- **Lota Schwager** pasa a constar **solo en Segunda División Profesional** dentro de los participantes activos. La carpeta histórica de su antigua división se mantiene como material original de datos.
+- **Deportes Melipilla** queda excluido de la lista de participantes activos (no se borran por ello sus archivos históricos).
+- **San Antonio Unido** queda excluido de la lista de participantes activos (sin borrar archivos históricos).
+- Archivos relevantes: `data/LigaChilena/<division>/teams.txt`, `data/LigaChilena/competition_rules.csv`, `data/configs/ignored_team_folders.csv`, y las carpetas de plantillas de cada club. Se ajustó el número reglamentario de equipos en Tercera A a 14 y se revisó el tamaño de grupos aplicable en Segunda (7 por grupo, según auditoría posterior).
+- Los cinco `teams.txt` quedaron con **88 participantes distintos**, sin duplicados. Una auditoría de lectura del Paso 1296 reconfirmó el catálogo, las exclusiones y los estadios históricos.
+- Es crucial diferenciar los **90 registros del catálogo de estadios**, que conserva pasado y referencias, de los **88 participantes activos en las ligas de 2026**. Ninguna de ambas cifras invalida el dato histórico de la release anterior.
+
+### F.2. Pruebas de calendarios, compatibilidad y carreras antiguas (1283–1290)
+
+- **1283–1286:** preparación y agregado de regresiones para generar calendarios con **14 participantes**, compilación y ejecución aislada; el informe del 1286 declara aprobado el conjunto completo.
+- **1287–1290:** revisión de compatibilidad del cargador con carreras guardadas antes del cambio de divisiones, preparación de pruebas reales sin modificar los originales, y ejecución aislada. En 1290 se reportó que ambas carreras históricas podían cargarse y que los **19 archivos** presentes entonces en `saves` permanecían idénticos (0 diferencias).
+- Carrera `career_moises_cd_cobreloa.txt`: comenzó con Cobreloa y posteriormente se trasladó mediante el juego a **Audax Italiano**, según comprobación del usuario; al cierre se hallaba en temporada 3.
+- Carrera `career_moises_general_vel_squez.txt`: en **General Velásquez**, temporada 1.
+- Cada una tenía un `.txt.bak`. Se preservó la distinción entre **archivos en la carpeta `saves`** y **partidas jugables**: en la instantánea original de 19 archivos también había datos de prueba, configuraciones y reportes, no 19 carreras de usuario.
+
+### F.3. Respaldos de esa etapa, test GUI y corrección del catálogo (1291–1302)
+
+- **1291:** se creó una copia histórica completa del proyecto en `Respaldos_Footballito/Footballito_Respaldo_20261017_022335`: **2.299 archivos**, aproximadamente **182,01 MB**, incluidos los 19 archivos de `saves`. Se comprobó coincidencia del contenido y de las partidas mediante hashes. **Situación final:** esa copia fue enviada a la Papelera en el Paso 1311, a solicitud del usuario; no asumir que sigue en su antigua ruta.
+- **1293:** archivo ZIP de los temporales de pruebas `Footballito_Historial_Temp_20261017_022743.zip`, aproximadamente **89,58 MB**; se comprobó su contenido antes de la limpieza.
+- **1294:** limpieza verificada de 19 carpetas temporales de pruebas; la transcripción mostraba la confirmación previa y las conversaciones posteriores consignaron la retirada. No restituir carpetas `Footballito_Estadios_*` o `Footballito_Ligas_2026_*` desde antiguos scripts sin necesidad.
+- **1295:** compilación y lanzamiento de la GUI en la raíz `Juego`. Se comprobó la integridad de los 19 archivos antes y después y que las carreras históricas cargaban visualmente.
+- **1296–1300:** se descubrió que la pantalla **Nueva carrera** podía utilizar `state.career.allTeams` / el estado de una carrera histórica, presentando clubes antiguos (p. ej. Lota en Tercera A o San Antonio), aunque `teams.txt` era correcto. El inicio efectivo de carrera llamaba a `Career candidate; candidate.initializeLeague(true);`, y podía diferir de la lista visual. Se preparó un catálogo independiente de divisiones activas.
+- **1301:** parche de tres archivos `include/gui/gui_internal.h`, `src/gui/gui_runtime.cpp` y `src/gui/gui.cpp` para incorporar `Career newCareerCatalog;`, cargar sus ligas al entrar a Nueva carrera, mostrar solo cinco divisiones oficiales, verificar recuentos 16/16/14/14/28 y excluir clubes retirados. La liga experimental del material de ejemplo no se ofrece como una de las cinco oficiales. Los 19 archivos de `saves` seguían intactos justo después del parche. Una **segunda ejecución de 1301 se negó a sobrescribir el directorio ya existente de respaldo**, lo que no fue un nuevo parche ni una pérdida.
+- **1302 y comprobación visual posterior:** se preparó la compilación; el usuario mostró y confirmó en la interfaz las cinco ligas con equipos correctos y la carga de carreras antiguas. No se debe inventar una salida completa de CTest del 1302 si no está registrada.
+
+## G. Pasos 1305–1313: recuperación, prueba de partida y limpieza final (17/10/2026)
+
+### G.1. Desaparición inesperada y recuperación completa de dos carreras
+
+- **1305:** una comprobación de integridad encontró menos archivos de los esperados en la carpeta `saves`.
+- **1305-A (solo lectura):** se comparó el directorio activo con la instantánea completa: había **15 archivos**, todos idénticos a sus equivalentes del respaldo de 19; **faltaban cuatro** y no existían archivos modificados adicionales.
+- Faltaban exactamente `career_moises_cd_cobreloa.txt`, `career_moises_cd_cobreloa.txt.bak`, `career_moises_general_vel_squez.txt` y `career_moises_general_vel_squez.txt.bak`.
+- **1305-B:** se restauraron **solo esos cuatro archivos** desde la copia completa, sin sobrescribir otros: verificación SHA-256 individual y final de **19/19 idénticos**, cero diferencias; la copia se conservó en ese momento. El usuario aportó la salida correcta.
+- **Causa no demostrada.** Una inspección posterior identifica un camino de borrado en GUI pero no prueba que hubiera sido el desencadenante. Evitar afirmar que una prueba, el usuario o OneDrive los eliminó sin evidencia específica.
+
+### G.2. Investigación de la eliminación (1306; 1307 propuesto pero no ejecutado)
+
+- El Paso **1306**, inspección en solo lectura, localizó `deleteCareerSave(AppState&)` en `src/gui/gui_actions.cpp`, zona línea 3296, invocada desde `IDC_MENU_DELETE_SAVE_BUTTON` en `src/gui/gui.cpp` cuando la página es `GuiPage::Saves`.
+- La función pide confirmación **Sí/No**, ejecuta `std::remove(savePath.c_str());` y, si existe, `std::remove((savePath + ".bak").c_str());`. No comprueba los códigos de devolución de ambos borrados antes de informar al usuario de éxito. Esto supone **riesgo de borrado definitivo** de archivo principal y copia `.bak` y de informar éxito incorrectamente. También se identificó un mapeo de tecla `B` cuyo contexto requiere revisión.
+- Las pruebas `tests/project_tests.cpp` contienen limpieza de **archivos de pruebas**, pero el listado mostrado no constató operaciones de eliminación dirigidas a los nombres de las dos carreras reales.
+- El Paso 1307 de revisión adicional del menú de borrado fue propuesto, pero el usuario prefirió cambiar de objetivo y probar una carrera nueva; **no consta ejecución de aquella investigación adicional**. Sigue pendiente mejorar el sistema si se retoma.
+
+### G.3. Nueva carrera real, guardado/carga y control de integridad (1307–1309)
+
+- El usuario abrió `build-ci/bin/FootballManager.exe` desde la raíz `Juego`, comenzó una carrera nueva en **Segunda División Profesional** con **Lota Schwager**, entrenador **Prueba1307**.
+- La captura mostrada tenía fecha inicial **30/01/2026**, **temporada 1, semana 1**, plantilla **28 jugadores** y presupuesto mostrado **$438.000**. Estas cifras describen esa captura y no una fórmula permanente del juego.
+- Se pulsó Guardar, se regresó a Cargar partida y el usuario confirmó que el guardado se pudo cargar correctamente.
+- Archivo resultante: `saves/career_prueba1307_lota_schwager.txt`.
+- **1309:** auditoría en solo lectura confirmó **20 archivos** en `saves`: **19 históricos idénticos** al respaldo (0 faltantes, 0 modificados) y **1 nuevo**, el de Lota Schwager. Se evitó el viejo supuesto rígido de que siempre debían existir 19 archivos.
+
+### G.4. Limpieza solicitada por el usuario (1310–1311)
+
+- El usuario pidió eliminar carpetas con **copias, respaldos duplicados y archivos extras**, pero conservar `Juego`, código, ejecutable, ligas, escudos, estadios y guardados originales.
+- **1310:** inventario en solo lectura de `Respaldos_Footballito`:
+  - `Correccion_Menu_2026_1301` (6 archivos, ~0,35 MB).
+  - `Footballito_Respaldo_20261017_022335` (2.299 archivos, ~182,01 MB).
+  - `Footballito_Historial_Temp_20261017_022743.zip` (~89,58 MB).
+  - `Footballito_Respaldo_20261017_022335_copia.log` (tamaño mínimo).
+  - En `build-ci`: cuatro logs `paso_1295_compilacion_errores.txt`, `paso_1295_compilacion_salida.txt`, `paso_1302_errores.txt` y `paso_1302_salida.txt`.
+- **1311:** el usuario confirmó la operación para **enviar a la Papelera de Windows**, no destruir directamente, la carpeta externa completa `Respaldos_Footballito` y los cuatro logs auxiliares. El script cotejó antes los 19 históricos y la carrera nueva (20 archivos); el usuario confirmó que funcionó. **También manifestó explícitamente que eliminó la carpeta de copias de partidas guardadas**. No afirmar que esas copias sigan accesibles desde su ubicación previa.
+- Se recomendó mantener la Papelera sin vaciar hasta comprobar la funcionalidad del juego. En este documento no consta confirmación posterior de haber vaciado la Papelera.
+
+### G.5. Verificación de las tres partidas después de limpiar (1312–1313)
+
+- El Paso **1312** comprobaba presencia de tres guardados y abría la GUI desde `Juego` sin alterar archivos ni recrear respaldos.
+- El usuario confirmó que en **Cargar partida** aparecían tres carreras: **Audax Italiano** (original Cobreloa), **General Velásquez** y **Lota Schwager**.
+- El Paso **1313** pidió cargar cada una por separado; el usuario confirmó expresamente que **las tres cargaron correctamente** después de retirar los respaldos externos.
+- Conclusión limitada pero confirmada: **el menú de cargas y la apertura de las tres carreras funciona tras la limpieza**; no se ha probado en ese paso una campaña completa, todas las transiciones de temporada ni la desaparición futura de guardados.
+
+## H. Inventario actual observado y rutas técnicas relevantes
+
+| Elemento | Ruta / situación observada |
+|---|---|
+| Juego principal | `Juego/`; conservado, no enviado a Papelera |
+| Código C++ | `include/`, `src/` |
+| Pruebas | `tests/project_tests.cpp` |
+| Ejecutable | `build-ci/bin/FootballManager.exe` |
+| Guardados activos | `Juego/saves/` |
+| Carrera Audax Italiano, empezada con Cobreloa | `saves/career_moises_cd_cobreloa.txt` |
+| Copia local de esa carrera | `saves/career_moises_cd_cobreloa.txt.bak` |
+| Carrera General Velásquez | `saves/career_moises_general_vel_squez.txt` |
+| Copia local de esa carrera | `saves/career_moises_general_vel_squez.txt.bak` |
+| Carrera Lota Schwager de prueba | `saves/career_prueba1307_lota_schwager.txt` |
+| Participantes de liga | `data/LigaChilena/<division>/teams.txt` |
+| Reglas de competición | `data/LigaChilena/competition_rules.csv` |
+| Exclusión de carpetas históricas | `data/configs/ignored_team_folders.csv` |
+| Registro de estadios | `data/configs/stadium_registry.csv` (90 filas verificadas) |
+| Catálogo separado para Nueva carrera | `Career newCareerCatalog` en estado GUI; implementado en 1301 |
+| Carpeta externa de respaldos | `Respaldos_Footballito/`, **retirada a Papelera en 1311** |
+| Archivo histórico del proyecto | `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md` (este anexo se añade, sin sustituir lo anterior) |
+
+## I. Pendientes conocidos / precauciones para próximos desarrollos
+
+- **Seguridad al eliminar guardados:** sustituir borrado irreversible por un mecanismo reversible o confirmado con comprobaciones de errores, previa decisión del usuario. El camino actual elimina también `.bak`; **la causa de la desaparición previa no está probada**.
+- **No confundir número de archivos con número de carreras:** 19 fue una instantánea de elementos variados de `saves`; 20 después de crear Lota; futuros guardados pueden aumentar o cambiar ese número. Proteger por nombre/ruta y comprobar con hash si procede, sin exigir cantidades fijas eternamente.
+- **Persistencia y simulación del desempleado:** se incorporaron tests y cambios en 1198–1251; cualquier nueva ampliación debe contrastar el estado real del código, GUI, fin de temporada y carga desde disco. Las pruebas de servicios de un momento no prueban por sí mismas todos los usos visuales.
+- **Calidad de calendarios y estadios:** mantener comportamiento en clubes recién ascendidos/descendidos; las referencias históricas del registro de 90 estadios pueden exigir revisión según la temporada oficial. No inventar nuevos estadios ni participantes.
+- **Catálogo 2026:** conservar las 5 ligas oficiales con 88 clubes; impedir que una carrera cargada altere el menú de **Nueva carrera**; no exponer divisiones experimentales como oficiales ni reintroducir clubes excluidos.
+- **Documentación y Git:** contrastar en su momento `git status`, `git diff --check`, changelog y pendientes históricos antes de considerar un hito cerrado. No realizar commit/push sin instrucción expresa. No afirmar que todos los 25 pendientes históricos estén resueltos.
+- **Respaldo externo:** el usuario eliminó la carpeta de copias de partidas y el árbol `Respaldos_Footballito`; no diseñar scripts que requieran esas rutas ni recrearlas automáticamente. Las partidas activas sí se conservaron y cargaron.
+- **Próxima verificación razonable:** cuando se vuelva a editar código, compilar, ejecutar las regresiones en aislamiento y comprobar que las tres carreras sigan cargando; no usar partidas reales como banco de pruebas ni confundir éxito de `CTest 1/1` con una sola aserción.
+
+## J. Fuentes y alcance de las pruebas documentadas
+
+1. Archivo aportado `CONTINUACION_CHILEAN_FOOTBALLITO_2026-10-09.md`: auditoría de releases, editor táctico, XI/banca, historia de Git y arreglos de scroll; el archivo `(1)` era otra copia del mismo contenido.
+2. Archivo aportado `CONTINUIDAD_FOOTBALLITO_2026-10-16.md`: explicación detallada de los Pasos 1153–1197, sistemas laborales y pendientes de integración en ese corte.
+3. Registros pegados de PowerShell con nombres `Texto pegado(20261016-*.txt)` y `Texto pegado(20261017-*.txt)`: confirmaciones de múltiples pasos 1198–1301; algunos eran intentos fallidos y fueron identificados como tales.
+4. Salidas de los Pasos 1305-B, 1306, 1309, 1310 y 1311 copiadas en conversación, incluidas cuentas y verificaciones de SHA-256.
+5. Captura del juego de la carrera Lota Schwager y respuestas de usuario verificando carga de las tres carreras (Pasos 1307–1313).
+6. Hoja auxiliar de auditoría aportada `Auditoria_Estadios_Footballito_90_Clubes.xlsx`.
+
+**Nota de integridad histórica:** este anexo describe la evolución temporal y sus resultados observados. En concreto, la versión `v0.1.2.2-alpha` con 90 equipos corresponde a otro corte; la temporada 2026 activa con 88 clubes se obtuvo posteriormente. El respaldo externo de 2.299 archivos existió durante las pruebas y recuperación, pero dejó de estar en su carpeta original después de la limpieza confirmada. No interpretar datos históricos como requisitos para el entorno actual.
+
+## K. Índice de pasos con registros de consola aportados (1198–1301)
+
+> Este índice permite localizar qué temas se trataron. Una etiqueta de **finalización registrada** indica que se observó la línea de cierre del script, no que una función haya superado por sí sola todas las pruebas. En algunos casos hubo intentos iniciales fallidos y corrección posterior. Las acciones 1305–1313 se documentan en la sección G a partir de las salidas de la conversación.
+
+| Paso | Materia documentada en la consola | Evidencia de cierre |
+|---|---|---|
+| 1198 | CONTINUIDAD DEL ENTRENADOR SIN CLUB | Salida de finalización registrada |
+| 1199 | VERIFICACION DE CARRERA SIN CLUB | Salida de finalización registrada |
+| 1200 | PRUEBAS SEGURAS DEL ENTRENADOR SIN CLUB | Salida de finalización registrada |
+| 1201 | COBERTURA REAL DEL CALENDARIO SIN CLUB | Salida de finalización registrada |
+| 1202 | PERSISTENCIA Y TEMPORADA SIN CLUB | Salida de finalización registrada |
+| 1203 | PREPARACION DE REGRESION SIN CLUB | Salida de finalización registrada |
+| 1204 | PRUEBA DE PERSISTENCIA SIN CLUB | Salida de finalización registrada |
+| 1206 | TRANSICION DE TEMPORADA SIN CLUB | Salida de finalización registrada |
+| 1207 | REGRESION DE TEMPORADA SIN CLUB | Salida de finalización registrada |
+| 1208 | COMPILACIÓN Y CTEST DE REGRESIONES SIN CLUB | Salida de finalización registrada |
+| 1210 | AUDITORIA GUI SIN CLUB | Salida de finalización registrada |
+| 1211 | REACTIVACION DE GUI TRAS SIMULAR | Salida de finalización registrada |
+| 1214 | PRUEBA REAL DE INTERFAZ | Ejecución/resultado no confirmado en ese registro |
+| 1217 | ASIGNACION DE GUARDADOS | Salida de finalización registrada |
+| 1218 | SELECCION Y AISLAMIENTO DE PARTIDAS | Salida de finalización registrada |
+| 1219 | AUDITORIA HISTORICA FOOTBALLITO | Salida de finalización registrada |
+| 1220 | AUDITORIA VISUAL DEL CALENDARIO | Salida de finalización registrada |
+| 1221 | COLUMNAS Y FECHAS DEL CALENDARIO | Salida de finalización registrada |
+| 1222 | PROTECCION DE FECHAS DEL CALENDARIO | Salida de finalización registrada |
+| 1223 | CALENDARIO DEL ENTRENADOR SIN CLUB | Salida de finalización registrada |
+| 1224 | CALENDARIO DEL ENTRENADOR SIN CLUB | Ejecución/resultado no confirmado en ese registro |
+| 1225 | CORRECCION DEL CALENDARIO SIN CLUB | Salida de finalización registrada |
+| 1227 | PRUEBAS DEL CALENDARIO SIN CLUB | Salida de finalización registrada |
+| 1228 | PRUEBA DE CALENDARIO SIN CLUB | Salida de finalización registrada |
+| 1230 | PREPARACION DE PRUEBA VISUAL SEGURA | Salida de finalización registrada |
+| 1231 | AISLAMIENTO DE PRUEBA VISUAL | Salida de finalización registrada |
+| 1234 | PREPARAR PARTIDA DESEMPLEADA AISLADA | Salida de finalización registrada |
+| 1235 | GENERADOR DE CARRERA DESEMPLEADA | Salida de finalización registrada |
+| 1236 | CREAR CARRERA DESEMPLEADA AISLADA | Ejecución/resultado no confirmado en ese registro |
+| 1239 | DIAGNOSTICO DE PARTIDAS DESEMPLEADAS | Salida de finalización registrada |
+| 1240 | MOSTRAR CARRERAS SIN CLUB | Salida de finalización registrada |
+| 1242 | DIAGNOSTICO CORREGIDO DE OFERTAS LABORALES | Salida de finalización registrada |
+| 1243 | ORIGEN DE LAS OFERTAS LABORALES | Salida de finalización registrada |
+| 1244 | MENSAJE CORRECTO DE OFERTAS LABORALES | Salida de finalización registrada |
+| 1248 | DIAGNOSTICO DEL CALENDARIO | Salida de finalización registrada |
+| 1249 | ANCHOS Y RECORTE DEL CALENDARIO | Salida de finalización registrada |
+| 1250 | PROTEGER COLUMNAS DEL CALENDARIO | Salida de finalización registrada |
+| 1252 | DIAGNOSTICO DE SEDES Y ESTADIOS | Salida de finalización registrada |
+| 1253 | DATOS REALES DE ESTADIOS | Salida de finalización registrada |
+| 1254 | INVENTARIO DE CLUBES Y DIVISIONES | Salida de finalización registrada |
+| 1255 | LISTADO EXACTO DE TODOS LOS CLUBES | Salida de finalización registrada |
+| 1256 | CREAR REGISTRO MAESTRO DE ESTADIOS | Salida de finalización registrada |
+| 1257 | ESTADIOS DE PRIMERA DIVISION | Salida de finalización registrada |
+| 1258 | ESTADIOS DE PRIMERA B | Salida de finalización registrada |
+| 1259 | ESTADIOS DE SEGUNDA DIVISION | Ejecución/resultado no confirmado en ese registro |
+| 1259-A | DIAGNOSTICO DEL RESPALDO EXISTENTE | Salida de finalización registrada |
+| 1260 | ESTADIOS DE TERCERA DIVISION A | Salida de finalización registrada |
+| 1261 | ESTADIOS DE TERCERA B | Salida de finalización registrada |
+| 1262 | PREPARAR INTEGRACION DE ESTADIOS | Salida de finalización registrada |
+| 1263 | INSTALAR CATALOGO DE ESTADIOS | Salida de finalización registrada |
+| 1264 | PREPARAR LECTOR DE ESTADIOS C++ | Salida de finalización registrada |
+| 1265 | INTEGRAR ESTADIOS EN CALENDARIO | Salida de finalización registrada |
+| 1266 | COMPILACION Y PRUEBAS DE ESTADIOS | Ejecución/resultado no confirmado en ese registro |
+| 1268 | COMPILAR FOOTBALLITO | Salida de finalización registrada |
+| 1270 | DIAGNOSTICO DEL CALENDARIO | Salida de finalización registrada |
+| 1271 | ESTADIOS TRAS ASCENSOS Y DESCENSOS | Ejecución/resultado no confirmado en ese registro |
+| 1272 | COMPILAR Y PROBAR ASCENSOS | Salida de finalización registrada |
+| 1275 | AUDITORIA DE LOS 90 ESTADIOS | Salida de finalización registrada |
+| 1276 | REVISAR PARTICIPANTES 2026 | Salida de finalización registrada |
+| 1277 | PREPARAR DIVISIONES 2026 | Salida de finalización registrada |
+| 1278 | AUDITAR CONFIGURACION DE DIVISIONES | Salida de finalización registrada |
+| 1280 | ACTUALIZAR DIVISIONES 2026 | Salida de finalización registrada |
+| 1281 | PRUEBAS DE LIGAS 2026 | Ejecución/resultado no confirmado en ese registro |
+| 1282 | REVISAR CALENDARIOS | Salida de finalización registrada |
+| 1283 | PREPARAR PRUEBAS DE CALENDARIOS | Salida de finalización registrada |
+| 1284 | AGREGAR PRUEBAS DE CALENDARIOS | Salida de finalización registrada |
+| 1285 | COMPILAR PRUEBA DE CALENDARIOS | Salida de finalización registrada |
+| 1286 | PRUEBAS AISLADAS DE CALENDARIOS | Salida de finalización registrada |
+| 1287 | COMPATIBILIDAD DE PARTIDAS ANTIGUAS | Salida de finalización registrada |
+| 1288 | PREPARAR CARGA SEGURA DE CARRERAS | Salida de finalización registrada |
+| 1289 | AGREGAR PRUEBA DE CARGA REAL | Salida de finalización registrada |
+| 1290 | PROBAR CARRERAS ANTIGUAS | Salida de finalización registrada |
+| 1291 | RESPALDO DEFINITIVO | Salida de finalización registrada |
+| 1293 | ARCHIVAR TEMPORALES | Salida de finalización registrada |
+| 1294 | LIMPIEZA SEGURA DE TEMP | Ejecución/resultado no confirmado en ese registro |
+| 1296 | AUDITORIA COMPLETA DE LIGAS 2026 | Salida de finalización registrada |
+| 1297 | ORIGEN DE LOS EQUIPOS EN EL MENU | Salida de finalización registrada |
+| 1298 | INVESTIGAR MENU DE NUEVA CARRERA | Salida de finalización registrada |
+| 1299 | PREPARAR CORRECCION DEL MENU | Salida de finalización registrada |
+| 1300 | PREPARAR CATALOGO INDEPENDIENTE | Salida de finalización registrada |
+| 1301 | CATALOGO INDEPENDIENTE 2026 | Salida de finalización registrada |
+
+### K.1. Incidentes y precisiones sobre el índice
+
+- Paso 1214: un registro de pegado mostraba errores de sintaxis PowerShell; no corresponde declarar ese intento como prueba ejecutada con éxito.
+- Pasos 1224, 1236, 1259, 1266, 1271 y 1281: hay transcripciones cuyo final no acredita un cierre completo; se prosiguió mediante pasos correctivos o de revisión.
+- Paso 1301: la primera aplicación terminó correctamente y una repetición se negó a escribir sobre un respaldo ya existente; ese rechazo es distinto de un fallo de la primera modificación.
+- Pasos posteriores sin transcript individual en el archivo montado se reflejan únicamente al nivel respaldado por el resumen y las respuestas del usuario; no se les inventan tiempos, commits ni hashes.
+
+<!-- FIN_ANEXO_FOOTBALLITO_20261017_HASTA_PASO_1313_V1 -->
+
+<!-- FOOTBALLITO_AVANCES_1316_1345_20261017 -->
+
+## Avances del 17 de octubre de 2026 - Pasos 1316 a 1345
+
+### Entrenador desempleado
+- Se revisaron la continuidad de carrera sin club, la interfaz grafica, el avance de dias y semanas, y la persistencia.
+- Se incorporo el filtro FOOTBALLITO_TEST_FILTER para ejecutar pruebas individuales sin lanzar toda la bateria.
+- Las pruebas unemployed_season_transition y unemployed_disk_roundtrip aprobaron.
+
+### Competiciones chilenas
+- Se verificaron cinco divisiones activas: Primera Division (16), Primera B (16), Segunda Profesional (14), Tercera A (14) y Tercera B (28).
+- Se identifico el archivo data/LigaChilena/competition_rules.csv como fuente de configuracion.
+- Se corrigio de 16 a 14 el numero de equipos de Tercera A en las reglas integradas de src/competition/competition.cpp.
+- Se verificaron reglas, calendarios, ascensos y descensos mediante pruebas automatizadas.
+- Estas pruebas no constituyen una certificacion independiente de los reglamentos oficiales chilenos de 2026.
+
+### Eliminacion de partidas mediante Papelera
+- Se audito deleteCareerSave en src/gui/gui_actions.cpp.
+- El borrado definitivo mediante std::remove fue sustituido por IFileOperation de Windows.
+- Se incorporaron confirmacion, validacion de seleccion y comprobaciones de resultado.
+- Se configuraron las bibliotecas Windows necesarias en CMakeLists.txt.
+- Se ajusto localmente _WIN32_IE a 0x0700 para compilar con MinGW UCRT64.
+- Se crearon exclusivamente dos archivos ficticios de prueba: career_prueba_papelera_1340.txt y su .bak.
+- El usuario confirmo que ambos archivos llegaron a la Papelera de Windows.
+- Posteriormente, el usuario elimino definitivamente esos archivos ficticios de la Papelera.
+- La restauracion de archivos desde la Papelera no fue ensayada.
+
+### Validacion final - Paso 1345
+- FootballManager: compilacion correcta.
+- FootballManagerTests: compilacion correcta.
+- Pruebas automatizadas seleccionadas: 11 aprobadas, 0 fallidas.
+- Se verificaron mediante SHA-256 los 20 archivos existentes en saves: sin modificaciones.
+- Las tres carreras personales permanecen presentes.
+- No se realizaron commit ni push.
+
+### Precauciones y continuidad
+- Mantener el comportamiento de Papelera y comprobar errores al modificarlo nuevamente.
+- No utilizar carreras personales como archivos de pruebas destructivas.
+- No recrear respaldos externos ni carpetas previamente eliminadas sin autorizacion.
+- Conservar el historial anterior y los cambios locales pendientes de Git.
+- Continuar con las mejoras visuales y funcionales que todavia no esten resueltas.
+
+<!-- FIN_FOOTBALLITO_AVANCES_1316_1345_20261017 -->
+
+<!-- FOOTBALLITO_AVANCES_1347_1362_20261017 -->
+
+## Avances verificados - Pasos 1347 a 1362
+
+### Interfaz general
+
+- Pasos 1347-1348: revision visual de menu principal, carga de carreras y seleccion de clubes.
+- Se comprobaron controles de interfaz y navegacion por listas.
+- No se realizaron cambios de codigo durante esa revision.
+
+### Auditoria de negociaciones
+
+- Pasos 1349-1353: identificacion de pendientes y auditoria del mercado de fichajes.
+- Se verificaron las rutas de negociacion entre clubes y jugadores.
+- La formalizacion comprueba acuerdos, identidad, temporada, presupuesto y plantillas.
+- La prueba existente verifica rechazo de una segunda formalizacion.
+
+### Pruebas automaticas
+
+- Paso 1354: prueba de formalizacion interactiva aprobada.
+- Paso 1355: seis pruebas de negociacion aprobadas.
+- Paso 1356: nueve pruebas adicionales de fichajes aprobadas.
+- Total: 16 pruebas relacionadas con fichajes superadas.
+- Paso 1361: ambos ejecutables compilados correctamente y 16/16 pruebas PASS.
+
+### Confirmacion final de compra
+
+- Pasos 1357-1359: auditoria de acciones y dialogos de la GUI.
+- Paso 1360: incorporada una confirmacion final en runBuyAction.
+- La ventana muestra jugador, clubes, importe, salario, contrato, primas y clausula.
+- El boton No es la opcion predeterminada.
+- Rechazar la confirmacion impide llamar al servicio de formalizacion.
+
+### Verificacion manual
+
+- Paso 1362: prueba con carrera independiente de CSD Colo-Colo.
+- Vicente Bernedo: agente rechaza iniciar contrato por proyecto deportivo insuficiente.
+- Damian Tello: representante acepta las condiciones.
+- Se visualizo correctamente la ventana de confirmacion final.
+- El usuario confirmo que cancelar mediante No funciono.
+- La comprobacion posterior mostro intactos los 20 archivos originales de saves.
+
+### Pendientes posteriores
+
+- Probar manualmente el camino afirmativo de confirmacion con carrera aislada.
+- Revisar la persistencia y el guardado despues de formalizar un fichaje.
+- Continuar con los pendientes funcionales historicos y de interfaz.
+
+### Precauciones
+
+- Conservar los 88 clubes de las cinco divisiones chilenas de 2026.
+- No modificar ni eliminar las tres carreras personales existentes.
+- No descartar los cambios locales pendientes de Git.
+- No realizar commit ni push sin autorizacion expresa.
+- No crear respaldos nuevos sin autorizacion.
+
+<!-- FOOTBALLITO_AVANCES_1363_1366_20261017 -->
+
+## Avances verificados - Pasos 1363 a 1366
+
+### Documentacion anterior
+
+- Paso 1363: registrados los avances de los Pasos 1347 a 1362.
+- El historial preexistente fue preservado.
+- Los guardados se mantuvieron intactos durante esa operacion.
+
+### Auditoria de persistencia
+
+- Paso 1364: revisados los servicios saveCareerService y loadCareerService.
+- Se confirmo la conexion de los botones Guardar y Cargar.
+- El flujo runBuyAction no guarda directamente la carrera al finalizar.
+- Se decidio validar el guardado manual y la posterior carga.
+
+### Prueba de compra real
+
+- Paso 1365: creada una carrera independiente con manager prueba_1365_persistencia.
+- Club utilizado: CSD Colo-Colo.
+- Jugador adquirido: Nicolas Temperini.
+- Club vendedor: Deportes Copiapo.
+- Precio del traspaso: 500000.
+- Salario semanal acordado: 26449.
+- Duracion del contrato: 151 semanas.
+- Presupuesto antes de comprar: 4931499.
+- Presupuesto despues de comprar: 4314652.
+- Coste total inmediato observado: 616847.
+- Se confirmo visualmente la incorporacion a la plantilla.
+
+### Comprobacion tras volver a abrir
+
+- Paso 1366: el usuario cerro y volvio a abrir Footballito.
+- Se cargo nuevamente la carrera prueba_1365_persistencia.
+- Nicolas Temperini seguia presente en CSD Colo-Colo.
+- El salario seguia siendo 26449 y el contrato de 151 semanas.
+- La captura posterior mostro un presupuesto de 3818048.
+- El usuario explico que la diferencia adicional se debia a renovaciones de contratos.
+- No se considera esa disminucion un fallo de fichajes; su desglose no fue auditado.
+
+### Resultado de la validacion
+
+- Persistencia de la compra: CONFIRMADA mediante recarga visual.
+- Persistencia del salario y duracion: CONFIRMADA.
+- Negociaciones: 16 pruebas automaticas aprobadas anteriormente.
+- Cancelacion de compra mediante No: verificada anteriormente.
+- Confirmacion afirmativa de compra: verificada visualmente.
+- No fue necesario modificar nuevamente el sistema de transferencias.
+
+### Pendientes
+
+- Continuar revisando los pendientes funcionales del historial.
+- Revisar en otra etapa si conviene guardar automaticamente despues de un fichaje.
+- Mantener pruebas de integridad y regresion en futuras modificaciones.
+- Conservar los 88 clubes chilenos y las cinco divisiones oficiales de 2026.
+- Proteger las carreras personales y todos los cambios locales.
+- No realizar commit ni push sin autorizacion.
+- No eliminar carreras de prueba sin autorizacion.
+
+<!-- FOOTBALLITO_HISTORIAL_COMPLETO_1198_1451H_1452C -->
+
+## Actualizacion integral Footballito - 21 de octubre de 2026
+
+### Alcance del registro
+
+Este anexo consolida el desarrollo realizado en el chat desde el Paso 1198 hasta el Paso 1451H y la auditoria del Paso 1452A.
+
+Los pasos 1198-1366 ya aparecen en el historial original. Sus detalles no se eliminan ni sustituyen.
+
+Las fases posteriores se agregan porque la auditoria encontro seis periodos sin una seccion cronologica identificable.
+
+El contenido diferencia las implementaciones comprobadas, las revisiones, las pruebas y las tareas futuras. No representa una transcripcion literal de todos los mensajes.
+
+### 1. Pasos 1198-1251 - Entrenador desempleado y continuidad
+
+- Se trabajo en el avance del calendario con entrenador desempleado.
+- Se revisaron la continuidad de la carrera, ofertas laborales y comportamiento de la interfaz.
+- Se incorporaron verificaciones de guardado y carga para el estado desempleado.
+- El proyecto conserva pruebas de persistencia en disco y de transicion de temporada.
+- Los detalles originales permanecen en las secciones anteriores del historial.
+
+### 2. Pasos 1252-1275 - Estadios
+
+- Se investigaron, catalogaron e integraron estadios del futbol chileno.
+- Se realizaron comprobaciones especificas de las referencias y datos de estadios.
+- El registro maestro data/configs/stadium_registry.csv debe conservarse.
+- No se deben perder las correcciones historicas ni reemplazar el catalogo sin comprobacion.
+
+### 3. Pasos 1276-1313 - Divisiones y carreras
+
+- Se revisaron las competiciones chilenas para la temporada 2026.
+- Se trabajo con cinco niveles y un catalogo de 88 clubes.
+- Se corrigieron comportamientos relacionados con Nueva carrera y la seleccion de equipos.
+- Se incorporaron pruebas de calendario, de compatibilidad de carreras antiguas y de carga.
+- Se investigaron incidentes de desaparicion de archivos de guardado.
+- Se recuperaron y comprobaron archivos afectados.
+- Se mantiene la prohibicion de ejecutar pruebas destructivas sobre carreras personales.
+
+### 4. Pasos 1316-1345 - Eliminacion mediante Papelera
+
+- Se sustituyo el borrado directo por una operacion de envio a la Papelera de Windows.
+- El codigo comprueba la seleccion, impide borrar la carrera activa y solicita confirmacion.
+- La interfaz advierte del tratamiento de archivos .bak asociados.
+- Se realizaron pruebas con archivos ficticios.
+- La restauracion desde la Papelera sigue sin estar acreditada como prueba manual ejecutada.
+- El procedimiento antiguo no debe clasificarse como fallo actual sin considerar esta correccion posterior.
+
+### 5. Pasos 1347-1366 - Negociaciones y persistencia
+
+- Se auditaron las negociaciones de fichajes.
+- Se ejecutaron pruebas automaticas especificas de compras y negociaciones.
+- Se verificaron las opciones de confirmacion y cancelacion.
+- Se comprobo una compra real en la carrera de prueba de CSD Colo-Colo.
+- Se guardo y recargo esa carrera para comprobar la persistencia del fichaje.
+- Queda por decidir si una compra debe provocar un guardado automatico.
+- Los resultados originales permanecen documentados en las secciones 1347-1366.
+
+### 6. Pasos 1367-1384 - Dificultad, calendario y Match Center
+
+- Se continuo el trabajo sobre dificultad Accesible, calendario diario y simulacion de encuentros.
+- Se revisaron interacciones del Match Center y presentacion de eventos.
+- Se mantuvo la preocupacion por el efecto del motor de partidos sobre las divisiones simuladas en segundo plano.
+- Las pruebas e inspecciones efectuadas no equivalen a una validacion manual exhaustiva de toda la interfaz.
+- Queda pendiente completar las pruebas manuales del Match Center en cuatro dificultades, como local y visitante.
+
+### 7. Pasos 1385-1405 - Resumen y ultimo partido
+
+- Se amplio el resumen final del encuentro y su cronologia.
+- Se integraron referencias al ultimo partido y su informe guardado.
+- Se incorporaron mejoras en la interfaz y en el dashboard.
+- Marcas localizadas en codigo:
+  FOOTBALLITO_MATCH_FINAL_SUMMARY_1388.
+  FOOTBALLITO_FINAL_DASHBOARD_1390.
+  FOOTBALLITO_LAST_MATCH_ENTRY_1400.
+  FOOTBALLITO_LAST_MATCH_LINK_1402.
+  FOOTBALLITO_LAST_MATCH_PANEL_1405.
+- Se verifico la presencia de openLastSavedMatchSummary.
+- Esta funcion presenta informacion del partido, no una simulacion visual 2D animada.
+
+### 8. Pasos 1406-1417 - Archivo de partidos
+
+- Se trabajo en un archivo persistente de encuentros.
+- Se añadieron o corrigieron vistas para consultar resultados archivados.
+- Se incluyeron cronologia, eventos y referencias al estadio.
+- La serializacion contiene MATCH_ARCHIVE_TIMELINE.
+- Marcas identificadas:
+  FOOTBALLITO_MATCH_ARCHIVE_1407.
+  FOOTBALLITO_ARCHIVE_UI_1411.
+  FOOTBALLITO_ARCHIVE_FIX_1414.
+  FOOTBALLITO_ARCHIVE_STADIUM_1415.
+- El archivo de encuentros propios y el historial global tienen finalidades complementarias.
+
+### 9. Pasos 1418-1435 - Historial global
+
+- Se incorporo historial de encuentros de todas las divisiones.
+- Se incluyeron resultados simulados por la IA.
+- Se trabajo en la captura de partidos, las jornadas, el orden y los filtros.
+- Se añadieron vistas para consultar resultados de todas las competiciones.
+- Se mejoro la clasificacion del historial de Tercera B por zonas.
+- Se implementaron datos para informes de partidos globales.
+- La serializacion contiene WORLD_MATCH_COUNT y registros asociados.
+- Marcas localizadas:
+  FOOTBALLITO_WORLD_MATCH_HISTORY_1419.
+  FOOTBALLITO_WORLD_CAPTURE_1420.
+  FOOTBALLITO_GROUP_HISTORY_1423.
+  FOOTBALLITO_GLOBAL_VIEW_1425.
+  FOOTBALLITO_WORLD_ORDER_1427F.
+  FOOTBALLITO_TERCERAB_HISTORY_1430.
+  FOOTBALLITO_WORLD_REPORT_1434.
+- Se comprobaron registros de partidos, contadores y conservacion de resultados previos.
+- En una comprobacion se observaron 88 registros globales; fue un valor de esa prueba, no una cantidad fija de todos los turnos.
+- Las pruebas manuales se realizaron mediante una carrera independiente.
+
+### 10. Pasos 1436-1450B - Informes y Segunda Division
+
+- Se continuo mejorando la visualizacion de informes globales.
+- Se verifico FOOTBALLITO_WORLD_REPORT_VIEW_1437.
+- Segunda Profesional quedo configurada como liga unica de 14 clubes.
+- El calendario tiene 26 jornadas, siete partidos por fecha y 182 encuentros totales.
+- Cada club disputa 26 partidos, 13 de local y 13 de visitante.
+- No existen grupos ni playoff de ascenso propios de Segunda.
+- El campeon asciende a Primera B.
+- Los dos ultimos de Segunda descienden a Tercera A.
+- En Tercera A ascienden el campeon y el ganador del playoff.
+- El playoff de Tercera A tiene dos semifinales de ida/vuelta y final unica.
+- Tercera B conserva Zona Norte y Zona Sur con 14 clubes en cada una.
+- Se corrigieron expectativas de pruebas antiguas que asumian grupos y playoffs de Segunda.
+- Se reincorporo el cierre posterior a la semana en el dashboard.
+- Referencias de codigo:
+  FOOTBALLITO_SEGUNDA_TESTS_1443.
+  FOOTBALLITO_SEGUNDA_FIXTURE_1446.
+  FOOTBALLITO_SEGUNDA_RELEGATION_TEST_1448.
+  FOOTBALLITO_DASHBOARD_POST_WEEK_1448.
+  FOOTBALLITO_TERCERA_B_ZONAS_1449.
+  FOOTBALLITO_TERCERA_A_PLAYOFF_TEST_1450.
+- El Paso 1450B verifico compilacion y bateria completa de 211 pruebas aprobadas.
+- Permanece una advertencia de compilacion por resolveSegundaSeason, codigo antiguo sin uso.
+
+### 11. Pasos 1451A-1451E - Auditoria de pendientes
+
+- Se revisaron los pendientes historicos antes de actualizar el documento.
+- Se detectaron 51 casillas antiguas, no necesariamente 51 errores vigentes.
+- Se conciliaron mejoras anteriores de Papelera, fichajes y entrenador desempleado.
+- Git mostraba 56 archivos versionados modificados y 53 sin seguimiento en la auditoria.
+- Se detecto que Tercera A activa utilizaba los mismos clubes para promocion y descenso directo cuando habia 14 participantes.
+- Se compararon las rutas de transicion con Segunda, Tercera A y Tercera B activas.
+- Se detectaron pruebas sinteticas antiguas con 16 clubes de Tercera A.
+- Se identifico la necesidad de comprobar la estructura real de 14 clubes sin borrar las pruebas historicas.
+
+### 12. Paso 1451F - Correccion de Tercera A
+
+- Se corrigieron las posiciones de promocion y descenso en Tercera A activa.
+- Con 14 clubes, los puestos 11 y 12 juegan promocion contra Tercera B.
+- Los puestos 13 y 14 descienden directamente.
+- Con 16 clubes sinteticos se conserva el escenario historico de promocion de 13 y 14 y descenso de 15 y 16.
+- Se extendio la prueba tercera_a_b_transition_consistency.
+- Se verificaron las transiciones de 14 clubes con Tercera A y B activas.
+- Se añadieron comprobaciones de duplicados en los resúmenes de descensos.
+- Se verificaron compilacion, pruebas especificas y bateria de 211 pruebas.
+
+### 13. Pasos 1451G-1451H - Cruces de Tercera B
+
+- Se comprobo que anteriormente los perdedores de Cruce 1 y Cruce 2 avanzaban hacia la promocion.
+- Se modificaron las rutas activa e inactiva para seleccionar a los ganadores.
+- Cruce 1 enfrenta al segundo de Zona Sur con el tercero de Zona Norte.
+- Cruce 2 enfrenta al segundo de Zona Norte con el tercero de Zona Sur.
+- Los ganadores disputan los cruces de promocion contra Tercera A.
+- Los campeones de ambas zonas mantienen el ascenso directo segun las reglas internas del juego.
+- Se incorporo una regresion que identifica al ganador real por resultado global o penales.
+- Se verifico que participe en la promocion correspondiente.
+- Compilacion de FootballManager: correcta.
+- Compilacion de FootballManagerTests: correcta.
+- Pruebas especificas: aprobadas.
+- Bateria completa: 211 PASS, 0 FAIL.
+- Git diff check: 0.
+- Los 22 guardados permanecieron intactos.
+- No se ha certificado independientemente la correspondencia exacta de todas estas reglas con el reglamento oficial ANFA 2026.
+
+### 14. Paso 1452A - Comprobacion del historial
+
+- El historial anterior tenia 10910 lineas.
+- Se examinaron doce bloques cronologicos.
+- Los seis bloques comprendidos entre 1198 y 1366 ya tenian referencias.
+- Los seis bloques posteriores carecian de anclas cronologicas identificadas.
+- Se revisaron 244 archivos de codigo y cabeceras.
+- Se localizaron 60 referencias de marcas numeradas.
+- Se verificaron funciones de informes, cronologia, historial global y competiciones.
+- Se verifico la presencia de pruebas de desempleo, calendario y transicion de temporada.
+- Se confirmaron 22 guardados intactos.
+- Este anexo incorpora las etapas que faltaban documentar.
+
+### 15. Pendientes funcionales y de interfaz
+
+- [ ] Completar pruebas manuales de Match Center en cuatro dificultades y con el usuario de local y visitante.
+- [ ] Revisar interaccion y presentacion de la interfaz grafica.
+- [ ] Comprobar recortes de fechas, textos y controles.
+- [ ] Verificar que una jornada ya disputada no pueda repetirse.
+- [ ] Ampliar las pruebas de autosave, fallos de guardado y recuperacion.
+- [ ] Ejecutar verificaciones de carreras largas y multiples transiciones.
+- [ ] Revisar correspondencia e integracion de escudos SVG.
+- [ ] Verificar una restauracion manual desde la Papelera con archivos ficticios.
+- [ ] Decidir si corresponde un guardado automatico al concretar una compra.
+
+### 16. Pendientes tecnicos
+
+- [ ] Revisar responsabilidades residuales de week_simulation.cpp.
+- [ ] Evaluar refactorizacion de CareerService y callbacks globales.
+- [ ] Aumentar cobertura de pruebas con dependencias inyectadas.
+- [ ] Perfilar rendimiento de simulacion y consultar resultados con historiales grandes.
+- [ ] Revisar codigo heredado de Segunda antes de retirarlo.
+- [ ] Revisar archivos Git modificados y sin seguimiento antes de una futura publicacion.
+- [ ] Comprobar los reglamentos oficiales cuando se pretenda exactitud normativa.
+- [ ] Mantener pruebas de regresion de las cinco divisiones.
+
+### 17. Funciones futuras
+
+- [ ] Visualizacion de encuentros 2D estilo Football Manager.
+- [ ] Minijuego interactivo de penales.
+- [ ] Multijugador.
+- [ ] Torneos adicionales, incluida una posible Copa Libertadores.
+- [ ] Academias juveniles y formacion.
+- [ ] Tutoriales, mejoras de IA y otras expansiones del backlog historico.
+- [ ] Evaluar de forma independiente cualquier migracion tecnologica mayor.
+
+### 18. Proteccion y continuidad del proyecto
+
+- No modificar, abrir para pruebas destructivas ni eliminar las carreras personales.
+- Mantener protegida la carrera de prueba salvo autorizacion expresa.
+- Preservar data/configs/stadium_registry.csv.
+- Preservar escudos SVG y los archivos locales sin seguimiento.
+- No utilizar git reset, revert ni comandos destructivos sin autorizacion.
+- No hacer commit ni push sin solicitud expresa.
+- Conservar UTF-8 y terminaciones de linea cuando se edite codigo.
+- Usar cambios minimos e identificables y ejecutar regresiones antes de dar por terminada una correccion.
+
+### 19. Estado al cierre de esta actualizacion
+
+La fase de competiciones e historial global ha superado la bateria automatica de 211 pruebas tras el Paso 1451H.
+
+No significa que todo Footballito este terminado. Permanecen pendientes funcionales, visuales, tecnicos y nuevas caracteristicas.
+
+Se conservan las secciones anteriores del historial. Esta actualizacion es exclusivamente aditiva.
+
+<!-- FIN_FOOTBALLITO_HISTORIAL_COMPLETO_1198_1451H_1452C -->
+
+<!-- FOOTBALLITO_CIERRE_GUARDADOS_1453S_20261021 -->
+## Cierre 1453A-1453R - Guardado seguro y recuperacion de carreras
+
+**Fecha:** 2026-10-21
+**Estado:** Implementado, compilado, probado y archivado.
+
+### Cambios incorporados
+- 1453A-1453C: auditoria de guardados, backups, autosaves y rutas de carga.
+- 1453D: reemplazo de guardados sin borrar previamente el principal; preparacion separada del backup y regresion de fallo controlado.
+- 1453E-1453G: inspeccion de la interfaz, el explorador y la generacion de rutas independientes.
+- 1453H: intento detenido por error de sintaxis de PowerShell; no se valido como implementacion.
+- 1453I-1453J: motor de recuperacion desde .bak hacia una copia independiente; correccion de comparacion de rutas de Windows.
+- 1453K: integracion en GUI con confirmacion explicita y opcion No predeterminada; visibilidad de partidas posiblemente danadas con respaldo.
+- 1453L-1453M: creacion de escenario sintetico y manifiesto de integridad.
+- 1453N-1453O: primera recuperacion sintetica identificada y auditada; no se considero validada la cancelacion en ese intento.
+- 1453P: cancelacion con No comprobada visualmente; no se crearon archivos adicionales.
+- 1453Q: recuperacion con Si comprobada visualmente; segunda copia generada y panel de Recuperable FC abierto.
+- 1453R: archivo de las cuatro evidencias sinteticas y restauracion de saves a sus 22 archivos originales.
+
+### Evidencias y validaciones
+- Compilacion de FootballManager y FootballManagerTests: correcta.
+- Ultima bateria automatica completa: 213 PASS, 0 FAIL.
+- Regresion del backup y recuperacion independiente: aprobadas.
+- Prueba manual de No: cancelacion sin crear copia adicional.
+- Prueba manual de Si: copia recuperada independiente y cargada correctamente.
+- Integridad SHA-256: 22 partidas originales intactas.
+- Evidencias conservadas: build-ci/qa_archive_1453R (4 archivos).
+- Manifiesto: build-ci/footballito_qa_1453M_manifest.json.
+
+### Precauciones y pendientes
+- No se ha demostrado resistencia absoluta frente a cortes de energia o fallos fisicos de disco.
+- Evitar sobrescribir manualmente una partida danada antes de recuperar su respaldo.
+- Mantener las pruebas con archivos sinteticos y preservar las carreras originales.
+- No se hizo commit ni push de estos cambios.
+
+<!-- FOOTBALLITO_1454H_20261022_REGISTRO_COMPLETO -->
+
+---
+
+# ANEXO CRONOLOGICO - FASE 1454H
+## Auditoria, pruebas manuales del Match Center y cierre de QA
+
+**Fecha:** 22 de octubre de 2026.
+**Proyecto:** Footballito.
+**Pasos documentados:** 1454H.1 a 1454H.18.
+**Estado:** Auditorias realizadas, dos pruebas manuales aprobadas, entorno QA eliminado y seis pruebas aplazadas por decision del usuario.
+
+Este anexo es exclusivamente aditivo. No sustituye las entradas anteriores.
+
+## 1. Punto de partida y alcance
+
+Se retomo Footballito a partir del cierre documentado del Paso 1454G.
+
+La fase 1454A-1454G ya habia identificado las cuatro dificultades y habia aprobado cinco pruebas automatizadas relacionadas con configuracion, IA, tacticas, sustituciones y contexto del Match Center.
+
+Esos resultados eran antecedentes del chat anterior. No se volvieron a ejecutar esas cinco pruebas durante la fase 1454H.
+
+El objetivo inicial de 1454H fue realizar ocho comprobaciones manuales:
+- Accesible: local y visitante.
+- Normal: local y visitante.
+- Desafiante: local y visitante.
+- Realista: local y visitante.
+
+La prioridad absoluta fue conservar los 22 archivos originales de la carpeta saves y evitar cualquier ensayo destructivo sobre las carreras reales.
+
+No se realizaron modificaciones al codigo fuente durante esta fase.
+
+## 2. Pasos 1454H.1-1454H.3A - Auditoria de seguridad
+
+### 1454H.1 - Estado inicial
+
+Se verifico:
+- Existencia del directorio del proyecto.
+- Presencia de 22 archivos originales dentro de saves, contando recursivamente.
+- Disponibilidad del manifiesto build-ci/footballito_qa_1453M_manifest.json.
+- Existencia de FootballManager.exe y FootballManagerTests.exe en build-ci/bin.
+- Localizacion inicial de funciones de la interfaz grafica.
+
+Los 22 elementos representan archivos originales protegidos de saves; no todos son necesariamente carreras de usuario.
+
+### 1454H.2 - Estructura del manifiesto
+
+Se examinaron los campos:
+- Step y Created.
+- OriginalSaves: 22 registros con Path y SHA256.
+- ProtectedFiles: 9 registros con Path y SHA256.
+- QAPrimary, QABackup, PrimarySHA256 y BackupSHA256.
+
+Se utilizo ese manifiesto para comprobar la integridad sin modificar los archivos.
+
+### 1454H.3 - Integridad SHA-256
+
+Resultado:
+- 22 de 22 archivos originales de saves: hashes correctos.
+- 8 de 9 archivos adicionales protegidos: hashes coincidentes con el manifiesto antiguo.
+- La diferencia correspondio a HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md.
+
+No se atribuyo esa diferencia a una corrupcion de partidas.
+
+### 1454H.3A - Investigacion del historial
+
+Se inspecciono el archivo historico sin corregirlo ni revertirlo.
+
+Observaciones del momento:
+- Tamano registrado: 603561 bytes.
+- SHA-256 observado:
+  F4ECA6DDDA5FB4A2F81E13543828E89D635CEE9BC5A1187E1336F7278112F566
+- Presencia de la marca de cierre FOOTBALLITO_CIERRE_GUARDADOS_1453S_20261021.
+- Git mostraba el historial como modificado.
+- git diff --numstat mostraba 1387 inserciones y 0 eliminaciones.
+- git diff --check no encontro errores.
+
+No se considero demostrado que todas esas inserciones correspondieran exclusivamente al paso 1453S.
+
+Se decidio conservar el historial existente sin restauraciones destructivas.
+
+## 3. Pasos 1454H.4-1454H.8 - Revision del codigo
+
+Estas actividades fueron inspecciones de lectura, no implementaciones nuevas.
+
+### Interfaz grafica
+
+Archivo principal inspeccionado:
+src/gui/gui_actions.cpp
+
+Se revisaron los flujos de:
+- startNewCareer.
+- loadCareer.
+- saveCareer.
+- Inicio de simulacion y Match Center.
+- Proteccion de acciones con actionInProgress.
+- Uso de workerCareer y servicios de simulacion.
+
+Se observo que el Match Center ya se integraba al flujo de carrera y a la configuracion de presentacion detallada.
+
+### Creacion de carreras
+
+Archivo:
+src/career/app_services_career.cpp
+
+Se revisaron:
+- startCareerService.
+- buildUniqueCareerSavePath.
+- Generacion de rutas de guardado segun entrenador y club.
+- Seleccion de nombres alternativos cuando ya existe una carrera o su respaldo.
+
+No se cambio la generacion de nombres de partidas.
+
+### Guardado y rutas
+
+Archivo:
+src/io/save_manager.cpp
+
+Se inspeccionaron:
+- normalizeSavePath.
+- resolveSavePath.
+- Uso de archivos temporales y respaldos.
+- Resolucion de rutas mediante las utilidades del proyecto.
+
+No se modificaron los mecanismos de guardado seguro ni recuperacion de backups ya implementados en la fase 1453.
+
+### Identificacion de la raiz del proyecto
+
+Archivo:
+src/utils/utils.cpp
+
+Se revisaron:
+- looksLikeProjectRoot.
+- detectProjectRoot.
+- projectRootPath.
+- resolveProjectPath.
+
+Se observo que la deteccion utiliza el directorio actual y la ubicacion del ejecutable, buscando referencias como CMakeLists.txt y data/configs/league_registry.csv.
+
+Esto permitio planificar un entorno de ejecucion independiente.
+
+### Inicio del programa y configuracion
+
+Archivos revisados:
+- src/main.cpp.
+- src/engine/game_controller.cpp.
+- src/engine/game_settings.cpp.
+
+Se verificaron referencias al inicio del controlador, carga de configuracion persistida y guardado de ajustes.
+
+### Fixture automatizado existente
+
+Archivo:
+tests/project_tests.cpp
+
+Se identifico FOOTBALLITO_GUI_FIXTURE_1453L.
+
+Ese escenario servia para las pruebas sinteticas de recuperacion de guardados de la fase 1453, no para reproducir directamente los ocho escenarios del Match Center.
+
+No se incorporaron nuevos tests automatizados.
+
+## 4. Paso 1454H.9 - Creacion del entorno QA
+
+Se creo un directorio temporal independiente:
+
+%TEMP%/Footballito_QA_1454H_20261022
+
+Se incluyeron copias de los recursos necesarios para ejecutar Footballito, como:
+- CMakeLists.txt.
+- data/.
+- assets/.
+- logos_equipo/.
+- FootballManager.exe.
+- Dependencias DLL disponibles junto al ejecutable, cuando correspondia.
+- Una carpeta saves QA inicialmente vacia.
+
+Antes de la creacion se verificaron condiciones de aislamiento y se rechazaron enlaces de archivos o carpetas que pudieran comprometer el entorno.
+
+Resultado:
+- Entorno QA preparado.
+- Saves QA inicialmente con 0 archivos.
+- Originales presentes: 22.
+- Originales despues: 22.
+
+Esta carpeta era temporal y no sustituia ninguna carpeta del proyecto original.
+
+## 5. Paso 1454H.10 - Primera ejecucion independiente
+
+Se ejecuto FootballManager.exe usando como directorio de trabajo la carpeta QA.
+
+Resultado de PowerShell:
+- Originales antes: 22/22 hashes correctos.
+- Codigo de salida del ejecutable: 0.
+- Originales despues: 22/22 hashes correctos.
+
+Durante esa ejecucion aparecieron archivos de configuracion dentro de saves QA.
+
+No se inicio una carrera real ni se alteraron los archivos originales.
+
+## 6. Pasos 1454H.11-1454H.11C - Preparacion de carrera ficticia
+
+### 1454H.11 - Detencion preventiva
+
+El script impidio continuar porque la carpeta saves QA ya contenia archivos.
+
+Esta detencion fue deliberada; no se considero un error confirmado del juego.
+
+### 1454H.11A - Identificacion de archivos generados
+
+Se encontraron dos archivos:
+- game_settings.cfg, 210 bytes al momento de la inspeccion.
+- roster_validation_report.txt, 129 bytes.
+
+Se consultaron nombres, tamanos, fechas y hashes.
+
+La carpeta QA no contenia todavia una carrera.
+
+Los 22 archivos originales seguian presentes.
+
+### 1454H.11B - Segunda ejecucion
+
+Se ajusto el procedimiento para aceptar esos dos archivos esperados.
+
+Resultado:
+- Ambos archivos QA fueron reconocidos.
+- Footballito termino con codigo 0.
+- Originales: 22/22 hashes correctos.
+- Todavia no se habia guardado una carrera ficticia.
+
+### 1454H.11C - Creacion de la carrera
+
+Se creo y guardo una carrera independiente:
+
+career_qa1454h_cd_cobreloa.txt
+
+Datos:
+- Entrenador: QA1454H.
+- Equipo: CD Cobreloa.
+- Tamano inicial observado: 640437 bytes.
+- Configuracion game_settings.cfg: 214 bytes despues de configurarla.
+- Simulacion seleccionada: Detallada / Match Center.
+- Dificultad observada: Accesible.
+
+Resultado:
+- Una carrera ficticia detectada dentro de QA.
+- Codigo de salida 0.
+- Originales: 22/22 hashes correctos.
+
+No se utilizo ninguna carrera personal para estas pruebas.
+
+## 7. Pasos 1454H.12-1454H.13 - Estado inicial y calendario
+
+### 1454H.12
+
+Se creo, exclusivamente en QA, una copia del estado inicial de Cobreloa:
+
+QA1454H_estado_inicial_cobreloa.txt
+
+La copia y la carrera original de QA tenian hashes SHA-256 coincidentes al momento de crearla.
+
+Se abrio Footballito desde QA y se comprobo:
+- Codigo de salida 0.
+- 22/22 originales correctos.
+- Copia inicial QA intacta.
+
+### 1454H.13
+
+El usuario confirmo desde la interfaz:
+- Dificultad: Accesible.
+- Simulacion: Detallada / Match Center.
+- Primer rival: Union San Felipe.
+- Equipo administrado: CD Cobreloa, local.
+- Fecha del calendario interno: 01-02-2026.
+
+La fecha corresponde al calendario de la partida de Footballito, no a la fecha de ejecucion de la auditoria.
+
+## 8. Paso 1454H.14 - Primera prueba manual del Match Center
+
+Partido:
+CD Cobreloa 1 - 0 Union San Felipe.
+
+Datos:
+- Fecha de partido: 01-02-2026.
+- Dificultad: Accesible.
+- Cobreloa: local.
+- Simulacion: Detallada / Match Center.
+
+El usuario confirmo manualmente:
+- Inicio del encuentro correcto.
+- Pausa y reanudacion correctas.
+- Velocidades disponibles correctas.
+- Instrucciones tacticas funcionales.
+- Sustituciones funcionales.
+- Finalizacion y resumen postpartido correctos.
+
+Resultado funcional: 6 de 6 comprobaciones afirmativas.
+No se reportaron incidencias.
+
+Evidencia de PowerShell:
+- Codigo de salida 0.
+- Originales antes: 22/22.
+- Originales despues: 22/22.
+- Estado inicial QA intacto: True.
+- Carrera QA modificada: True.
+
+Archivos despues del partido:
+- career_qa1454h_cd_cobreloa.txt: 833738 bytes.
+- career_qa1454h_cd_cobreloa.txt.bak: 833738 bytes.
+
+La generacion de un backup QA y la modificacion del guardado fueron observaciones esperadas despues del partido.
+
+## 9. Pasos 1454H.15-1454H.16 - Segundo partido
+
+### 1454H.15 - Inspeccion del calendario
+
+Se propuso conservar una copia del estado posterior al primer partido y buscar el siguiente encuentro visitante.
+
+El usuario identifico:
+- Rival: Union Espanola.
+- Cobreloa: visitante.
+- Fecha: 08-02-2026.
+
+No se recibio la salida completa de PowerShell del paso 1454H.15. Por tanto, no se atribuye una validacion terminal independiente a ese paso.
+
+### 1454H.16 - Segunda prueba manual
+
+Partido:
+Union Espanola 0 - 1 CD Cobreloa.
+
+Datos:
+- Fecha del calendario interno: 08-02-2026.
+- Dificultad: Accesible.
+- Cobreloa: visitante.
+- Simulacion: Detallada / Match Center.
+
+El usuario confirmo:
+- Inicio correcto.
+- Pausa y reanudacion funcionales.
+- Velocidades 1x, 2x y 4x funcionales.
+- Instrucciones tacticas funcionales.
+- Sustituciones funcionales.
+- Finalizacion y resumen correctos.
+
+Resultado funcional: 6 de 6 comprobaciones afirmativas.
+No se reportaron incidencias.
+
+Evidencia de PowerShell:
+- Codigo de salida 0.
+- Originales antes: 22/22 correctos.
+- Originales despues: 22/22 correctos.
+- Estado inicial QA intacto: True.
+- Estado pre-visitante intacto: True.
+- Carrera QA modificada: True.
+
+Archivos despues:
+- career_qa1454h_cd_cobreloa.txt: 1791691 bytes.
+- career_qa1454h_cd_cobreloa.txt.bak: 1791691 bytes.
+
+Las dos pruebas funcionales manuales realizadas sobre Accesible quedaron aprobadas.
+
+## 10. Paso 1454H.17 - Cambio de prioridades
+
+Se propuso crear una carrera ficticia nueva para probar dificultad Normal.
+
+El usuario indico que recordaba que aun no se habian desarrollado nuevos cambios de dificultad en esta fase.
+
+Se reviso nuevamente la continuidad y se aclaro:
+- Las cuatro dificultades ya existian en Footballito.
+- La fase 1454A-1454G habia auditado su funcionamiento y ejecutado pruebas automatizadas.
+- La fase 1454H no habia modificado el codigo de las dificultades.
+- Las dos pruebas manuales de Accesible validaban la GUI y los controles, pero no representaban un trabajo nuevo de equilibrado de la IA.
+- No era obligatorio seguir ejecutando toda la matriz en ese momento.
+
+El usuario decidio dejar las pruebas y el trabajo de dificultad para mucho mas adelante.
+
+El Paso 1454H.17 no se ejecuto como creacion de carrera Normal.
+
+No se agrego una nueva carrera Normal.
+No se modifico el motor de dificultades.
+No se implemento una nueva IA durante este chat.
+
+## 11. Paso 1454H.18 - Eliminacion segura del entorno QA
+
+Por solicitud expresa del usuario, se elimino la carpeta temporal:
+
+%TEMP%/Footballito_QA_1454H_20261022
+
+Antes de eliminar se comprobo:
+- Ruta exacta y nombre del directorio.
+- Ubicacion bajo TEMP.
+- FootballManager cerrado.
+- Ausencia de enlaces inesperados.
+- Existencia de la estructura QA prevista.
+- Originales: 22/22 hashes correctos.
+
+El script elimino solo la carpeta temporal QA.
+
+Salida confirmada:
+- Carpeta temporal QA eliminada.
+- Carpeta QA eliminada: SI.
+- Originales antes: 22/22 correctos.
+- Originales despues: 22/22 correctos.
+- Proyecto original conservado.
+- PASO 1454H.18 SUPERADO.
+
+Las carreras, configuraciones y copias sinteticas de esta fase fueron eliminadas con el directorio QA.
+
+No se elimino ningun archivo original de saves.
+
+No se debe dar por existente esa carpeta temporal ni depender de ella en futuros pasos.
+
+## 12. Resumen consolidado de esta conversacion
+
+Se realizaron:
+- Auditorias de rutas, proyecto, manifiestos y guardados.
+- Inspecciones de las funciones de GUI, servicios de carrera, guardado, deteccion de raiz y configuracion.
+- Creacion y ejecucion de un entorno temporal QA independiente.
+- Identificacion de archivos generados automaticamente.
+- Creacion de una carrera ficticia con Cobreloa.
+- Conservacion y verificacion de estados iniciales ficticios.
+- Dos partidos completos de prueba con dificultad Accesible.
+- Doce comprobaciones manuales afirmativas de funcionalidades, seis en cada partido.
+- Verificaciones repetidas SHA-256 de los 22 archivos originales.
+- Eliminacion verificada del entorno QA.
+
+Resultados deportivos de QA:
+- CD Cobreloa 1-0 Union San Felipe, local, 01-02-2026.
+- Union Espanola 0-1 CD Cobreloa, visitante, 08-02-2026.
+
+No se modifico codigo fuente del juego durante esta conversacion.
+No se agregaron tests automatizados.
+No se ejecuto una nueva bateria automatica completa.
+No se hizo git reset, git restore, git clean, git revert, commit ni push.
+No se modificaron las 22 partidas y archivos originales de saves.
+
+El ultimo resultado completo de tests automatizados heredado de la fase anterior continuaba siendo 213 PASS, 0 FAIL. Esa suite no fue ejecutada de nuevo en 1454H.
+
+## 13. Pendientes expresamente aplazados
+
+Por decision del usuario se dejan para mucho mas adelante:
+
+- [ ] Prueba manual de dificultad Normal jugando como local.
+- [ ] Prueba manual de dificultad Normal jugando como visitante.
+- [ ] Prueba manual de dificultad Desafiante jugando como local.
+- [ ] Prueba manual de dificultad Desafiante jugando como visitante.
+- [ ] Prueba manual de dificultad Realista jugando como local.
+- [ ] Prueba manual de dificultad Realista jugando como visitante.
+- [ ] Analisis detallado del equilibrio y diferencias de comportamiento entre dificultades, cuando el usuario desee retomarlo.
+
+La matriz manual queda en 2 de 8 escenarios completados.
+
+No repetir automaticamente estas pruebas al retomar otros pendientes.
+No recrear el entorno QA eliminado sin una nueva necesidad y autorizacion.
+
+## 14. Otros pendientes que permanecen vigentes
+
+La conclusion de 1454H no significa que Footballito este terminado.
+
+Siguen sujetos a revision futura, respetando lo ya implementado:
+- Comprobar visualmente ausencia de jornadas duplicadas si aporta evidencia nueva.
+- Pruebas de carreras largas, transiciones y compatibilidad.
+- Revisiones de interfaz, fechas, textos recortados y controles.
+- Verificacion de correspondencia de escudos SVG.
+- Autosave y persistencia en casos adicionales no cubiertos.
+- Rendimiento de carreras con grandes historiales.
+- Mejoras funcionales y deuda tecnica de la lista historica.
+- Visualizacion 2D estilo Football Manager como funcionalidad futura independiente.
+
+La recuperacion de respaldos de la fase 1453 ya estaba implementada y comprobada; no debe rehacerse sin motivo.
+
+Conservar la configuracion de Segunda Division Profesional como liga unica de 14 equipos, sin grupos Norte/Sur.
+
+## 15. Reglas para la continuidad
+
+- Preservar los 22 archivos originales de saves.
+- Comparar hashes SHA-256 antes y despues de tareas sensibles.
+- No usar carreras reales en pruebas potencialmente destructivas.
+- No restaurar ni revertir los cambios locales existentes sin permiso.
+- Proteger codigo, datos, escudos SVG y archivos sin seguimiento.
+- No realizar commit ni push sin autorizacion expresa.
+- Trabajar en Windows PowerShell 5.1, un paso por vez.
+- Confirmar resultados reales de PowerShell antes de declarar un paso superado.
+- No atribuir ejecuciones exitosas a pasos sin salida verificable.
+- Evitar rehacer trabajo terminado.
+- Mantener la fase de dificultades aplazada hasta nueva indicacion del usuario.
+
+**Estado de cierre 1454H:** dos pruebas manuales correctas, seis aplazadas, entorno temporal QA eliminado y 22 archivos originales intactos.
+
+<!-- FIN_FOOTBALLITO_1454H_20261022_REGISTRO_COMPLETO -->
+
+## Fase 1454I - Calendario completo validado
+
+<!-- FOOTBALLITO_CALENDAR_FULL_PHASE_1454I_CLOSED -->
+
+- Estado: COMPLETADO.
+- Fecha de cierre: 2026-10-22.
+- Eliminado el limite artificial de 24 encuentros en el filtro Toda la fase.
+- Toda la fase muestra encuentros pendientes desde la jornada actual.
+- Se mantienen los filtros Proximos 5 y Proximos 10.
+- Compatible con entrenadores con club y entrenadores desempleados.
+- Se agregaron pruebas de regresion para ambos escenarios.
+- Corregida la preparacion del calendario ficticio de 26 jornadas.
+- Compilacion de FootballManager y FootballManagerTests: CORRECTA.
+- Bateria automatizada: 213 PASS, 0 FAIL.
+- Pruebas calendar_match_preview y calendar_unemployed_fixtures: PASS.
+- Comprobacion visual del calendario: APROBADA por el usuario.
+- Desplazamiento horizontal y vertical: CORRECTOS.
+- Fechas, rivales, estadios y estados: LEGIBLES.
+- Los partidos ya disputados no se cuentan entre los pendientes.
+- Partidas originales: 22/22 verificadas mediante SHA256.
+- No se recrearon carpetas QA ni carpetas de respaldo.
+
+Archivos de codigo modificados durante esta fase:
+- src/gui/gui_view_competition.cpp
+- tests/project_tests.cpp
+
+No quedan fallos conocidos de esta correccion tras las verificaciones realizadas.
+
+<!-- FOOTBALLITO_HISTORIAL_ACTUALIZACION_1454Q14E4_20261026 -->
+## Actualizacion de historial y pendientes - Pasos 1454A hasta 1454Q.14E4
+
+**Fecha del registro:** 2026-10-26.
+**Ultimo paso instalado segun salida de PowerShell del usuario:** 1454Q.14E4.
+**Estado tecnico verificado en ese paso:** FootballManager y FootballManagerTests compilados; 215 PASS / 0 FAIL; 22/22 partidas guardadas y 46/46 escudos intactos.
+**Advertencia:** Q.14E4 aun requiere validacion visual. Los resultados de compilacion no equivalen a validar toda la GUI.
+
+Este bloque se agrega de forma aditiva al historial anterior. Los pasos de instalacion fallidos constan como tales y las comprobaciones manuales se distinguen de las pruebas automatizadas. **No es una nueva ejecucion de las pruebas ni altera el codigo del juego.**
+
+### FASE 1454A–G — CALENDARIO Y PRUEBAS
+
+- **1454A:** auditoría del repositorio, fuentes, calendarios, estado Git, partidas; se registraron entonces unas 244 fuentes y 22/22 guardados intactos.
+- **1454B:** revisión de `simulateCareerWeek` y `advanceCalendarPhase`, incluyendo barrera `leagueMatchesPlayedThisWeek` para no disputar dos veces la misma fecha y `state.actionInProgress` en la GUI.
+- **1454C:** revisión de partido programado, avance diario, IA de segundo plano y pruebas de duplicación/calendario.
+- **1454D:** propuesto sin evidencia individual de ejecución en la documentación previa; no atribuirle resultados.
+- **1454E:** PASS en `career_play_scheduled_match`, `career_preplayed_week_no_duplicates`, `background_division_regression`.
+- **1454F:** auditoría de Accesible/Normal/Desafiante/Realista y de condiciones local/visitante.
+- **1454G:** cinco pruebas específicas aprobadas (`game_settings_cycle`, `ai_full_match_difficulty_integration`, `ai_difficulty_substitutions`, `ai_in_match_difficulty_tactics`, `interactive_match_career_context`). Se conservaron 22/22 guardados.
+
+### FASE 1454H — VALIDACIÓN MANUAL Y AISLAMIENTO DE QA
+
+- Se preparó una ejecución de Footballito fuera del proyecto original en una carpeta temporal, con copia independiente del ejecutable y recursos necesarios, sin enlaces simbólicos ni interacción con partidas personales.
+- Se comprobó la integridad de **22/22 partidas** mediante rutas y SHA-256 antes/después, tomando como referencia el manifiesto de la fase 1453M donde estuvo disponible.
+- Prueba manual de Match Center con **CD Cobreloa** ante **Unión San Felipe**, dificultad **Accesible**, condición **local**, con inicio, pausa/reanudación, velocidades, cambios tácticos, sustituciones y resumen final correctos; resultado informado **Cobreloa 1–0 San Felipe**.
+- Consta también prueba de **Accesible visitante**. En total se habían comprobado **2 de 8** combinaciones de la matriz manual. Las seis restantes fueron **aplazadas expresamente por el usuario** para mucho más adelante; no desarrollarlas ahora.
+- Los entornos QA temporales antiguos debían eliminarse únicamente después de que un comando verificara la eliminación. No inferir que un entorno sigue o no sigue existiendo sin salida explícita; no confundir este QA con las 22 partidas personales.
+- Dos carreras que habían desaparecido en un hilo anterior fueron **borradas intencionalmente**, no por un fallo del juego; se recuperaron y se verificaron cargas de las carreras relevantes. No reabrir eso como bug.
+
+### FASE 1454Q — EVOLUCIÓN DEL MATCH CENTER 2D
+
+#### 1454Q.1–Q.9 — Preparación, diseño y estabilidad visual
+
+- Se construyó gradualmente la **vista 2D** del campo: terreno, porterías, equipos diferenciados, balón, incidencias, numeración de jugadores, UI moderna e integración en el Match Center Win32.
+- **Q.3B / Q.3C2 / Q.4B:** iteraciones de campo 2D, compatibilidad de renderizado y ajustes de instalación (el nombre exacto de cada subpaso se conserva en los instaladores).
+- **Q.5 / Q.5B:** diseño moderno del Match Center e instalación/corrección de presentación; cronología a la izquierda, campo en medio, estadísticas a la derecha y controles inferiores.
+- **Q.5E:** instalador de **prueba aislada** utilizado después para crear una copia temporal del juego, con `saves` de prueba inicialmente vacíos y verificaciones del proyecto original.
+- **Q.6–Q.6C:** animación y correcciones de interfaz/campo.
+- **Q.7–Q.7C:** corrección de parpadeos y visualización de camisetas y dorsales.
+- **Q.8–Q.8B:** fluidez de movimientos y reloj/tiempos de reproducción; de aquí procedía una parte de la lectura del reloj que se revisó después en Q.14E2.
+- **Q.9–Q.9C:** vestuarios durante el entretiempo, pausas, instrucciones tácticas, sustituciones y cambio de lado para la segunda parte. Q.9C es la corrección posterior consolidada de esta familia.
+
+#### 1454Q.10–Q.12 — Incidencias reales y calibración del motor interactivo
+
+- **Q.10A:** diagnóstico de goles, jugadas y rendimiento.
+- **Q.10B–Q.10C:** integración de **eventos procedentes del motor** (tipo, minuto, zona y equipo) con la reproducción 2D y reducción del trabajo innecesario de repintado; Q.10C fue la versión corregida.
+- **Q.11A–Q.11B:** diagnósticos para resolver por qué aparecían demasiados empates o faltaban goles.
+- **Q.11C:** intento/corrección previa de conversión de goles (consultar los logs históricos si se necesita determinar exactamente qué versión quedó instalada).
+- **Q.11D:** incorporación de goles interactivos basados en xG **solo para el Match Center jugado**; se procuró no modificar la simulación automática de otras divisiones.
+- **Q.12A:** calibración de probabilidad/escala xG para los encuentros interactivos (factor **0,25** documentado).
+- **Q.12C:** reducción del exceso de córners y corrección del club al que pertenece la figura del partido.
+- **Q.12E:** controles tácticos visibles durante pausas incluso en el final de la reproducción; botón para reanudar/continuar sin dejar inoperable la interfaz.
+
+#### 1454Q.13 — Decisiones tácticas finales y botones claros
+
+| Subpaso | Resultado |
+|---|---|
+| **Q.13A** | Puntos de decisión de minuto **80, 85, 87 y 89**, sobre el final del partido interactivo; cambios limitados al motor interactivo, sin modificar ligas automáticas. Instalado con **215 PASS / 0 FAIL**, 22/22 guardados, 46/46 escudos. |
+| **Q.13B** | Prueba manual. El usuario confirmó cambios tácticos en minutos finales y presencia en cronología. Captura con Universidad Católica 1–0 Colo-Colo, con estadísticas y figura del partido consistentes. |
+| **Q.13C** | Falló compilación por acceso a tipo incompleto `LiveMatchDecisionBridge` desde `gui_layout.cpp` (y `<mutex>` faltante). **Restauración y recompilación de la versión anterior satisfactorias**. |
+| **Q.13D** | Corrección del acceso seguro en `gui_actions.cpp`; estados **ACTIVA** (verde) y **PENDIENTE** (dorado) visibles. **215 PASS**, 22/22, 46/46. |
+| **Q.13F–G** | Cinco **botones de instrucciones válidas por mentalidad**, clicables como los cinco de mentalidad; confirmación visual del usuario de que funcionan; **215 PASS** en F. |
+
+**Mentalidades:** Defensiva, Equilibrada, Ofensiva, Presión y Contraataque. Instrucciones compatibles por mentalidad (cinco opciones) de los nueve valores existentes del sistema. No inventar ni habilitar instrucciones incompatibles.
+
+#### 1454Q.14 — Arquitectura 2D, 22 jugadores y secuencias completas
+
+| Subpaso | Implementación / prueba |
+|---|---|
+| **Q.14A** | Separación de la selección de incidencia visible en un módulo independiente `footballito_match_playback_1454q14a.h`; **215 PASS**, protección 22/46. |
+| **Q.14B** | 22 futbolistas reaccionan visualmente según evento/zona; **215 PASS**. Captura mostró los 22 y la cancha; el usuario detectó saltos bruscos. |
+| **Q.14C** | Instalador inicial se detuvo por un ancla de inclusión Q14B demasiado estricta (cero coincidencias). No se aplicó. |
+| **Q.14C2** | Suavizado persistente de posiciones, tope de velocidad, prevención de actualización doble por fotograma y reinicio entre partidos/tiempos. **215 PASS**. |
+| **Q.14D inicial** | Reenvío del PS1 presentó error sintáctico literal `` `n ``; no llegó a ejecutarse. |
+| **Q.14D corregido** | Compiló parcialmente pero falló por variable `small` no declarada en la cabecera del visor. Restauración segura y recompilación de Q14C2 correcta. |
+| **Q.14D3** | Secuencias de jugadas de inicio, pase, desarrollo y desenlace para eventos compatibles (remates, goles, paradas, córners, contraataques). **215 PASS**. Una grabación mostró escenas aún demasiado breves. |
+| **Q.14D4** | **48 fotogramas** por secuencia a 1x, cuatro fases, cola ordenada para no cortar jugadas; descanso reinicia. **215 PASS**; video confirmó mejor legibilidad y transición en las jugadas, pero quedaron cuestiones de sincronización. |
+| **Q.14E** | Retención visual de marcador, cronología y estadísticas durante clips para no revelar el resultado antes de animarlo; círculo para futbolista **más cercano al balón** (aproximación, no posesión confirmada). **215 PASS**. |
+| **Q.14E2** | Dos relojes identificados **JUGADA X / RELOJ Y**, evitando que `phase` reescriba el minuto de una animación anterior. **215 PASS**. El video mostró desfases grandes y escenas fuera de orden. |
+| **Q.14E3** | Deduplicación, orden por minuto, descarte solo de **animaciones pendientes** obsoletas, duración acorde a 1x/2x/4x. **215 PASS**. Video: mejora clara, aunque se observó ocasionalmente diferencia de **cinco minutos** y estadísticas liberadas por bloques. |
+| **Q.14E4** | Duración adaptativa: escenas normales **48 cuadros** a 1x, siguiente escena acortada si la cola llega a **3–4 minutos** de desfase; cifras retenidas etiquetadas **«EN ESPERA»**, sin inventar valores. **Instalado, ambos ejecutables compilados, 215 PASS / 0 FAIL y 22/22 + 46/46**. Falta prueba visual de Q14E4. |
+
+#### Lectura crítica del estado Q.14E4
+
+El visor 2D **sí existe** y muestra jugadores con dorsales y colores, pelota animada, incidencias, cuatro fases narrativas, pausa, sustituciones, controles tácticos, estadística y descanso. **No** es todavía una simulación física precisa de los 22 jugadores o una reconstrucción certificada de todos los pases individuales: el motor entrega los datos de la incidencia, zona y equipo, y la interfaz **estima** parte de la coreografía. No atribuir autoría real de pases mediante el círculo del jugador cercano.
+
+Las pruebas 215/0 garantizan que los tests actuales se ejecutaron; **no** sustituyen la inspección manual de toda la GUI ni certifican que no existan bugs. El resultado último depende de probar Q14E4 después de instalarlo.
+
+### LÓGICA DE GUARDADO, QA Y RESTRICCIONES NO NEGOCIABLES
+
+1. **22 partidas reales protegidas**: conservar número, rutas y SHA-256. Nunca sobrescribir, cargar para QA modificando o eliminar ninguna. Auditar antes/después con manifiesto si existe.
+2. **46 escudos protegidos**: verificar su integridad al modificar código o recursos. No confundirlos con los **14 SVG** preparados por separado para clubes de Segunda Profesional; inventarios distintos pueden corresponder a carpetas distintas.
+3. **No asumir respaldos antiguos** ni restauraciones de carpetas que el usuario eliminó; no copiar ni recrear backups sin pedir permiso.
+4. **QA siempre aislada**: instalador `Footballito_Paso_1454Q5E_Prueba_Aislada.ps1` para una instalación temporal, club/carrera inventada, sin usar las 22 partidas; no conservar ni eliminar entornos QA a ciegas.
+5. **No realizar operaciones peligrosas sobre Git**: no `reset`, `restore`, `clean`, `revert`, `commit`, `push` sin autorización expresa. Hay archivos locales modificados y `??` importantes.
+6. **CMake / compilación** en `build-ci`. Targets `FootballManager`, `FootballManagerTests`. Comprobar salida de consola real y suite completa; la cifra verificada más reciente es 215 PASS / 0 FAIL.
+7. **Parches mínimos y reversibles**: comprobar anclas únicas, codificación/fin de línea, reinicio seguro, diff, hash antes y después, rollback ante error y compilación de ambos ejecutables.
+8. **Preservar ligas automáticas** cuando se mejore Match Center interactivo. No multiplicar tasas ni llamadas RNG por ingenuidad al dividir eventos de 15 minutos en escenas de 1 minuto.
+9. **Seguir paso a paso, en español**, un bloque PowerShell por vez y revisar su resultado. No afirmar instalación hasta recibir salida del usuario. No iniciar una ampliación de dificultad ahora: se aplazó expresamente.
+10. **Eliminaciones voluntarias de carreras** anteriores no eran un bug; las carreras específicas fueron recuperadas y verificadas. No retomar ese diagnóstico como fallo recurrente.
+
+### ARCHIVOS Y COMPONENTES IMPORTANTES
+
+| Área | Archivos principales |
+|---|---|
+| Motor de partido | `src/simulation/match_engine.cpp`, `src/simulation/match_center.cpp`, `src/simulation/match_tactics.cpp` |
+| Orquestación de semanas/fechas | `src/career/week_simulation.cpp`, `src/career/app_services_career.cpp`, `src/career/career_service_background.cpp` |
+| Guardado y recuperación | `include/io/save_manager.h`, `src/io/save_manager.cpp`, `src/io/save_serialization.cpp` |
+| GUI y entrada de usuario | `src/gui/gui_layout.cpp`, `src/gui/gui_actions.cpp`, `include/gui/gui_internal.h` |
+| Vista moderna | `src/gui/footballito_match_modern_1454q5.h` |
+| Selección/cola de reproducción | `src/gui/footballito_match_playback_1454q14a.h`, `src/gui/footballito_match_playback_1454q14d4.h` |
+| Movimientos de jugadores | `src/gui/footballito_match_motion_1454q14b.h`, `src/gui/footballito_match_motion_1454q14c.h` |
+| Secuencias de jugadas | `src/gui/footballito_match_sequence_1454q14d.h` |
+| Presentación del reloj y caché | `src/gui/footballito_match_presentation_1454q14e.h` |
+| Registro de campeonatos | `data/LigaChilena/competition_rules.csv` |
+| Estadios | `data/configs/stadium_registry.csv` |
+| Escudos/activos | `logos_equipo/`, `assets/`, `mods/` |
+| Suite de pruebas | `tests/project_tests.cpp`, `tests/match_center_tests.cpp` |
+| Historial original | `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md` |
+| Manifiesto anterior de QA | `build-ci/footballito_qa_1453M_manifest.json` (comprobar que existe antes de usarlo) |
+
+### ERRORES Y CORRECCIONES RELEVANTES (NO REPETIR)
+
+- **1453H:** script PowerShell con error sintáctico; sustituido por versiones posteriores.
+- **Q.13C:** `std::lock_guard<std::mutex>` desde `gui_layout.cpp` sobre `LiveMatchDecisionBridge` incompleto; en Q.13D se consultó el estado a través de `gui_actions.cpp` y se compiló.
+- **Q.14C:** ancla exacta de inclusión Q14B ausente; corregido en Q14C2.
+- **Q.14D reenviado:** texto literal `` `n `` en condición `-or`, error de ParserError, sin ejecución.
+- **Q.14D primer parche compilable:** identificador `small` fuera de alcance; rollback al estado Q14C2, Q14D3 corrigió.
+- **Q.14D3:** secuencias demasiado cortas; Q14D4 amplió la duración y añadió cola.
+- **Q.14E:** desfases entre reloj de simulación y jugada; Q14E2 separó relojes.
+- **Q.14E2:** duplicados, retraso extremo y estadísticas liberadas al descanso; Q14E3 corrigió gestión de cola.
+- **Q.14E3:** leve retraso residual de hasta 5 min y estadísticas retenidas por bloques; Q14E4 agregó adaptación de siguiente clip y rótulo «EN ESPERA»; falta comprobar visualmente el efecto.
+
+### PENDIENTES — EN ORDEN RECOMENDADO
+
+**Prioridad inmediata:**
+
+- [ ] **Validar visualmente Q.14E4** en copia temporal: los dos relojes, límite de desfase habitual, rótulo «EN ESPERA», ausencia de repeticiones, pausa, goles, descanso, segundo tiempo y final.
+- [ ] Si persiste atraso o liberación brusca de estadísticas, diagnosticar con los archivos reales y un log de tiempos antes de implementar otro parche.
+- [ ] Verificar explícitamente continuidad del visor al salir del descanso y mostrar partidos completos de 90 minutos, no solo la primera mitad.
+- [ ] Cuando proceda, revisar desalineación entre cronología textual y jugada animada, sin inventar pases individuales que el motor no publica.
+
+**Pendientes históricos, sin considerar todos urgentes:**
+
+- [ ] Seis escenarios manuales restantes de dificultades/localía del Match Center: **aplazados por petición expresa**.
+- [ ] Integridad de autosave y recuperación en fallos adicionales, siempre con carreras ficticias.
+- [ ] Verificar que fechas, textos y controles de calendario no se recorten.
+- [ ] Confirmar correspondencia de los SVG y PNG con clubes correctos en el juego.
+- [ ] Revisar flujos de fichajes/negociación, autosave después de compra y no duplicar acciones.
+- [ ] Pruebas de carrera larga, cambios de temporada y ascensos/descensos.
+- [ ] Auditoría de cambios Git locales y archivos sin seguimiento antes de cualquier publicación, sin limpiar ni publicar automáticamente.
+- [ ] Deuda técnica de `CareerService`, `week_simulation.cpp`, callbacks, tests con dependencias inyectadas y rendimiento.
+- [ ] Funciones futuras opcionales: penales interactivos, Copa Libertadores, multijugador, tutorial, mejor cantera, IA y personalización.
+
+<!-- FIN_FOOTBALLITO_HISTORIAL_ACTUALIZACION_1454Q14E4_20261026 -->
+
+
+<!-- FOOTBALLITO_ADICION_UNICA_20261028_Q14F36 -->
+
+---
+
+# INCORPORACIÓN ADITIVA — 28 DE OCTUBRE DE 2026 — CONTINUIDAD HASTA Q.14F.41
+
+Este apartado se agregó al final del historial, preservando **sin alterar un solo byte** el historial maestro anterior y también la actualización del 26/10/2026. Se incluyen dos fuentes: la continuidad íntegra aportada al comenzar este chat (26/10, hasta Q.14E4) y las nuevas acciones posteriores hasta la validación Q.14F.41 (28/10, versión Q.14F.36). Es normal que algunas descripciones de hitos Q.13/Q.14 se solapen temáticamente con el resumen del 26/10; se conserva el primer adjunto como evidencia documental en vez de omitir sus matices.
+
+## FUENTE 1 — PRIMER ARCHIVO ADJUNTO DE CONTINUIDAD (INTEGRIDAD TEXTUAL)
+
+A continuación se incorpora su contenido **literal**. No se ha reordenado, resumido ni corregido, pues contiene detalles de pruebas, límites y decisiones que podrían no figurar íntegros en el historial anterior. El estado «pendiente» mencionado dentro de esta fuente se refiere al **26/10**; para el estado vigente ver FUENTE 2 más adelante.
+
+# FOOTBALLITO — HISTORIAL DETALLADO Y DOCUMENTO DE CONTINUIDAD
+
+**Corte:** 26 de octubre de 2026.  
+**Último paso instalado:** **1454Q.14E4 — Retraso y estadísticas claras**.  
+**Última comprobación conocida:** compilación correcta; **215 PASS / 0 FAIL**; **22/22 partidas intactas** y **46/46 escudos intactos**.  
+**Lo que falta:** **validación visual de Q.14E4 en una nueva prueba aislada**; no existe una grabación posterior a su instalación en este historial.
+
+> **LEER PRIMERO EN EL NUEVO CHAT.** Este documento reúne cronológicamente el trabajo de Footballito tratado en la conversación de origen, sus pruebas, problemas, cambios y decisiones. Es un **traspaso técnico detallado, no una transcripción palabra por palabra** de todas las intervenciones. En particular, los instaladores y grabaciones mencionados no equivalen a disponer del repositorio completo de C++ en el nuevo chat. No afirmar que una característica fue validada visualmente si aquí solo consta compilación y pruebas automáticas.
+
+---
+
+## 1. Mensaje listo para empezar el siguiente chat
+
+**Copiar/pegar:**
+
+> Continuemos mi proyecto Footballito desde el **PASO 1454Q.14E4**. He adjuntado el archivo `FOOTBALLITO_CONTINUIDAD_CHAT_HASTA_Q14E4_2026-10-26.md`. Léelo completo y respeta el historial y las restricciones. En mi PC Windows, el proyecto está en `C:\Users\moise\OneDrive\Escritorio\Juego`. El último instalador Q.14E4 ya compiló ambos ejecutables, superó **215 pruebas**, confirmó **22/22 partidas** y **46/46 escudos** intactos. **Todavía falta la prueba visual aislada Q.14E4**; no avances automáticamente a otra modificación. Guíame paso a paso, de a una comprobación por vez, sin dañar partidas, escudos ni recrear respaldos sin mi autorización.
+
+## 2. Contexto del proyecto y reglas de seguridad
+
+- Juego: **Footballito**, juego local de gestión de fútbol en **C++**, con una interfaz Win32/2D de tipo Football Manager.
+- Entorno del usuario: **Windows, PowerShell**, en `C:\Users\moise\OneDrive\Escritorio\Juego`.
+- Compilación con **CMake**, carpeta de compilación `build-ci`; ejecutables `build-ci\bin\FootballManager.exe` y `build-ci\bin\FootballManagerTests.exe`.
+- Comando de compilación usado por los instaladores: `cmake --build .\build-ci --target FootballManager FootballManagerTests --parallel 2` (o equivalente con ruta completa).
+- Batería automática vigente: **215 pruebas**; último resultado **215 PASS / 0 FAIL**.
+- **22 archivos reales de partidas** dentro de `saves`: mantener cantidad, nombres y **SHA-256** intactos. No abrir ni jugar sobre ellos para QA; usar copia aislada de prueba.
+- **46 escudos PNG** protegidos bajo `assets\gui\team_logos`, también verificados mediante SHA-256.
+- NO borrar, sobrescribir, renombrar ni modificar las partidas reales, escudos, ni carpetas de prueba anteriores de forma improvisada.
+- La antigua carpeta de copias de partidas guardadas había sido eliminada durante limpiezas anteriores. **No dar por existente un respaldo ni recrearlo automáticamente**. Una carpeta temporal de QA NO es un respaldo permanente.
+- Preferencia de trabajo: **pasos pequeños**, normalmente **un comando PowerShell a la vez**. Instalar parches `.ps1` autocontenidos, verificando anclas del código, con rollback por bytes si el parche o la compilación falla.
+- El usuario proporciona **la salida completa de PowerShell** para comprobar la instalación, y luego grabaciones/capturas para validar el comportamiento visual.
+- No afirmar que se ha compilado en el ordenador del usuario sin que él entregue el log; no confundir pruebas locales de helpers con compilación total del juego.
+- Las pruebas manuales pendientes de la **matriz de dificultades del Match Center** se pospusieron expresamente para mucho más adelante; no retomarlas ahora.
+- No modificar por accidente la simulación automática de las otras competiciones ni alterar los modelos de goles/xG/córners ya calibrados para Match Center.
+- Recordatorio de calendario: el filtro **«Toda la fase»** puede mostrar solo encuentros pendientes de una temporada ya parcialmente jugada; no asumir un fallo por mostrar pocos encuentros.
+- En Chile, la **Segunda División Profesional es liga única de 14 equipos**, sin grupos Norte/Sur; dichos grupos pertenecen a Tercera B. No alterarlo al trabajar en Footballito.
+- En QA anteriores, desaparecieron temporalmente carreras guardadas porque habían sido **borradas intencionalmente**, no por un bug del juego. No reabrir esa hipótesis sin evidencia.
+
+## 3. Proceso de QA aislado
+
+Instalador de prueba conocido:
+
+`Footballito_Paso_1454Q5E_Prueba_Aislada.ps1`
+
+Desde `C:\Users\moise\OneDrive\Escritorio\Juego`:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\Footballito_Paso_1454Q5E_Prueba_Aislada.ps1"
+```
+
+El script prepara una instalación temporal separada, copia recursos (por ejemplo `data`, `assets`, `mods`) y un ejecutable independiente, y establece una raíz de ejecución temporal. En la prueba, crear una carrera FICTICIA, por ejemplo con entrenador `PRUEBA_VISOR_2D`, elegir un club, configurar simulación **DETALLADA / MATCH CENTER**, avanzar a un encuentro y observar el visor. No son las carreras reales.
+
+El script ha informado anteriormente:
+
+- `Partidas originales protegidas: 22/22` y `Escudos originales protegidos: 46/46`.
+- `Saves temporales iniciales: 0`.
+- `Codigo de salida: 0` al cerrar la ventana de prueba.
+- `Partidas: 22/22 INTACTOS`, `Escudos: 46/46 INTACTOS` al terminar.
+
+**Importante:** la salida `Codigo de salida: 0` demuestra que el proceso terminó, pero no sustituye la inspección visual de movimientos, reloj, estadísticas ni resultados.
+
+## 4. Línea de tiempo técnica: hitos anteriores que se retomaron en este chat
+
+Los hitos Q anteriores se conocían al iniciar la parte final de la conversación y constituyen la base sobre la que se trabajó. Se incluyen para no perder continuidad, aunque no todos sus logs completos se reprodujeron aquí.
+
+| Hito | Funcionalidad | Estado conocido |
+|---|---|---|
+| Q.3–Q.5 | Campo 2D y rediseño moderno de Match Center | Base existente; el diseño se mantuvo |
+| Q.6–Q.8B | Animaciones, mitigación de parpadeo, camisetas/dorsales, fluidez/reloj | Mejoras acumuladas; Q.8B añadió lectura del reloj de `phase` que después causó un conflicto visual corregido en Q.14E2 |
+| **Q.9C** | Pausas y controles tácticos, vestuarios en descanso, cambios de campo en segundo tiempo | Instalado y conservado |
+| **Q.10C** | Eventos estructurados reales para orientar animación 2D y mejoras de rendimiento | Base reutilizada en Q.14 |
+| **Q.11D** | Conversión de goles interactivos coherente con xG solo en Match Center | Instalado; no modificar ligas automáticas |
+| **Q.12A** | Escalado/calibración xG aprox. 0,25 para evitar resultados excesivos | Instalado |
+| **Q.12C** | Reducción de córners excesivos y correcta identificación del club de la figura del partido | Instalado |
+| **Q.12E** | Pausa al final de la reproducción y disponibilidad de tácticas/instrucciones durante pausa | 215 pruebas y QA realizados |
+| **Q.13A** | Puntos tardíos de decisión interactiva, minutos **80, 85, 87 y 89**, subdividiendo el último tramo 76–90 | Instalado con 215 PASS, 22/22 y 46/46 |
+| **Q.13B** | Prueba manual de los nuevos controles tardíos | El usuario confirmó que pudo cambiar opciones y **que los cambios aparecían en cronología** |
+
+Detalle de Q.13B: en una prueba aislada el resultado de **Universidad Católica 1–0 Colo-Colo** mostró posesión 46/54, tiros 12/18, tiros al arco 4/8, xG 1,2/1,8, córners 6/4, sustituciones 2/4; la figura fue Jonathan Villagra, identificada correctamente como jugador de Colo-Colo. El usuario confirmó controles tácticos 80–89 y registro en cronología. La cronología confirma que las órdenes fueron recibidas/registradas, pero no prueba por sí sola la magnitud cuantitativa de su impacto.
+
+## 5. Q.13C a Q.13G: botones tácticos e instrucciones por mentalidad
+
+### 5.1. Problema original
+
+Los botones de mentalidad e instrucciones funcionaban, pero el usuario señaló que **no eran suficientemente notorios** al escoger opciones. El diseño deseado distinguía **ACTIVA (verde)** de **PENDIENTE (dorado)** y debía ofrecer las instrucciones válidas para cada mentalidad.
+
+### 5.2. Q.13C — Intento fallido y restaurado
+
+Instalador: `Footballito_Paso_1454Q13C_Resaltar_Mentalidad_Instrucciones.ps1`.
+
+Falló compilación en `src\gui\gui_layout.cpp` por:
+
+- `std::lock_guard` y `std::mutex` sin `<mutex>`.
+- Más importante: uso de `LiveMatchDecisionBridge` como tipo incompleto en `gui_layout.cpp` (`gui_internal.h` contenía solo la declaración adelantada).
+
+**No bastaba añadir `<mutex>`**. El instalador restauró `gui_layout.cpp` y recompiló la versión Q.13A. Integridad 22/22 y 46/46.
+
+### 5.3. Q.13D — Corrección instalada
+
+Instalador: `Footballito_Paso_1454Q13D_Realce_Tactico_Corregido.ps1`.
+
+La lectura del puente de decisiones se movió a `gui_actions.cpp`, donde la estructura está definida. Archivos modificados:
+
+- `include\gui\gui_internal.h`
+- `src\gui\gui_actions.cpp`
+- `src\gui\gui_layout.cpp`
+
+**Compilación correcta; 215 PASS / 0 FAIL; 22/22; 46/46.** Se verificó visualmente que, con mentalidad OFENSIVA, el botón seleccionado se destacaba en verde y aparecía una instrucción activa.
+
+### 5.4. Q.13F — Botones reales de instrucciones
+
+El usuario pidió explícitamente modificar **el juego real**, sin generar más imágenes de diseño. La gran barra de instrucciones se reemplazó por **cinco botones individuales**, cambiantes según la mentalidad. Se modificaron `gui_actions.cpp` y `gui_layout.cpp`; los rectángulos de dibujo y de clic quedaron alineados.
+
+**Matriz de instrucciones válidas (existente en el código de aquella etapa):**
+
+| Mentalidad | Instrucciones disponibles |
+|---|---|
+| **Defensiva / Defensive** | Equilibrado; Bloque bajo; Balón parado; Juego directo; Pausar juego |
+| **Equilibrada / Balanced** | Equilibrado; Laterales altos; Balón parado; Por bandas; Juego directo |
+| **Ofensiva / Offensive** | Laterales altos; Balón parado; Presión final; Por bandas; Juego directo |
+| **Presión / Pressing** | Laterales altos; Presión final; Por bandas; Juego directo; Contra-presión |
+| **Contra / Counter** | Bloque bajo; Balón parado; Juego directo; Contra-presión; Pausar juego |
+
+Nota técnica: las cadenas internas del motor omiten algunas tildes (`Balon parado`, `Presion final`, `Contra-presion`). No cambiarlas a ciegas porque se usan en comparaciones.
+
+Instalador: `Footballito_Paso_1454Q13F_Instrucciones_Visibles_Por_Mentalidad.ps1`.
+
+**Resultado:** ambos ejecutables compilados, **215 PASS / 0 FAIL**, **22/22**, **46/46**. En la prueba **Q.13G el usuario dijo explícitamente «sí funcionó»**, de modo que se cerró la mejora de controles de instrucciones.
+
+## 6. Q.14: camino hacia Football Manager 2D
+
+Objetivo acordado: avanzar desde el campo 2D con movimiento aproximado a **22 jugadores, balón, secuencias completas, control táctico y cronología coherente**, sin rehacer inmediatamente el motor de simulación. El motor entrega eventos estructurados por tipo, equipo, minuto y zona, pero **no registra necesariamente cada pase y cada poseedor real**. La visualización no debe afirmar que sus pases de enlace son eventos documentados: son reconstrucciones estimadas.
+
+### 6.1. Q.14A — Separación del selector visual
+
+Instalador: `Footballito_Paso_1454Q14A_Separar_Eventos_y_Reproduccion_2D.ps1`.
+
+Archivos:
+
+- nuevo `src\gui\footballito_match_playback_1454q14a.h`
+- modificado `src\gui\gui_layout.cpp`
+
+Se extrajo la selección del evento visible por minuto de la lógica de dibujo. No cambió escena, número de futbolistas ni reglas. El usuario ejecutó el instalador (y lo repitió una vez por equivocación en lugar de Q.14B), **215 PASS**, **22/22**, **46/46**.
+
+### 6.2. Q.14B — Los 22 jugadores reaccionan a los eventos
+
+Instalador: `Footballito_Paso_1454Q14B_Movimiento_22_Jugadores_Por_Evento.ps1`.
+
+Archivos:
+
+- nuevo `src\gui\footballito_match_motion_1454q14b.h`
+- modificado `src\gui\footballito_match_modern_1454q5.h`
+
+Las posiciones de los 22 jugadores se ajustan visualmente de acuerdo con la incidencia y zona; conserva dorsales, equipos, porteros, descanso y cambio de campo. El usuario primero obtuvo `-File no existe` por no haber descargado el script, verificó `Test-Path ...` → `True` y lo ejecutó correctamente.
+
+**215 PASS / 0 FAIL; 22/22; 46/46.** Captura del minuto 13 con Universidad Católica 0–0 Colo-Colo, 22 jugadores visibles, balón en cancha y controles tácticos funcionales. El usuario reportó un defecto claro: **los jugadores saltaban bruscamente de una posición a otra**. No cerrar Q.14B como animación suave.
+
+### 6.3. Q.14C / Q.14C2 — Suavizado de transiciones
+
+Diagnóstico aportado por el usuario mediante `Select-String` sobre `footballito_match_modern_1454q5.h`: la lambda `playerPosition` calcula formaciones + oscilación + reacción a `reactToVisibleEvent` usando `data.eventElapsedFrames`. Al cambiar la incidencia, cambiaba de golpe el destino; faltaba conservar el último punto visible.
+
+El primer instalador Q.14C falló antes de modificar por `No se encontro una unica inclusion Q14B: 0`; mantuvo intactas partidas/escudos. Se corrigió la búsqueda de anclas en:
+
+`Footballito_Paso_1454Q14C2_Suavizado_Corregido.ps1`
+
+Archivos:
+
+- nuevo `src\gui\footballito_match_motion_1454q14c.h`
+- modificado `src\gui\footballito_match_modern_1454q5.h`
+
+La nueva lógica almacena posiciones actuales de los 22 jugadores, atrae gradualmente hacia sus destinos, limita la velocidad, evita actualizaciones dobles del mismo fotograma y reinicia al cambiar de partido o de campo. **215 PASS; 22/22; 46/46**. El usuario posteriormente siguió mostrando mejoras visuales en videos.
+
+### 6.4. Q.14D / Q.14D3 — Primera secuencia completa
+
+Objetivo: pasar de una incidencia puntual a **inicio, pase, desarrollo y desenlace**, con jugador/balón coherentes. Se diseñaron secuencias derivadas del tipo de evento, sin modificar goles o probabilidades del motor.
+
+Incidencias contempladas inicialmente: tipos **1–5, 7 y 9**, incluyendo remates, goles, atajadas, córners y contraataques. La primera duración fue de **28 fotogramas** por jugada.
+
+Errores previos:
+
+1. El primer `.ps1` reenviado tenía un error de parseo literal de `` `n `` en la línea 65: nunca se ejecutó el parche.
+2. La versión siguiente alcanzó compilación pero falló en `footballito_match_modern_1454q5.h:471` por variable no declarada `small` al dibujar `phaseText`. El instalador restauró Q.14C2 y recompiló ambos ejecutables.
+
+Instalador correcto:
+
+`Footballito_Paso_1454Q14D3_Secuencias_2D_Compilacion_Corregida.ps1`
+
+Archivos:
+
+- nuevo `src\gui\footballito_match_sequence_1454q14d.h`
+- modificado `src\gui\footballito_match_modern_1454q5.h`
+
+**215 PASS / 0 FAIL; 22/22; 46/46.** El usuario subió video `Grabación de pantalla 2026-10-25 002053.mp4`. En la evaluación se observaron fases de una atajada hacia el 36', córner hacia el 84' y remate desviado hacia el 85', pero las secuencias parecían demasiado rápidas; no se logró confirmar visualmente todas las fases de cada jugada. Resultado: **cumplimiento parcial**.
+
+### 6.5. Q.14D4 — Secuencias de 48 fotogramas y cola
+
+Instalador: `Footballito_Paso_1454Q14D4_Reproduccion_Jugadas_Completas.ps1`.
+
+Archivos:
+
+- nuevo `src\gui\footballito_match_playback_1454q14d4.h`
+- modificado `src\gui\footballito_match_sequence_1454q14d.h`
+- modificado `src\gui\gui_layout.cpp`
+
+Mejoras:
+
+- **48 fotogramas por jugada** (4 fases × 12 a 1x).
+- Reproducción en cola para evitar que una incidencia corte la anterior.
+- Varias incidencias de un mismo minuto en orden.
+- Limpieza de la cola al descanso/inicio de otro partido.
+
+**215 PASS; 22/22; 46/46.** Video `Grabación de pantalla 2026-10-25 020544.mp4`, ~62 s: las cuatro fases son más distinguibles (preparación, pase, remate, desenlace); se observa contraataque y córner; el video llegó al descanso, Universidad Católica 1–2 Colo-Colo. **Validado el objetivo de jugadas visualmente completas**, aunque la sincronización entre el motor y la reproducción todavía no era correcta.
+
+### 6.6. Q.14E — Presentación diferida y cercanía al balón
+
+Instalador: `Footballito_Paso_1454Q14E_Sincronizacion_y_Posesion_Visual.ps1`.
+
+Archivos:
+
+- nuevo `src\gui\footballito_match_presentation_1454q14e.h`
+- modificado `src\gui\gui_layout.cpp`
+- modificado `src\gui\footballito_match_modern_1454q5.h`
+
+La GUI conserva el último marcador, cronología y estadísticas presentados mientras se reproduce una secuencia, para evitar anunciar anticipadamente el desenlace. Cuando se libera la cola, publica el último snapshot real. También se dibuja un **indicador amarillo del jugador más cercano al balón**, sin atribuirle oficialmente posesión ni un pase no registrado.
+
+**215 PASS / 0 FAIL; 22/22; 46/46.** La prueba aislada ejecutada justo **antes** de instalar Q.14E no validaba Q.14E. Posteriormente el usuario sí subió video de la versión nueva: `Grabación de pantalla 2026-10-26 011123.mp4` (~65 s). Se vio el indicador `BALÓN CERCA DE #11`, `#23`, fases y movimientos; persistía confusión entre reloj general y minuto de reproducción (p. ej. jugada 22' con reloj 29') y las estadísticas se retenían demasiado. Se evaluó **parcial**.
+
+### 6.7. Q.14E2 — Dos relojes diferenciados
+
+Instalador:
+
+`Footballito_Paso_1454Q14E2_Reloj_Jugada_Sincronizados.ps1`
+
+Archivos:
+
+- `src\gui\footballito_match_modern_1454q5.h`
+- `src\gui\footballito_match_presentation_1454q14e.h`
+
+Causa localizada: una lógica anterior de reloj/Q.8B releía el minuto del texto `phase` y podía sobrescribir el minuto real de la cola. Q.14E2 diferencia explícitamente **JUGADA X' / RELOJ Y'** cuando el render de una incidencia va atrasado frente a la simulación.
+
+**215 PASS; 22/22; 46/46.** Video `Grabación de pantalla 2026-10-26 013544.mp4` (~83 s): aparecieron ambos relojes pero el retraso se volvió severo, incluso `JUGADA 17 / RELOJ 44`; también reaparecía una incidencia antigua (una de 10 después de 13) y se publicaban estadísticas por bloques. Se consideró **parcial** y se inició Q.14E3.
+
+### 6.8. Q.14E3 — Cola sin repeticiones y limitación de retraso
+
+Instalador:
+
+`Footballito_Paso_1454Q14E3_Cola_Visual_Sin_Repeticiones.ps1`
+
+Archivos:
+
+- `src\gui\footballito_match_playback_1454q14d4.h`
+- `src\gui\gui_layout.cpp`
+
+Objetivos implementados:
+
+- Evitar reinsertar incidencias vistas cuando el motor sustituye/reordena snapshots de eventos.
+- Ordenar la cola por minuto y descartar **solo animaciones pendientes** demasiado antiguas, nunca los eventos o resultados del motor.
+- Mantener la jugada en reproducción hasta terminar; buscar retraso máximo de **3 minutos en pendientes**.
+- Adaptar la duración de las secuencias a las velocidades **1x/2x/4x** conservando las cuatro fases.
+- Respetar descanso, reinicio y cambio de campo.
+
+**215 PASS / 0 FAIL; 22/22; 46/46.** Video `Grabación de pantalla 2026-10-26 021347.mp4` (~66 s), con estos ejemplos observados:
+
+| Segundo de video | JUGADA | RELOJ | Diferencia |
+|---:|---:|---:|---:|
+| 0 | 3' | 4' | 1 minuto |
+| 17 | 6' | 10' | 4 minutos |
+| 22 | 6' | 11' | 5 minutos |
+| 27 | 11' | 13' | 2 minutos |
+| 40 | 26' | 26' | 0 |
+| 43 | 29' | 29' | 0 |
+| 62 | 44' | 45' | 1 minuto |
+
+Se observó un **gol en el 29'**, la animación pasó por desenlace y luego el marcador cambió de 0–0 a 1–0; descanso al final de la muestra con Universidad Católica 1–0 Colo-Colo. **Q.14E3 validó su mejora principal**: desapareció el desfase extremo y no se vieron retrocesos de la cola en las muestras. Pendientes: retraso residual de hasta 5 minutos cuando una escena activa termina y estadísticas liberadas en bloques.
+
+### 6.9. **Q.14E4 — ÚLTIMO PASO INSTALADO (ACTUAL)**
+
+Nombre de instalador ejecutado por el usuario:
+
+`Footballito_Paso_1454Q14E4_Retraso_y_Estadisticas_Claras.ps1`
+
+El usuario ejecutó el comando desde la raíz del proyecto:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\Footballito_Paso_1454Q14E4_Retraso_y_Estadisticas_Claras.ps1"
+```
+
+**Log confirmado (resumen literal de los hitos):**
+
+```text
+===== FOOTBALLITO - PASO 1454Q.14E4 =====
+Reducir desfase residual y distinguir estadisticas pendientes de actualizadas.
+SOLO VISUAL: motor, resultados, xG, corners, saves y escudos: SIN CAMBIOS.
+Partidas protegidas: 22/22
+Escudos protegidos: 46/46
+
+===== CAMBIOS CONTROLADOS =====
+Escenas normales siguen durando 48 cuadros a 1x y conservan cuatro fases.
+Si el desfase alcanza 3 o 4 minutos, la SIGUIENTE escena se acorta; la actual no salta fases.
+La cola Q14E3 mantiene orden, deduplicacion y descarte de pendientes antiguas.
+Si las cifras estan retenidas se rotulan EN ESPERA; solo publica datos reales al liberar cache.
+SIN fabricar datos parciales. Sin escribir saves, logos, motor o carpetas QA.
+
+===== APLICANDO A CODIGO FUENTE =====
+[OK] src\gui\footballito_match_playback_1454q14d4.h
+[OK] src\gui\footballito_match_modern_1454q5.h
+
+===== COMPILACION =====
+[100%] Built target FootballManager
+[100%] Built target FootballManagerTests
+Compilacion: CORRECTA
+
+===== PRUEBAS AUTOMATICAS =====
+Codigo: 0 | PASS: 215 | FAIL: 0
+All tests passed.
+Partidas: 22/22 intactos
+Escudos: 46/46 intactos
+
+========================================
+1454Q.14E4: INSTALADO Y PROBADO
+Desfase adaptativo y rotulo veraz de estadisticas pendientes.
+215 PASS / 0 FAIL; 22 partidas y 46 escudos intactos.
+========================================
+
+===== INTEGRIDAD FINAL =====
+Partidas: 22/22 intactos
+Escudos: 46/46 intactos
+```
+
+**Funcionalidad Q.14E4 instalada:**
+
+- Las escenas normales duran **48 cuadros a 1x** y mantienen 4 fases.
+- Si la diferencia entre reloj y jugada alcanza **3–4 minutos**, **la siguiente escena** se acorta adaptativamente. No salta fases de la escena actualmente activa.
+- Se conserva la cola deduplicada/ordenada/recortada de Q.14E3.
+- Mientras un panel de estadísticas está retenido por el caché de presentación, aparece la indicación **«EN ESPERA»** para evitar confundir cifras antiguas con actuales.
+- **No** se inventan estadísticas parciales ni se cambia el simulador.
+
+**Estado exacto al cerrar este chat:** **instalación aprobada técnicamente y protegida; pendiente una nueva grabación/inspección visual Q.14E4.** No hay razón para volver a ejecutar Q.14E3, Q.14E2 o Q.14D4. Tampoco hay evidencia de que Q.14E4 haya fallado.
+
+## 7. Arquitectura y archivos técnicos de interés
+
+| Archivo dentro del repositorio | Papel |
+|---|---|
+| `src\gui\gui_layout.cpp` | Dibujo principal Win32 de Match Center, selección de eventos, integración de visor y control de tiempo. Afectado en diversas etapas. |
+| `src\gui\gui_actions.cpp` | Interacción por clic de mentalidades/instrucciones, decisiones y puente sincronizado con simulación. |
+| `include\gui\gui_internal.h` | Declaraciones e interfaz de estado; `LiveMatchDecisionBridge` se define de forma completa en otro módulo. |
+| `src\gui\footballito_match_modern_1454q5.h` | Visor/campo moderno, reloj y marcador presentados, jugadores y balón, fases y etiqueta «EN ESPERA». |
+| `src\gui\footballito_match_playback_1454q14a.h` | Selección de evento visual por minuto (Q.14A). |
+| `src\gui\footballito_match_motion_1454q14b.h` | Reacciones espaciales de jugadores a incidencias/zonas. |
+| `src\gui\footballito_match_motion_1454q14c.h` | Estado visual persistente e interpolación para 22 jugadores. |
+| `src\gui\footballito_match_sequence_1454q14d.h` | Construcción visual de fases de la jugada y trayecto aproximado del balón. |
+| `src\gui\footballito_match_playback_1454q14d4.h` | Cola temporal de jugadas, desduplicación/orden, velocidad adaptativa y recorte de historial pendiente. |
+| `src\gui\footballito_match_presentation_1454q14e.h` | Caché del marcador, cronología, detalles y estadísticas mientras se anima una secuencia. |
+| `src\simulation\match_engine.cpp` | Motor de partidos, incluyendo decisiones finales Q.13A. **No tocar para arreglar un problema puramente visual**. |
+| `saves\` | **22 partidas reales** protegidas. |
+| `assets\gui\team_logos\` | **46 escudos PNG** protegidos. |
+
+**Reglas para futuras modificaciones:** no depender de líneas exactas sin comprobar la versión; leer primero el archivo actual y sus anclas. Las modificaciones anteriores han fallado por `#include` no encontrado, tipos incompletos en archivos equivocados, nombres de variable fuera de ámbito y errores de sintaxis PowerShell. Los parches deben validarse sintácticamente, fallar sin escribir ante anclas ambiguas y hacer rollback en caso de fallo.
+
+## 8. Grabaciones, capturas y evidencias de este chat
+
+La conversación contiene, entre otras, estas grabaciones del usuario (los vídeos pueden ser grandes; **no están empaquetados dentro de este documento**):
+
+| Grabación | Etapa que se examinó | Hallazgo principal |
+|---|---|---|
+| `Grabación de pantalla 2026-10-25 002053.mp4` | Q.14D3 | Se ven fases, atajadas, córners; reproducción demasiado rápida o difícil de seguir. |
+| `Grabación de pantalla 2026-10-25 020544.mp4` | Q.14D4 | Fases más comprensibles, jugadas completas; llegó al descanso. |
+| `Grabación de pantalla 2026-10-26 011123.mp4` | Q.14E | Indicador amarillo del jugador cercano al balón; desincronización reloj/jugada. |
+| `Grabación de pantalla 2026-10-26 013544.mp4` | Q.14E2 | Dos relojes correctos como etiquetas, pero cola excesivamente retrasada y repetición de incidencias. |
+| `Grabación de pantalla 2026-10-26 021347.mp4` | Q.14E3 | Mejora sustancial de la cola, gol sincronizado visualmente; algunos retrasos de 4–5 minutos y estadísticas liberadas por bloques. |
+
+Otras capturas importantes:
+
+- Captura del Match Center al descanso, Universidad Católica – Colo-Colo, con mentalidad **OFENSIVA** seleccionada e instrucción **ACTIVA: Balón parado**; sirvió para proponer botones separados.
+- Captura del minuto 13 con los **22 futbolistas**, balón, cronología, marcador, estadísticas y cinco botones para las instrucciones de OFENSIVA; verificó que Q.13F y la presentación de Q.14B coexistían.
+- El usuario confirmó después que los jugadores «se saltaban bruscamente» y se corrigió mediante Q.14C2.
+
+**No evaluar Q.14E4 usando únicamente vídeos anteriores:** esos vídeos son evidencia de versiones precedentes. Si se adjunta un nuevo vídeo, confirmar su fecha y que se ejecutó con el binario Q.14E4.
+
+## 9. Estado de validación: separar automático y manual
+
+| Etapa | Compilación/215 pruebas | QA visual | Veredicto |
+|---|---|---|---|
+| Q.13F | Sí | Confirmación del usuario Q.13G | Cerrada |
+| Q.14A | Sí | Cambio interno, sin escena nueva | Cerrada |
+| Q.14B | Sí | Se detectaron saltos | Necesitó Q.14C2 |
+| Q.14C2 | Sí | Fluidez posteriormente observada | Base del movimiento actual |
+| Q.14D3 | Sí | Secuencias demasiado rápidas | Necesitó Q.14D4 |
+| Q.14D4 | Sí | Secuencias completas mejoradas | Objetivo principal validado |
+| Q.14E | Sí | Diferencias de minuto | Necesitó Q.14E2 |
+| Q.14E2 | Sí | Cola desfasada/repeticiones | Necesitó Q.14E3 |
+| Q.14E3 | Sí | Cola mejoró, quedan retrasos residuales | Mejora principal validada |
+| **Q.14E4** | **Sí: 215 PASS / 0 FAIL** | **PENDIENTE** | **Última versión instalada; siguiente acción es QA** |
+
+## 10. Siguiente paso que corresponde REALMENTE
+
+**PASO 1454Q.14E5 — VALIDACIÓN VISUAL DE Q.14E4** (nombre sugerido para la comprobación, no significa otro parche):
+
+1. **No instalar nada nuevo todavía**; ya está instalado el binario Q.14E4.
+2. Ejecutar la prueba aislada con `Footballito_Paso_1454Q5E_Prueba_Aislada.ps1` desde la raíz `Juego`.
+3. Crear **carrera ficticia en la copia temporal**, jugar al menos hasta el descanso con velocidad 1x y observar además un tramo en 2x/4x si resulta cómodo.
+4. Revisar que las cuatro fases se perciban; no desaparecen pases/desenlaces al acelerarse una escena atrasada.
+5. Vigilar los indicadores **JUGADA X / RELOJ Y** y anotar diferencias, especialmente si superan 3–5 minutos.
+6. Verificar que **no reaparezcan jugadas ya vistas**, que el marcador no anuncie gol antes del desenlace y que se indique **EN ESPERA** cuando las estadísticas son retenidas.
+7. Comprobar si el panel deja de dar la impresión de que las cifras se actualizan de golpe sin aviso.
+8. Confirmar descanso y, si es posible, **segunda parte y final**, que aún estaban insuficientemente representados en las grabaciones recientes.
+9. Cerrar la ventana temporal y verificar nuevamente **22/22 partidas** y **46/46 escudos**.
+10. Adjuntar grabación de 30–60 s o descripción precisa con reloj/resultado. Solo tras esa evidencia decidir si se cierra Q.14E4 o procede un ajuste menor Q.14E5.
+
+Comando:
+
+```powershell
+cd "C:\Users\moise\OneDrive\Escritorio\Juego"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\Footballito_Paso_1454Q5E_Prueba_Aislada.ps1"
+```
+
+**Criterio de éxito:** retraso visual claramente menor, cifras marcadas si están esperando, jugadas en orden y completas, sin interferir en la simulación ni en guardados reales. Si aún hay un desfase puntual de una escena ya empezada, distinguirlo de una cola infinita y reportarlo antes de intervenir.
+
+## 11. Prioridades posteriores (NO iniciar sin validar Q.14E4)
+
+- Lograr sincronización exacta por incidencia si el motor llega a emitir datos estructurados suficientes para cambios de marcador/tiros a cada evento; **no inferir estadísticas intermedias** a partir de etiquetas.
+- Mejorar posesión animada con información verificable de receptor/pasador (el indicador actual solo muestra jugador más cercano al balón).
+- Afinar segundo tiempo, cambio de lado, desgaste, sustituciones y desenlaces sin romper la simulación calibrada.
+- Posponer motor genuinamente «minuto a minuto» hasta planificar normalización de probabilidades, fatiga y RNG: el motor histórico usa seis fases de aproximadamente 15 minutos y un bucle de un minuto sin reescalado podría multiplicar goles, lesiones y córners.
+- No retomar todavía matriz manual de ocho dificultades del Match Center.
+
+## 12. Inventario de instaladores históricos para consultar, NO reinstalar en cadena
+
+La carpeta Descargas del usuario puede contener algunos o todos los siguientes instaladores. Las versiones fallidas **solo sirven como diagnóstico histórico**; no ejecutarlas.
+
+```text
+Footballito_Paso_1454Q5E_Prueba_Aislada.ps1
+Footballito_Paso_1454Q9C_Vestuarios_Pausa_Tacticas_Cambio_Campo.ps1
+Footballito_Paso_1454Q10C_Eventos_Reales_y_Rendimiento_Corregido.ps1
+Footballito_Paso_1454Q11D_Goles_Interactivos_Sin_Alterar_Segunda_Division.ps1
+Footballito_Paso_1454Q12A_Calibrar_xG_Solo_Match_Center.ps1
+Footballito_Paso_1454Q12C_Corners_Figura_Partido.ps1
+Footballito_Paso_1454Q12E_Pausa_Final_y_Opciones_Tacticas.ps1
+Footballito_Paso_1454Q13A_Decisiones_Tacticas_Finales.ps1
+Footballito_Paso_1454Q13C_Resaltar_Mentalidad_Instrucciones.ps1            [FALLO/RESTAURADO]
+Footballito_Paso_1454Q13D_Realce_Tactico_Corregido.ps1
+Footballito_Paso_1454Q13F_Instrucciones_Visibles_Por_Mentalidad.ps1
+Footballito_Paso_1454Q14A_Separar_Eventos_y_Reproduccion_2D.ps1
+Footballito_Paso_1454Q14B_Movimiento_22_Jugadores_Por_Evento.ps1
+Footballito_Paso_1454Q14C_Suavizar_Movimientos_22_Jugadores.ps1              [FALLO/PARADO]
+Footballito_Paso_1454Q14C2_Suavizado_Corregido.ps1
+Footballito_Paso_1454Q14D_Secuencias_Completas_2D_REENVIO.ps1                [FALLO DE PARSEO]
+Footballito_Paso_1454Q14D_CORREGIDO.ps1                                    [FALLO COMPILACION/RESTAURADO]
+Footballito_Paso_1454Q14D3_Secuencias_2D_Compilacion_Corregida.ps1
+Footballito_Paso_1454Q14D4_Reproduccion_Jugadas_Completas.ps1
+Footballito_Paso_1454Q14E_Sincronizacion_y_Posesion_Visual.ps1
+Footballito_Paso_1454Q14E2_Reloj_Jugada_Sincronizados.ps1
+Footballito_Paso_1454Q14E3_Cola_Visual_Sin_Repeticiones.ps1
+Footballito_Paso_1454Q14E4_Retraso_y_Estadisticas_Claras.ps1                [ACTUAL INSTALADO]
+```
+
+En caso de necesitar el código para una modificación nueva, **pedir al usuario los archivos `.h`/`.cpp` actuales del proyecto** o un diagnóstico `Select-String` concreto, en vez de reconstruirlos basándose solamente en instaladores viejos o en capturas. La copia del proyecto está en su PC, no en el entorno del asistente.
+
+## 13. Cómo se trabajará en el chat nuevo
+
+1. Comenzar leyendo este documento y confirmando: **Q.14E4 último instalado, 215 PASS, 22/22, 46/46, QA visual pendiente**.
+2. No repetir Q.14A–Q.14E3 ni volver a instalar versiones previas por defecto.
+3. Un paso a la vez. Para QA dar un único comando PowerShell, esperar salida y/o video.
+4. Si hay un nuevo bug, recopilar código/log del módulo preciso, **explicar la causa** y generar pequeño parche con anclas, precondiciones, integridad SHA-256 y rollback seguro.
+5. Mantener separación **estado del motor real** vs. **representación 2D estimada**.
+6. Nunca inventar tiempos, fases, goles, métricas ni atribuciones individuales inexistentes.
+7. Confirmar restauración solo si el log del usuario la documenta; las pruebas automáticas no certifican fluidez por sí solas.
+8. Mantener intacta la estructura de ligas y evitar cualquier escritura sobre las carreras reales.
+
+---
+
+**FIN DEL DOCUMENTO DE CONTINUIDAD — Footballito, 26/10/2026, versión Q.14E4 instalada; siguiente tarea: validación visual aislada.**
+
+
+---
+
+## FUENTE 2 — CONTINUACIÓN DEL CHAT DESDE Q.14E5 HASTA Q.14F.41
+
+El texto a continuación es una adición cronológica documentada con las salidas de PowerShell y revisiones visuales del chat hasta el 28/10. Su evaluación de Q.14F.36 y los pendientes actuales prevalece temporalmente sobre las notas fechadas del primer adjunto, sin editarlas.
+
+
+---
+
+# ANEXO DE CONTINUIDAD — TRABAJO REALIZADO DESPUÉS DEL DOCUMENTO ORIGINAL
+
+**Actualización acumulativa:** 28 de octubre de 2026.  
+**Etapas documentadas:** validación Q.14E5, evolución Q.14F, Q.14F.27 y Q.14F.36, diagnósticos Q.14F.21–Q.14F.35, verificaciones Q.14F.38–Q.14F.41.  
+**Última versión compilada e instalada:** **1454Q.14F.36 — ritmo preventivo según cola**.  
+**Resultado automático último:** **227 líneas PASS, cero fallos informados**; de ellas, siete aserciones añadidas en Q.14F.27 y cinco en Q.14F.36. El grupo de Match Center informó **48 correctas / 0 fallidas**.  
+**Validación visual:** primera y segunda parte revisadas en vídeos; desfase máximo **observado en los fotogramas muestreados** de Q.14F.36: **2 minutos**, frente a 4 minutos en las versiones Q.14F y Q.14F.27.  
+**Seguridad al finalizar:** **22/22 partidas originales** y **46/46 escudos PNG** con nombres y SHA-256 idénticos antes y después de la última ejecución QA; proceso terminado con **código 0**.  
+**QA:** carpeta temporal EXISTENTE conservada, **no borrada**. No hubo nuevas carpetas QA durante las actualizaciones finales.
+
+> **Regla de lectura:** las secciones 1–13 anteriores se reproducen íntegramente, exactamente como estaban en el primer documento adjunto; su «corte 26/10», sus referencias a «versión actual Q.14E4» y su «QA pendiente» son datos históricos, NO el estado vigente. **Este anexo, añadido al final sin alterar el original, actualiza el estado hasta Q.14F.41.** Ningún mensaje de este anexo implica que se hayan modificado partidas, escudos o código del PC al preparar esta documentación.
+
+## 14. Origen de este anexo y criterio de conservación
+
+El documento base utilizado es el primer archivo de continuidad adjunto, `FOOTBALLITO_CONTINUIDAD_CHAT_HASTA_Q14E4_2026-10-26(1).md`, de **471 líneas**. Su copia `.txt` tiene el mismo contenido. SHA-256 de ambos archivos de origen: `2C76370D8568143E9302414E9ACB2E0A4A78EBC038F702D658D50835BEADA0E2`.
+
+Para cumplir la petición **«solo agrega, no borres ni modifiques nada»**, el original y su versión TXT se mantienen intactos: el documento actualizado se entrega como **una copia nueva, consistente en los bytes originales seguidos exclusivamente de este anexo**. Las afirmaciones del documento original se dejan sin corregir retrospectivamente; las precisiones y avances se documentan aquí, con fechas y límites de evidencia. No se interviene en el repositorio real del usuario.
+
+## 15. Punto de partida de la continuación: Q.14E4 y QA aislado Q.14E5
+
+Al comenzar esta continuación se respetaron las condiciones del documento original: proyecto local `C:\Users\moise\OneDrive\Escritorio\Juego`, C++/Win32/CMake, binarios en `build-ci\bin`, **215 pruebas aprobadas** de Q.14E4, y protección de **22 saves** y **46 logos PNG**. Q.14E4 había reducido el desfase residual únicamente al empezar **la siguiente** jugada y añadía la indicación «EN ESPERA» para estadísticas retenidas; faltaba comprobarlo en vídeo.
+
+Se prepararon instaladores de QA con **prevuelo solo lectura por defecto** y ejecución aislada únicamente bajo parámetro explícito. Archivos conservados de esta etapa:
+
+- `Footballito_Paso_1454Q14E5_Prueba_Visual_Aislada.ps1`: versión inicial del preparador QA. Detectó incompatibilidad entre la política de rechazo de reparse points y los marcadores ordinarios de archivos bajo OneDrive; no debía tratarse todo `ReparsePoint` como junction.
+- `Footballito_Paso_1454Q14E5_Prueba_Visual_Aislada_Corregida.ps1`: valida las etiquetas CLOUD de Microsoft y mantiene prohibidos junctions/symlinks; separa revisión previa y creación explícita de QA.
+- `Footballito_Paso_1454Q14E5_Reanudar_QA_Existente.ps1`: reutiliza exactamente la carpeta QA ya creada, aísla el directorio de trabajo y `FOOTBALLITO_ROOT`, comprueba ejecutable y hashes protegidos antes y después, y **no crea ni elimina carpetas**.
+
+**Ruta real del QA reutilizado:**
+
+```text
+C:\Users\moise\AppData\Local\Temp\Footballito_QA_1454Q14E5_1c988ca67d674b4488e0d170c5222c96
+```
+
+El QA contiene una **carrera ficticia independiente** de Colo-Colo (`career_moises_csd_colo_colo.txt`, con su respaldo dentro de QA). No es una carrera original del usuario. Las carreras originales nunca deben usarse para pruebas visuales. Se mantuvo la carpeta QA existente porque el usuario no había autorizado eliminarla.
+
+Comando de reutilización, usado posteriormente para observar versiones sucesivas:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\Footballito_Paso_1454Q14E5_Reanudar_QA_Existente.ps1"
+```
+
+**Observación de Q.14E5:** se comprobaron las cuatro fases de jugadas, estadísticas en espera, funcionamiento a velocidades de reproducción y continuidad; seguía existiendo un desfase cercano a **4 minutos a 1x**, por lo que el problema de sincronización no quedó cerrado.
+
+## 16. Primera mejora Q.14F y análisis de por qué persistía el retraso
+
+Durante la investigación se confirmó que el controlador visual `src\gui\footballito_match_playback_1454q14d4.h` gobernaba una **cola de escenas** sin alterar el motor, resultados o probabilidades. La secuencia física del balón se construía en `src\gui\footballito_match_sequence_1454q14d.h` mediante **cuatro fases**, a partir de un progreso normalizado de 48 cuadros:
+
+- PREPARACIÓN, PASE, REMATE y DESENLACE en jugadas normales;
+- COLOCACIÓN, LANZAMIENTO, CENTRO y DISPUTA para córners;
+- RECUPERACIÓN, SALIDA, AVANCE y LLEGADA para contraataques.
+
+La mejora Q.14F adelantó la respuesta al retraso: duraciones de referencia sin atraso **48/28/16 cuadros para 1x/2x/4x** y límites según desfase **32/30/28/24 cuadros** a partir de 1/2/3/4 minutos. **Importante:** el largo del clip se decidía al comienzo y no se recalculaba hasta la escena siguiente. Reducir abruptamente el largo de una escena ya activa podía hacer que el progreso saltase fases.
+
+En el entorno de simulación Estándar se trabajó con un retraso nominal de **3300 ms por minuto** del reloj; en 1x, el temporizador visual avanza aproximadamente **un cuadro por 100 ms**. Por tanto, una escena sin atraso de 48 cuadros (~4,8 s) puede consumir más tiempo que un minuto del reloj (~3,3 s). Varias incidencias cercanas agravan la acumulación. Estas son duraciones nominales, no garantías del planificador de Windows.
+
+**Q.14F.13:** instalador `Footballito_Paso_1454Q14F13_Ajuste_Adaptativo_Seguro.ps1`, concebido con previo, hashes, compilación, pruebas y rollback si fallaba. Esta etapa preservaba la regla de intervenir solo sobre reproducción visual y mantener intactos motor, saves y logos.
+
+**Q.14F.18 (vídeo de prueba):** se revisó una primera parte a **1x, Estándar**. Se observaron las cuatro fases y cifras «EN ESPERA», pero episodios de **hasta 4 minutos** de diferencia entre JUGADA y RELOJ. El QA utilizado era aislado. Algunas parejas representativas de minutos de esa prueba fueron JUGADA 11/RELOJ 14 (3 min), JUGADA 12/RELOJ 16 (4 min), y JUGADA 24/RELOJ 24 (sin atraso). Los datos proceden de fotogramas examinados; no constituyen una monitorización exhaustiva.
+
+El binario Q.14F utilizado en QA y preservado como versión anterior tenía SHA-256:
+
+```text
+2220F1090EA5659A6E0920D82A88EDC2004D50677424D8D35B104F49CD9668E4
+```
+
+Antes de Q.14F.27, el controlador tenía SHA-256 `9182C803BCD84EB3EAAD99D5FE7D311083240FE9B725E3EEEE62FEE9D9A485B8`, y la cabecera de las cuatro fases SHA-256 `1EFCB1815181587FA03C885C6C1A7297051ED9992DFD6A1EEB4C0E885C2D24F2`. En esa etapa seguían aprobadas las **215 pruebas** existentes.
+
+## 17. Diagnósticos Q.14F.19–Q.14F.26: localizar e integrar pruebas reales
+
+Se optó por **investigar antes de parchear**. Los diagnósticos fueron de lectura, sin modificar el juego.
+
+| Paso | Qué se investigó | Resultado |
+|---|---|---|
+| Q.14F.19–20 | Cabeceras del controlador y secuencia, y referencias a `activeLength`, `clipLengthForSpeed`, `lastPresentedElapsed` | Se ubicaron la lógica de la cola y su conexión en `gui_layout.cpp` líneas ~4150–4155; no aparecieron referencias directas a esos símbolos en pruebas existentes. |
+| **Q.14F.21** | Sistema general de pruebas | `CMakeLists.txt`, `tests\project_tests.cpp`, `tests\match_center_tests.cpp` y `tests\team_ai_momentum_tests.cpp`. `main()` del ejecutor en `project_tests.cpp:14416`. |
+| **Q.14F.22** | Inscripción del conjunto de pruebas | `project_tests.cpp:14418` registra `{"match_center_state", runMatchCenterTests}`. El ejecutor permite filtrar con `FOOTBALLITO_TEST_FILTER`. `match_center_tests.cpp` contiene el `assertTest` con contadores. |
+| **Q.14F.23** | Propagación de fallos | `match_center_tests.cpp:722–726` lanza `std::runtime_error` si `testsFailed > 0`; `project_tests.cpp` captura la excepción, informa `[FAIL]` y retorna fallo. CMake incluye ambos fuentes en `FootballManagerTests`. |
+| **Q.14F.24** | Prueba existente `testShowMatchCenterPlayback` (líneas 418–468) | Comprueba salida **textual** (`MATCH CENTER`, FINAL, clima, posesión, xG), **no** el avance 2D ni las fases; por eso se agregaron aserciones nuevas. |
+| **Q.14F.25** | Includes y compilación | `project_tests.cpp` ya incluye cabeceras `gui/`; `CMakeLists.txt` incorpora `${FM_GUI_SOURCES}` al ejecutable de pruebas. |
+| **Q.14F.26** | Integridad final antes del parche | Los SHA-256 coincidieron: pruebas `AA9502049566629D8368C0C5AA1980025A587908ED6516C6A3E2F59C9BC5A8F1`, controlador `9182C803...`, secuencia `1EFCB181...`. `fm_configure_target` incluye `${CMAKE_CURRENT_SOURCE_DIR}/include`. |
+
+Se decidió **ampliar `tests\match_center_tests.cpp` sin tocar CMake**, y registrar pruebas sobre el controlador real que verificasen: cuatro fases efectivamente presentadas, monotonicidad, progreso de escena activa, ausencia de repetición, pausa y limpieza al descanso.
+
+La primera evidencia adjunta de diagnóstico dentro de esta continuación corresponde al log Q.14F.22 `Texto pegado(20261028-014409).txt`. Su información está integrada aquí (estructura CMake, ejecutor y registro de Match Center). Los logs completos permanecen como evidencias independientes.
+
+## 18. Q.14F.27 — Aceleración dinámica dentro de una escena activa
+
+**Objetivo:** conseguir que el controlador responda al aumento de retraso **mientras la escena está en curso**, en vez de esperar al siguiente clip, sin saltar directamente al desenlace.
+
+**Script inicial:** `Footballito_Paso_1454Q14F27_Aceleracion_Dinamica_Pruebas.ps1`. El primer previo **se detuvo antes de escribir** porque su control de seguridad aceptaba solo el tag CLOUD `0x9000E01A` y rechazaba un archivo legítimo de OneDrive (`footballito_match_sequence_1454q14d.h`). El problema era del **prevuelo**, no del código C++.
+
+**Script corregido y aplicado:** `Footballito_Paso_1454Q14F27_Aceleracion_Dinamica_Pruebas_Corregido.ps1`. Se adaptó la identificación de los marcadores **Microsoft CLOUD** permitidos manteniendo bloqueados junctions y enlaces simbólicos. El usuario obtuvo `PREVUELO APROBADO. Archivos modificados: NINGUNO.` y luego instaló expresamente con `-Aplicar`.
+
+El script modifica **solo**:
+
+1. `src\gui\footballito_match_playback_1454q14d4.h`;
+2. `tests\match_center_tests.cpp`.
+
+Se conserva la cabecera de secuencias, el motor, las partidas, los escudos, CMake y el QA. Se añadieron `visualProgress` y `progressFrame` al controlador: cada avance real de `animationFrame` suma progreso según la duración recalculada en ese momento. `lastPresentedElapsed` no retrocede y se limita el salto a **una fase como máximo por actualización**. El clip solo se cierra después de haber mostrado su desenlace. La identificación por clave minuto/tipo/zona/equipo y ordinal de ocurrencia evita reintroducir escenas de un mismo snapshot.
+
+**Siete aserciones añadidas y aprobadas:**
+
+1. Conserva las cuatro fases bajo atraso creciente.
+2. No retrocede ni salta fases al acelerar.
+3. Acelera un clip en curso antes de completar los 48 cuadros fijos.
+4. Presenta las cuatro fases a 1x, 2x y 4x.
+5. No repite eventos ya vistos en snapshots.
+6. Mantiene el progreso congelado si no avanza `animationFrame`.
+7. Limpia la cola al descanso y reanuda sin repetir el primer tiempo.
+
+**Instalación:** ambos ejecutables compilaron; la batería pasó de **215 a 222 PASS**; originales **22/22 y 46/46** sin variaciones. El controlador instalado Q.14F.27 resultó con SHA-256 `4FA00ACA5888BA8BE68B54EEE331572690FAD171EDD6BF8F2CE32345AD2B4D73`. Archivo de pruebas tras Q.14F.27, validado en el previo siguiente: `35E6F8F16F5CE9A70968301549DF643EEC82840D45225CF69BAD8B7D04069DB1`.
+
+**Q.14F.29–30 — actualización segura de QA:**
+
+- Ejecutable Q.14F.27 nuevo: `B9B79F0B606A1F61959D7BB5E2B63A90BB8FF3CECA2F6134E535E31BE59288EE` (27/10/2026 23:39:05).
+- Ejecutable QA antes de copiar: `2220F1090EA5659A6E0920D82A88EDC2004D50677424D8D35B104F49CD9668E4` (Q.14F).
+- Se copió **solo** `FootballManager.exe` a la carpeta QA existente, se confirmó el hash de destino y se revalidaron 22 partidas y 46 escudos originales. No se creó otra carpeta.
+
+**Q.14F.31 — QA visual (vídeo `Grabación de pantalla 2026-10-28 001222.mp4`):** la primera parte a 1x, Estándar, mostró jugadas continuas y las cuatro fases, pero el desfase de **4 minutos** seguía apareciendo. Ejemplos muestreados: 00:36 (JUGADA 11'/RELOJ 15'), 01:20 (28'/28'), 02:16 (41'/45'). La aceleración dinámica no había eliminado el máximo retraso. Se decidió **no declararlo corregido** y seguir investigando.
+
+## 19. Q.14F.32–35 — Diagnóstico de temporizador, entrega de eventos y cola
+
+Estos pasos también fueron **de solo lectura**.
+
+**Q.14F.32, `src\gui\gui_layout.cpp` líneas ~4116–4167:** el RELOJ procede de `state.simulationProgressPhase` (`EN VIVO | N'...`), mientras la JUGADA se presenta con `footballito_match_playback_1454q14d4::update(sceneController, state.matchCenter.visualActions, shownMinute, state.matchCenter.animationFrame, ... playbackSpeed)`. `footballito_match_presentation_1454q14e::present` retiene marcador/estadísticas mientras hay escena activa. El código comenta que el motor entrega eventos en bloques de quince minutos, aunque el reloj se representa minuto a minuto; no se concluyó que eso, por sí solo, generara duplicados.
+
+**Q.14F.33, controlador Q.14F.27:** límite de atraso de las pendientes `kMaxLagMinutes = 3`, cola de hasta `kMaxQueuedClips = 8`. Al quedar demasiado antiguas, pueden descartarse **animaciones pendientes**, nunca incidencias del motor. Una escena activa no se interrumpe a mitad de sus fases; esto protege la narración visual, pero puede mantener en pantalla un minuto antiguo cuando el reloj sigue avanzando. El controlador vigente en esta inspección conservaba `visualProgress`, `progressFrame` y el límite de avance de fases.
+
+**Q.14F.34:** se localizó el temporizador Win32 en `src\gui\gui.cpp:1650–1660`: `WM_TIMER`, id `0x4D32`, avance de `animationFrame` por `playbackSpeed` si el partido está EN VIVO y no pausado; en `gui_actions.cpp:3964`, `SetTimer(...,100,...)`. El reloj avanza por un hilo/rutina de `SimulationProgress` con espera fraccionada y chequeo de pausa, cancelación y velocidad. `gui_actions.cpp:3922–3945` reconstruye `visualActions` a partir de `timelineEventsDetailed` filtrados y clasificados por tipo y zona.
+
+**Q.14F.35:** `postSimulationProgress` publica el minuto y el estado (posesión, tiros, xG, amarillas, córners); el retardo se administra mediante `remainingDelayMs` y `Sleep` en pasos de hasta 40 ms. La GUI usa un caché GDI de repintado parcial para evitar redibujar toda la pantalla en cada cuadro. El tiempo añadido `45+N`/`90+N` es de **presentación**, sin inventar goles ni modificar eventos. Se encontró `liveMatchMinuteDelayMs` en `gui_actions.cpp:2625` y su uso cerca de la línea 2750.
+
+**Diagnóstico conjunto:** a velocidad Estándar (~3,3 s por minuto) una escena normal de ~4,8 s puede quedar atrás sin que haya un fallo del motor. Al acumular varias jugadas en una ventana de pocos minutos, responder **solo al atraso medido** resulta insuficiente. Se decidió anticipar la adaptación **por carga de la cola** antes de que se alcance el atraso de cuatro minutos. Esto es una explicación técnica consistente con código y vídeo, no una medición exhaustiva del planificador de Windows.
+
+## 20. Q.14F.36–37 — Cola preventiva, instalación y regresiones
+
+**Instalador:** `Footballito_Paso_1454Q14F36_Cola_Preventiva_Pruebas.ps1`.
+
+**Previo Q.14F.36:** el usuario ejecutó el script **sin** `-Aplicar`, y obtuvo `PREVUELO APROBADO. Archivos modificados: NINGUNO.` Confirmó los SHA-256 del controlador Q.14F.27, las pruebas Q.14F.27 y la secuencia de cuatro fases. No tocó el motor ni el QA.
+
+**Instalación Q.14F.37:** el mismo script con parámetro explícito `-Aplicar` modificó **solo el controlador visual y el archivo de pruebas**, compiló `FootballManager.exe` y `FootballManagerTests.exe`, y ejecutó la batería completa. Se agregó la función `clipLengthForLoad(speed, lagMinutes, queued)`, que calcula la duración combinando el desfase y la cantidad de escenas en cola:
+
+| Cola pendiente | Límite de duración nominal a 1x | Intención |
+|---|---:|---|
+| Sin escenas pendientes, sin atraso | 28 cuadros, aprox. **2,8 s** | Evitar que la escena normal dure más que el minuto Estándar. |
+| 1–2 pendientes | 20 cuadros, aprox. **2,0 s** | Recuperar capacidad antes de atascarse. |
+| 3–4 pendientes | 16 cuadros, aprox. **1,6 s** | Dar salida a la cola densa. |
+| 5 o más pendientes | 12 cuadros, aprox. **1,2 s** | Reducir la carga máxima sin descartar el clip activo. |
+
+*Nota:* son límites/objetivos nominales del controlador y pueden alargarse por la obligación de **mostrar cuatro fases**. No equivalen a garantizar 1,2 s o a representar todas las incidencias originales del motor: las pendientes excesivamente antiguas siguen sujetas a los filtros existentes.
+
+**Cinco aserciones Q.14F.36 añadidas y aprobadas:** anticipación del reloj aun sin atraso a 1x; finalización normal antes del siguiente minuto Estándar; cuatro fases con cola densa; orden y no repetición; aceleración de clip activo al crecer la cola.
+
+**Salida real Q.14F.37:**
+
+```text
+[100%] Built target FootballManager
+[100%] Built target FootballManagerTests
+[PASS] Q14F27 2D ...                (7 comprobaciones)
+[PASS] Q14F36 2D ...                (5 comprobaciones)
+Match Center tests completados: 48 correctos, 0 fallidos
+All tests passed.
+[OK] Instalacion Q14F36 confirmada: 227 PASS (incluidas 7 Q14F27 y 5 Q14F36).
+[OK] Partidas originales (FINAL) : 22/22, SHA-256 identicos.
+[OK] Escudos originales (FINAL) : 46/46, SHA-256 identicos.
+```
+
+No se modificaron `footballito_match_sequence_1454q14d.h`, el motor, el reloj de simulación, las partidas reales, los escudos ni CMake. El instalador estaba programado para restaurar bytes de ambos fuentes modificados y recompilar en caso de fallo; **no hubo fallo y no se activó la restauración**. El número **227 PASS** corresponde al total de resultados `[PASS]` observado; las **48 comprobaciones internas del Match Center** no se suman una segunda vez por separado.
+
+## 21. Q.14F.38–39 — Actualización de QA y validación visual de primera parte
+
+**Q.14F.38:** el usuario verificó que QA todavía ejecutaba Q.14F.27 y lo sustituyó **solo en la copia aislada**, sin alterar el `FootballManager.exe` original. Inventario previo/final de partidas y escudos: **22/22 y 46/46 SHA-256 idénticos**. Hash del binario nuevo instalado tanto en origen como en QA:
+
+```text
+2A43C77B837D422E21129D337FF80AB573D5BC3D8F663474B49669A55B4C86C0
+```
+
+**Q.14F.39 — vídeo `Video Project 8.mp4`:** revisión de la primera parte, CSD Colo-Colo–CD O'Higgins, simulación Estándar y animación a 1x. Se observaron desplazamientos del balón/jugadores, cuatro fases (también las particulares de córner), estadísticas «EN ESPERA» y llegada al descanso. No se observó un gol en esta primera parte. Muestras de reloj:
+
+| Tiempo del vídeo | JUGADA | RELOJ | Diferencia |
+|---:|---:|---:|---:|
+| 00:05 | 5' | 5' | 0 min |
+| 00:30 | 13' | 13' | 0 min |
+| 00:40 | 15' | 16' | 1 min |
+| 00:50 | 17' | 19' | 2 min |
+| 01:10 | 25' | 25' | 0 min |
+| 01:17 | 25' | 27' | 2 min |
+| 01:35 | 31' | 32' | 1 min |
+| 01:50 | 35' | 37' | 2 min |
+| 02:00 | 38' | 40' | 2 min |
+
+**Conclusión:** Q.14F.36 mostraba hasta **2 minutos de atraso en las muestras examinadas**, frente a 4 en Q.14F/Q.14F.27. La comparación es de **máximos observados en muestras de vídeos distintos**, no una garantía universal de reducción del 50 % para todos los partidos.
+
+## 22. Q.14F.40 — Segunda parte y resultado final
+
+**Vídeo:** `Grabación de pantalla 2026-10-28 014301.mp4`. El registro empieza aproximadamente en el minuto 54 (no en el 46), por lo que no demuestra directamente cómo se dibujó el gol. CSD Colo-Colo ya aparece con ventaja 1–0 cuando comienza la muestra. Se ven cronología de eventos, cambios/ajustes tácticos, animaciones de las jugadas y sus fases, estadísticas retenidas temporalmente, tiempo añadido **90+3'**, y pantalla final con **CSD Colo-Colo 1–0 CD O'Higgins**. Se observaron paneles blancos transitorios cerca de la transición al resumen final, como detalle visual secundario **pendiente de investigar si vuelve a aparecer**.
+
+| Tiempo del vídeo | JUGADA | RELOJ | Diferencia |
+|---:|---:|---:|---:|
+| 00:21 | 60' | 60' | 0 min |
+| 00:30 | 62' | 63' | 1 min |
+| 00:39 | 65' | 65' | 0 min |
+| 01:15 | 76' | 76' | 0 min |
+| 01:24 | 78' | 79' | 1 min |
+| 01:30 | 78' | 80' | 2 min |
+| 01:33 | 79' | 81' | 2 min |
+| 01:45 | 84' | 85' | 1 min |
+| 01:54 | 88' | 88' | 0 min |
+| 02:06 | 90' | 90' | 0 min |
+
+**Resultado visual:** la sincronización se recupera en varios momentos y llega a 90'/90', con un máximo de **2 minutos en los cuadros examinados**. No se encontraron saltos evidentes que eliminasen fases completas en las secuencias observadas. No se ha inspeccionado el 100 % de los fotogramas de todos los partidos; no se afirma ausencia absoluta de defectos.
+
+## 23. Q.14F.41 — Salida final de QA y protección de datos
+
+El usuario cerró normalmente el juego tras el partido y compartió la consola generada por el script `Footballito_Paso_1454Q14E5_Reanudar_QA_Existente.ps1`. Fragmento verificable:
+
+```text
+[OK] 22 partidas y 46 escudos inventariados con SHA-256.
+[OK] Ejecutable QA igual al original.
+[OK] Carpeta QA validada sin enlaces.
+Codigo de salida del juego: 0
+===== INTEGRIDAD ORIGINAL DESPUES DE QA =====
+[OK] 22 partidas originales : 22/22, nombres y SHA-256 identicos.
+[OK] 46 escudos originales : 46/46, nombres y SHA-256 identicos.
+[OK] Ejecutable original intacto.
+Carpeta QA conservada, sin eliminarse.
+QA FINALIZADO: integridad original verificada.
+Validacion visual pendiente de confirmacion del usuario.
+```
+
+**Interpretación importante:** `Validacion visual pendiente de confirmacion del usuario` es un mensaje genérico del script, **no un error** ni una contradicción con los vídeos ya revisados. El código de salida `0` y los hashes sí certifican el cierre limpio y la integridad comprobada. Las observaciones de las grabaciones constituyen una validación visual separada.
+
+## 24. Comparación de versiones y estado técnico real al 28/10/2026
+
+| Versión | Pruebas automáticas documentadas | Desfase máximo en fotogramas revisados a 1x | Estado |
+|---|---:|---:|---|
+| Q.14E4 | 215 PASS | Pendiente en documento original, luego probada en Q.14E5 | Base histórica; ya superada |
+| Q.14F | 215 PASS | 4 min | Instalada y superada por versiones posteriores |
+| Q.14F.27 | 222 PASS | 4 min | Aceleración durante la escena, pero sin reducir el máximo observado |
+| **Q.14F.36** | **227 PASS / 0 FAIL** | **2 min** | **Versión instalada y evaluada visualmente en ambas partes** |
+
+**Qué sí está sustentado:** compilación de los dos ejecutables; batería automática de 227 PASS; cuatro fases observadas y probadas con condiciones simuladas; continuidad de la primera y segunda parte; cierre del partido; controles, cronología y estadísticas visualmente presentes; validación final de hashes de 22 partidas y 46 escudos; binario QA idéntico al original tras la copia; carpeta QA preservada.
+
+**Qué NO está demostrado:** desfase cero en todos los minutos/partidos; conservación visual individual de *cada* evento cuando la cola descarta escenas antiguas; presentación del gol de 1–0 justo después de su desenlace (la segunda grabación arranca con el gol ya marcado); eliminación definitiva de paneles blancos de transición; ausencia de pequeños saltos en todo fotograma que no fue inspeccionado. Diferenciar esas cuestiones de los logros efectivamente verificados.
+
+**Decisión al cerrar la etapa:** **mantener Q.14F.36**, no instalar un nuevo parche por inercia y dejar el desfase residual de hasta 2 minutos para una futura mejora si el usuario la solicita. No reabrir las pruebas manuales pospuestas de dificultad ni alterar las competiciones o estadísticas calibradas.
+
+## 25. Archivos y pruebas de referencia para una futura continuación
+
+### 25.1. Código principal
+
+| Ruta | Función y observaciones |
+|---|---|
+| `src\gui\footballito_match_playback_1454q14d4.h` | Cola de clips, deduplicación, progreso monótono y duración preventiva dependiente de cola; **código Q.14F.36 actual**. |
+| `src\gui\footballito_match_sequence_1454q14d.h` | Cuatro fases y desplazamiento del balón; se preservó sin modificaciones en Q.14F.27 y Q.14F.36. SHA-256 verificado: `1EFCB1815181587FA03C885C6C1A7297051ED9992DFD6A1EEB4C0E885C2D24F2`. |
+| `src\gui\gui_layout.cpp` | Extracción de minuto desde `simulationProgressPhase`, llamada al controlador y caché de presentación de estadísticas. |
+| `src\gui\gui_actions.cpp` | Publica reloj, snapshots de eventos, estado de pausa, velocidades, tiempo añadido y actualizaciones de QA. |
+| `src\gui\gui.cpp` | `WM_TIMER` visual (100 ms) y repintado parcial del campo. |
+| `tests\match_center_tests.cpp` | Grupo de pruebas con 7 regresiones Q.14F.27 + 5 Q.14F.36; resultado agregado interno 48 correctos/0 fallidos en el último log. |
+| `tests\project_tests.cpp` | Registro de pruebas del proyecto; permite `FOOTBALLITO_TEST_FILTER`. |
+| `CMakeLists.txt` | Define `FootballManagerTests` e incluye fuentes del Match Center y de la GUI. No se modificó durante estas dos correcciones. |
+
+### 25.2. Scripts de la continuación
+
+```text
+Footballito_Paso_1454Q14E5_Prueba_Visual_Aislada.ps1               [PREVIO CON RESTRICCION OneDrive]
+Footballito_Paso_1454Q14E5_Prueba_Visual_Aislada_Corregida.ps1     [QA AISLADO / CLOUD]
+Footballito_Paso_1454Q14E5_Reanudar_QA_Existente.ps1              [REUTILIZA QA, SIN BORRAR]
+Footballito_Paso_1454Q14F13_Ajuste_Adaptativo_Seguro.ps1          [Q.14F]
+Footballito_Paso_1454Q14F27_Aceleracion_Dinamica_Pruebas.ps1      [PREVIO RECHAZO CLOUD]
+Footballito_Paso_1454Q14F27_Aceleracion_Dinamica_Pruebas_Corregido.ps1 [INSTALADO]
+Footballito_Paso_1454Q14F36_Cola_Preventiva_Pruebas.ps1           [INSTALADO; ACTUAL]
+```
+
+Los scripts antiguos no son órdenes para reinstalar y el estado del repositorio puede evolucionar. Cualquier nuevo instalador debe verificar **hashes, anclas y archivos actuales**, realizar previo solo lectura, solicitar instalación explícita y proteger las 22 partidas y 46 escudos con comparación antes/después.
+
+### 25.3. Evidencias adjuntas a la conversación
+
+```text
+FOOTBALLITO_CONTINUIDAD_CHAT_HASTA_Q14E4_2026-10-26(1).md   [ORIGINAL ÍNTEGRO]
+FOOTBALLITO_CONTINUIDAD_CHAT_HASTA_Q14E4_2026-10-26(1).txt  [MISMO CONTENIDO]
+Texto pegado(20261027-012425).txt                           [DIAGNÓSTICO Q.14F.8]
+Texto pegado(20261027-020313).txt                           [LOG DE PRUEBAS]
+Texto pegado(20261028-014409).txt                           [Q.14F.22; TEST RUNNER]
+Texto pegado(20261028-024249).txt                           [LOG DE PRUEBAS Q.14F.27]
+Texto pegado(20261028-035756).txt                           [Q.14F.33; CONTROLADOR]
+Texto pegado(20261028-035914).txt                           [Q.14F.34; TEMPORIZADOR/EVENTOS]
+Texto pegado(20261028-040020).txt                           [Q.14F.35; RELOJ/REPINTADO]
+Grabación de pantalla 2026-10-26 233650.mp4                   [QA VISUAL ANTERIOR]
+Grabación de pantalla 2026-10-27 222117.mp4                   [Q.14F, OBSERVACIÓN]
+Grabación de pantalla 2026-10-28 001222.mp4                   [Q.14F.27, PRIMERA PARTE]
+Video Project 8.mp4                                           [Q.14F.36, PRIMERA PARTE]
+Grabación de pantalla 2026-10-28 014301.mp4                   [Q.14F.36, SEGUNDA PARTE]
+```
+
+Los archivos de vídeo y los logs **no están incorporados byte por byte dentro de este documento**; se deja un índice para relacionar las mediciones con su fuente. Es posible que el usuario tenga vídeos adicionales no enumerados aquí; no se presupone que el índice agote toda su colección.
+
+## 26. Reglas de continuidad y próximos pasos (solo cuando el usuario los pida)
+
+- **Versión actual de referencia: Q.14F.36**; último binario SHA-256 `2A43C77B837D422E21129D337FF80AB573D5BC3D8F663474B49669A55B4C86C0`.
+- **227 PASS** de la última instalación; comprobaciones originales y nuevas preservadas. **22 partidas y 46 escudos sin alteraciones**, confirmados de nuevo tras QA Q.14F.41.
+- QA existente en la carpeta TEMP ya identificada, **conservarla** salvo orden explícita de borrado. No generar duplicados sin necesidad; no inventar ni recrear copias permanentes de partidas.
+- Para futuras pruebas, usar `Footballito_Paso_1454Q14E5_Reanudar_QA_Existente.ps1` solo mientras siga siendo compatible con el ejecutable actual; verificar primero la integridad y la existencia real de la carpeta.
+- Mantener el **motor y el marcador real** separados de la **presentación animada**. La posición del balón y pases de enlace son estimaciones visuales; no atribuir al motor datos por jugador que no entregue.
+- No tocar goles, xG, córners, fatiga, RNG, resultados, simulación automática, formato de saves ni estructura de ligas para arreglar un problema de reproducción.
+- La Segunda División Profesional chilena es una liga única de 14 equipos; no interpretar automáticamente como fallo un calendario que muestre solo fechas pendientes.
+- La matriz manual de ocho escenarios de dificultad fue **pospuesta**. No retomarla hasta que el usuario lo solicite.
+- Conservar la práctica de **un paso PowerShell por vez**, esperar salida real y distinguir siempre entre previo, compilación, prueba automática y observación visual.
+- Si se solicita **sincronización perfecta**, investigar de forma localizada el retardo residual de 0–2 minutos antes de cambiar Q.14F.36; validar que un nuevo ajuste no elimine fases ni introduzca parpadeos.
+- La pequeña transición con paneles blancos al acabar el partido queda como **observación**, no como fallo reproducido sistemáticamente.
+
+**CIERRE DE ESTE ANEXO — 28/10/2026.** Q.14F.36 instalado, **227 PASS**, primera y segunda parte del QA revisadas, máximo **2 min en muestras**, cierre QA con **código 0**, **22/22 partidas** y **46/46 escudos** intactos; documentos originales conservados y sin cambios.
+
+
+<!-- FIN_FOOTBALLITO_ADICION_UNICA_20261028_Q14F36 -->
+
+
+<!-- FOOTBALLITO_ANEXO_20261028_Q14G13 -->
+
+---
+
+# FOOTBALLITO - ANEXO ADITIVO Q.14G.1 A Q.14G.13
+
+**Fecha:** 28 de octubre de 2026.  
+**Objeto:** cerrar la incidencia visual de paneles blancos transitorios en el paso del Match Center 2D al resumen final; registrar los diagnosticos, el intento fallido, la restauracion y la validacion de la correccion.  
+**Alcance documental:** anexo nuevo al final de HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md, sin reescribir secciones precedentes.
+
+## 1. Punto de partida
+
+- La version estable anterior era Q.14F.36 (ritmo preventivo de cola del Match Center 2D), con 227 PASS y cero fallos en su bateria automatica, 22 partidas originales y 46 PNG de escudos protegidos; su prueba visual previa habia reducido a 2 minutos el desfase maximo observado entre JUGADA y RELOJ en los fotogramas revisados.
+- El resumen final se mostraba y el juego regresaba al club, pero en una grabacion anterior se habian observado brevemente paneles blancos durante la transicion a pantalla final. El objetivo de Q.14G fue investigar y corregir ese detalle visual, no reabrir el motor ni las pruebas de dificultad.
+
+## 2. Diagnosticos Q.14G.1 a Q.14G.5 (solo lectura)
+
+- **Q.14G.1:** busqueda en `src/gui/gui.cpp`, `src/gui/gui_layout.cpp` y `src/gui/gui_actions.cpp`. Se identificaron `WM_PAINT`, `paintWindowChrome`, la desactivacion de `simulationProgressActive` y el informe `FINAL DEL PARTIDO`.
+- **Q.14G.2:** lectura de `setSimulationProgress` y `clearSimulationProgress`. La primera funcion actualizaba el diseno, invalidaba y llamaba a `UpdateWindow`; la segunda desactivaba el progreso, reorganizaba controles e invalidaba sin forzar `UpdateWindow` inmediatamente. Se considero una posible causa, todavia sin demostrar.
+- **Q.14G.3:** lectura de `completeSimulationWeek` y del layout. En `gui_actions.cpp`, la secuencia terminaba con `Finalizando`, `refreshAll`, `pumpGuiMessagesFor(550)`, limpieza del Match Center, `clearSimulationProgress`, otro `refreshAll` y luego preparacion del dashboard final.
+- **Q.14G.4:** `WM_ERASEBKGND` devuelve 1; se localizaron `hideSimulationProgressCoveredControls`, `refreshAll`, `layoutWindow` y el uso de `WM_SETREDRAW` en `gui_runtime.cpp`. No se atribuyo el problema con certeza a un unico mecanismo de pintura.
+- **Q.14G.5:** se comprobo que `footballito_final_dashboard::show(state.window, screen)` se llamaba despues de restaurar la interfaz normal, y que `hideSimulationProgressCoveredControls` oculta los controles hijos del Match Center mientras el progreso esta activo. Esto motivo probar un cambio minimo de orden de restauracion.
+- Ninguno de los cinco diagnosticos modifico archivos.
+
+## 3. Primer parche Q.14G.6: fallo y recuperacion
+
+- El previo del script `Footballito_Paso_1454Q14G6_Transicion_Resumen_Previo_y_Aplicar.ps1` se aprobo sin escritura. SHA-256 de `gui_actions.cpp` previo: `B271654697ECAF202DB56AB182EE11374D17E2D08D582DA4436F7AE653E41182`; hash propuesto por el primer intento: `CE2D481DE145F156660206FA665CE98F6FEA275CE39A408D354BFCA32AFC8382`.
+- Al ejecutar `-Aplicar`, la compilacion FALLO (codigo 2). Primer error relevante: `gui_actions.cpp:6557`, `clearSimulationProgress(state)` fuera del alcance valido de `completeSimulationWeek`; le siguieron errores en `refreshAll`, `if/else` y funciones posteriores por una estructura de llaves/condicion incorrecta. Los numerosos errores fueron una cascada del fallo sintactico, no evidencia de multiples defectos independientes del juego.
+- El instalador informo `[ERROR] Fallo durante la instalacion; restaurando codigo y ejecutables previos` y `[OK] Codigo y ejecutables previos restaurados con SHA-256`. No se instalo ni se declaro valida la version defectuosa.
+
+## 4. Parche corregido Q.14G.6B: instalacion automatica validada
+
+- El previo del nuevo script `Footballito_Paso_1454Q14G6B_Corregir_Transicion_Seguro.ps1` confirmo el hash original restaurado `B271654697ECAF202DB56AB182EE11374D17E2D08D582DA4436F7AE653E41182`, la condicion `if (showFinalMatchSummary)` como linea independiente y la restauracion visual despues del dialogo modal.
+- SHA-256 previsto de `src/gui/gui_actions.cpp` con la correccion: `68B413168AE50ED695B72FD1327B0927A50608DE57FAA3C68E6852B1B2593DC6`.
+- El usuario aplico `-Aplicar`. Se compilo y se ejecuto la bateria automatica: **227 PASS, 0 FAIL**; el instalador confirmo las 22 partidas y los 46 escudos con hashes identicos y el ejecutable QA sin alterar en esa fase. La correccion se instalo en el codigo y en el ejecutable compilado del proyecto.
+- Cambio funcional limitado: aplazar `clearSimulationProgress(state)` y el `refreshAll(state)` posterior hasta despues de `footballito_final_dashboard::show` (o su alternativa de resumen). Esto evita restaurar visiblemente el dashboard del club antes de presentar el resumen final. No se modifico el motor deportivo ni la implementacion de `footballito_final_dashboard::show`.
+- La aprobacion de las pruebas automaticas por si sola no certificaba la ausencia de parpadeo; se paso a QA visual.
+
+## 5. QA Q.14G.10, Q.14G.11 y confirmacion Q.14G.12
+
+- **Q.14G.10:** se reemplazo unicamente `FootballManager.exe` en la carpeta QA ya existente `Footballito_QA_1454Q14E5_1c988ca67d674b4488e0d170c5222c96` bajo `%LOCALAPPDATA%\Temp`; se verifico el hash anterior de Q.14F.36 y el hash de codigo Q.14G.6B antes del reemplazo. SHA-256 del nuevo ejecutable QA: `BD69D6F6B5385ACDEDE6BE9A76C9DBF811249FD81FF33EFB1DFC260539D1BF1E`. Se volvieron a verificar **22/22 partidas** y **46/46 escudos** con SHA-256 identicos.
+- **Q.14G.11:** se ejecuto la version QA Q.14G.6B. El proceso finalizo con **codigo de salida 0**, y el SHA-256 del ejecutable QA se mantuvo correcto. El launcher por si solo no certificaba la transicion visual.
+- **Q.14G.12:** el usuario confirmo expresamente que **el resumen aparecio sin paneles blancos y el regreso al club fue correcto**. La correccion queda validada en esa prueba visual manual; no se extrapola como prueba exhaustiva en todas las configuraciones o equipos.
+
+## 6. Estado de cierre y continuidad
+
+- **Q.14G.6B es la version actual compilada y validada visualmente en QA para esta incidencia.** La primera Q.14G.6 quedo descartada tras fallar y ser restaurada.
+- Se mantiene el alcance Q.14F.36 para las animaciones y la mejora de cola; el desfase residual entre reloj y jugada queda para una etapa posterior si procede.
+- La carpeta QA existente se conservo; no se creo una nueva ni se elimino. No se debe afirmar que fue borrada.
+- No se crearon copias de partidas ni se reconstruyo ninguna carpeta antigua de respaldos. No se alteraron carreras reales, logos, motor o calendario durante esta correccion visual, de acuerdo con las verificaciones indicadas.
+- Continuidad sugerida: **Q.14H** para recortes visuales de fechas, textos, botones y controles del calendario, sin confundir partidos ya jugados con pendientes; posteriormente revisar guardado y flujo de fichajes. Las seis pruebas manuales restantes de dificultad/localia siguen aplazadas por decision del usuario.
+- Como siempre: cambios acotados, un paso de PowerShell por vez, preservar partidas, logos y archivos no seguidos, sin `git reset`, commits ni publicacion sin solicitud.
+
+**Cierre:** Q.14G.1-Q.14G.12 completados; Q.14G.13 es solo este registro historico aditivo.
+
+<!-- FIN_FOOTBALLITO_ANEXO_20261028_Q14G13 -->
+
+## 2026-10-28 - Correccion aceptada del margen de Fecha
+Identificador: FOOTBALLITO_CIERRE_Q14H63_2026-10-28
+
+- Version aceptada: Q14H63 (lista auxiliar de iconos estrecha para Calendario).
+- Lista auxiliar: ancho de 1 px, altura ajustada al DPI.
+- Escudos originales conservados para la columna Rival y otras pantallas.
+- Q14H47 descartado: retirar la lista no elimino el margen.
+- Q14H55 descartado: el dibujo posterior produjo textos superpuestos.
+- Compilacion de juego y pruebas: correcta.
+- Pruebas automatizadas: 227 PASS, 0 FAIL.
+- Validacion visual: Q14H66, Q14H67, Q14H68 y Q14H69.
+- Q14H69: regreso desde Fichajes a Calendario sin regresiones visibles.
+- Partidas: 22/22 intactas. Escudos PNG: 46/46 intactos.
+- Resultado: problema del margen de Fecha cerrado en las pruebas realizadas.
+
+## PASO 1454Q.14H.85 - CIERRE DEL NUEVO FORMATO DE GUARDADO
+
+Marca: FOOTBALLITO_CIERRE_FORMATO_V1_1454Q14H85
+Fecha: 2026-10-28
+
+Estado: IMPLEMENTADO Y VALIDADO.
+
+- Se implemento el formato propio .footballito V1.
+- El contenedor incluye identificador, version, longitud y SHA-256.
+- Los datos internos conservan la serializacion de carrera VERSION 19.
+- Se mantiene la lectura de las partidas antiguas .txt.
+- Las nuevas carreras utilizan nombres unicos con extension .footballito.
+- El navegador reconoce ambos formatos.
+- Se conserva el sistema de guardado temporal .tmp y respaldo .bak.
+- Se adapto la recuperacion para reconocer el formato correspondiente.
+- La compilacion de FootballManager y FootballManagerTests fue correcta.
+- Pruebas automatizadas: 227 PASS / 0 FAIL.
+- Q14H81: guardado y carga visual de carrera ficticia .footballito aprobados.
+- Q14H82: ejecutable QA sincronizado correctamente.
+- Q14H84: carga visual de partida antigua Universidad Catolica .txt V19 confirmada por el usuario.
+- Los 22 archivos originales de saves se conservaron intactos.
+- Los 46 escudos PNG se conservaron intactos.
+- No se convirtieron ni sobrescribieron las partidas antiguas.
+- Quedan pendientes pruebas futuras de corrupcion y fallos de escritura simulados.
+
+SHA256 QA aprobado: 1DC1ECED48E0A75AD69EC181604C1E8907A9D55CC709E2538032B3AF11947CB4
+
+Conclusion: sistema de guardado .footballito V1 implementado y compatible con .txt V19.
+
+## PASO 1454Q.14H.97 - CIERRE DE CORRECCION ECONOMICA DE FICHAJES
+
+Marca: FOOTBALLITO_CIERRE_FICHAJES_1454Q14H97
+Fecha: 2026-10-28
+Estado: IMPLEMENTADO Y VALIDADO.
+
+- Q14H86-Q14H88: auditoria del sistema de ofertas y presupuestos.
+- Q14H89: correccion instalada en src/career/career_service_transfers.cpp.
+- Se rechazan ofertas entrantes que el comprador no puede financiar.
+- Se revalida el presupuesto antes de aceptar la transferencia.
+- Las contraofertas deben superar la oferta original y ser financiables.
+- Q14H93: cinco pruebas automaticas nuevas en tests/project_tests.cpp.
+- Casos: oferta valida, insuficiente, perdida de fondos, contraoferta invalida y valida.
+- Resultado completo: 232 PASS / 0 FAIL.
+- Q14H94: integridad de codigo y pruebas confirmada.
+- Q14H96: ejecutable QA actualizado y verificado.
+- Los 22 archivos originales de saves y los 46 escudos se conservaron.
+- Los 7 archivos QA de guardado se conservaron.
+- El formato .footballito V1 y la lectura de .txt V19 no se modificaron.
+- Pendiente futuro: comprobacion visual de ofertas entrantes en la GUI.
+
+SHA256 motor: AC813DC5EA801BE70C1E7E01FFF6C3A3060CA217781419AA701D2AC9114728EC
+SHA256 pruebas: 122B018FEC295D526EED76DDDFBADB4004E0DD3F6B6A5C62614ADF9BEAE54253
+SHA256 QA: C0E92E46AB5714B19DD33E0C186FF06CB5112414680F0CF89ED62C7E801228D8
+
+Conclusion: correccion economica instalada, probada y sincronizada en QA.
+
+## PASO 1454Q.14H.103 - CIERRE DE PRUEBAS DEL GUARDADO FOOTBALLITO V1
+
+Marca: FOOTBALLITO_CIERRE_PRUEBAS_SAVE_V1_1454Q14H103
+Fecha: 2026-10-28
+Estado: IMPLEMENTADO Y VALIDADO AUTOMATICAMENTE.
+
+- Q14H100-Q14H101: auditoria del contenedor y del motor de guardado.
+- Q14H102: instalacion de tres pruebas automaticas nuevas.
+- save_v1_container_corruption: PASS.
+- save_v1_disk_corruption: PASS.
+- save_v1_backup_failure: PASS.
+- Bateria completa informada: 235 pruebas, All tests passed.
+- Se conservaron las pruebas de guardado y fichajes anteriores.
+- El motor del juego y el formato .footballito V1 no fueron modificados.
+- El ejecutable QA no requirio actualizacion.
+- Los 22 archivos originales de saves permanecieron intactos.
+- Los 46 escudos PNG permanecieron intactos.
+- Los 7 guardados QA permanecieron intactos.
+- Las pruebas utilizaron escenarios sinteticos aislados.
+
+SHA256 pruebas: 8207374A60D6CC6782C6D55FA23885F96EAD98027542E10DAF36227ACC089535
+SHA256 ejecutable pruebas: 64A2A952FB9AB7C13ED8D3916EF8B05678E02EF9C3C584652D937FD56E76841A
+SHA256 QA: C0E92E46AB5714B19DD33E0C186FF06CB5112414680F0CF89ED62C7E801228D8
+
+Conclusion: las pruebas especificas del contenedor V1 se incorporaron sin regresiones detectadas.
+
+
+
+## FOOTBALLITO - CIERRE DE PERSISTENCIA DE FICHAJES - 2026-10-28 22:10:14
+
+### PASOS 1454Q.14H.110 A 1454Q.14H.114
+
+- Paso 110: se incorporo guardado tras compra interactiva exitosa en gui_actions.cpp.
+- Si falla ese guardado, el fichaje permanece en memoria y la GUI advierte que no fue guardado.
+- Paso 111: FootballManager y FootballManagerTests compilaron correctamente.
+- Paso 112: 235 pruebas aprobadas y 0 fallos; dos ejecuciones correctas.
+- Paso 113: auditoria de pruebas existentes sin modificaciones.
+- Paso 114: agregada la prueba transfer_purchase_v1_roundtrip.
+- La nueva prueba comprobo compra, guardado .footballito V1, carga, contrato, presupuestos y rechazo de compra repetida.
+- Prueba individual: PASS.
+- Bateria completa: 236 PASS, 0 FAIL, codigo de salida 0.
+- Archivo tests/project_tests.cpp SHA256: 05025C34DE7EEA5D53231EBFBB9F87AA996803352A3FEEB47E2E07071CF385DC.
+- Ejecutable FootballManagerTests.exe SHA256: 21DE597C26821E5F9DC354AAE2AAFFFD48B79FB0A168D36E90F37D4992FED20B.
+- Ejecutable FootballManager.exe SHA256: A0DC3DCA77A3E578E9983344DB449FD187985CC52EDB2A1D2DCEAFCF87A619BA.
+- Los 22 archivos originales, 46 PNG y 7 guardados QA permanecieron intactos.
+- El ejecutable QA estable no fue reemplazado.
+
+### PENDIENTE
+
+- Validar visualmente el mensaje de guardado exitoso desde la GUI en un entorno aislado.
+- Validar visualmente la advertencia de fallo de guardado sin usar partidas originales.
+- Mantener aplazadas las pruebas manuales de dificultad del Match Center.
+
+PASO 1454Q.14H.115 COMPLETADO
+
+
+## Validacion visual de persistencia de fichaje - Paso 1454Q.14H.137
+
+Identificador: FOOTBALLITO_VALIDACION_VISUAL_FICHAJE_1454Q14H137
+Fecha de registro: 2026-10-28 22:54:28
+
+- Entorno: copia temporal aislada del paso 1454Q.14H.120.
+- Club comprador: Club Universidad de Chile.
+- Manager ficticio: QA Fichajes 124.
+- Jugador contratado: Pedro Sanchez, desde Deportes Recoleta.
+- Precio del traspaso: 673920.
+- Salario semanal: 26908.
+- Contrato: 104 semanas.
+- Presupuesto inicial observado: 7113333.
+- Presupuesto tras el fichaje: 6301795.
+- Tras reiniciar y cargar la partida, el presupuesto seguia en 6301795.
+- Tras reiniciar y cargar la partida, Pedro Sanchez seguia en la plantilla.
+- Plantilla restaurada: 26 jugadores.
+- El usuario no utilizo Guardar ni Ctrl+S tras el fichaje.
+- Persistencia observada tras reinicio: APROBADA.
+- Archivo V1 temporal verificado mediante lectura y SHA256.
+- SHA256 del archivo temporal: 54FEE20EDA420E130177DB03AE250E5E5467EE552CEA011063AA31F83D8F0DB8.
+- Suite automatica anterior: 236 PASS, 0 FAIL.
+- Pendiente: comprobar visualmente los textos de aviso de guardado.
+- Pendiente: retirar el entorno visual temporal de manera controlada.
+
+PASO 1454Q.14H.137 COMPLETADO
+
+## Proteccion de partidos repetidos - Paso 1454Q.14H.142
+
+Identificador: FOOTBALLITO_CIERRE_DUPLICADOS_1454Q14H142
+Fecha: 2026-10-28 23:07:42
+
+### Cierre de la prueba visual anterior
+
+- Paso 138: entorno visual temporal eliminado correctamente.
+- Los 22 archivos originales, 46 PNG y 7 guardados QA permanecieron intactos.
+
+### Auditoria de jornadas y partidos
+
+- Paso 139: localizadas las pruebas de jornadas ya disputadas.
+- Paso 140: revisados servicios de simulacion y cobertura existente.
+- Paso 141: confirmado rechazo de doble simulacion.
+- El servicio impide repetir una jornada previamente disputada.
+- El calendario deshabilita Jugar partido despues del encuentro.
+- El cierre semanal evita sumar nuevamente los puntos.
+- El cierre permite avanzar correctamente a la siguiente semana.
+- Prueba existente: career_play_scheduled_match.
+- Prueba existente: career_preplayed_week_no_duplicates.
+- Referencia automatica anterior: 236 pruebas aprobadas, 0 fallos.
+- No fue necesario modificar el codigo.
+- Los flujos normales revisados estan protegidos.
+
+### Proximo pendiente
+
+- Revisar recortes de fechas, textos y controles de la interfaz.
+- Mantener pendientes los mensajes visuales de guardado de fichajes.
+- Mantener aplazadas las pruebas manuales de dificultad.
+
+PASO 1454Q.14H.142 COMPLETADO
+
+## Cierre de cabecera adaptable - Paso 1454Q.14H.152
+
+Identificador: FOOTBALLITO_CIERRE_VISUAL_1454Q14H152
+Fecha de registro: 2026-10-28 23:59:06
+
+### Implementacion
+
+- Paso 143: auditoria inicial de fechas, textos y controles.
+- Paso 144: revision de dimensiones y adaptacion.
+- Paso 145: localizado el control infoLabel.
+- Paso 146: implementada cabecera adaptable en gui_layout.cpp.
+- La fecha y temporada se priorizan cuando disminuye el ancho.
+
+### Validaciones
+
+- Paso 147: compilacion CMake aprobada, codigo 0.
+- Paso 148: 236 pruebas automaticas aprobadas y 0 fallos.
+- Paso 149: entorno visual aislado preparado.
+- Paso 150: cabecera completa observada en ventana maximizada.
+- Paso 151: ventana temporal redimensionada a 1100 x 760.
+- Captura del panel principal en ventana mediana revisada.
+- Fecha, division y temporada visibles sin recortes en cabecera.
+- Reputacion omitida de la cabecera mediana como estaba previsto.
+- Botones e indicadores reorganizados correctamente.
+- Validacion visual aprobada para los dos tamanos revisados.
+
+### Limpieza
+
+- Footballito temporal cerrado.
+- Entorno visual temporal del paso 149 eliminado.
+- Proyecto original y entorno QA estable conservados.
+- Las carreras originales no se utilizaron para esta prueba.
+
+### Pendientes expresamente conservados
+
+- Validar la cabecera compacta en una ventana mas estrecha.
+- La validacion compacta NO se realizo en esta etapa.
+- Revisar posteriormente textos abreviados de otras pantallas.
+- Mantener aplazadas las pruebas manuales de dificultad.
+- Mantener pendientes los mensajes visuales de guardado de fichajes.
+
+Estado: mejora aprobada en pantalla completa y ventana mediana.
+No se realizaron cambios adicionales al codigo en este cierre.
+
+PASO 1454Q.14H.152 COMPLETADO
+
+
+
+## PASO 1454Q.14H.190 - CIERRE DE MEJORAS VISUALES Y MENSAJES DE GUARDADO
+
+Identificador: FOOTBALLITO_CIERRE_MENSAJES_1454Q14H190
+Fecha de registro: 2026-10-29
+
+### 1. Alcance de esta etapa
+
+- Se continuaron las mejoras visuales de Footballito.
+- Se revisaron los mensajes relacionados con el guardado de carreras.
+- Se agrego una confirmacion visible tras un fichaje comprado y guardado correctamente.
+- Se mantuvo una advertencia cuando una operacion de guardado informa un error.
+- Las comprobaciones se realizaron en entornos temporales independientes.
+- No se solicito modificar ni eliminar las carreras originales.
+
+### 2. Implementacion y pruebas automaticas
+
+- Paso 177: modificacion de gui_actions.cpp para mejorar los avisos de guardado.
+- El guardado manual exitoso conserva su confirmacion mediante el estado de la interfaz.
+- El guardado manual fallido dispone de un cuadro de advertencia.
+- La compra interactiva exitosa muestra confirmacion cuando el servicio informa que el guardado termino correctamente.
+- Cuando falla el guardado posterior al fichaje se conserva la advertencia correspondiente.
+- Pasos 178 y 179: compilacion y validaciones automatizadas.
+- Resultado de la bateria completa: 236 PASS, 0 FAIL.
+- Las pruebas de persistencia de fichajes ya estaban incorporadas y aprobadas.
+
+### 3. Comprobacion visual en entorno aislado
+
+- Paso 180: preparacion de un ejecutable de prueba con las mejoras.
+- Paso 181: creacion de otro entorno independiente para comprobar mensajes.
+- Se creo una carrera ficticia con CSD Colo-Colo y el manager Prueba Guardado.
+- Paso 183: se confirmo la existencia del archivo de carrera en el entorno aislado.
+- El usuario confirmo visualmente que aparecio el mensaje Fichaje guardado despues de una operacion de fichaje.
+- La aparicion del mensaje de confirmacion se considera comprobada.
+
+### 4. Persistencia de fichajes ya comprobada anteriormente
+
+- La persistencia tras cerrar y cargar fue comprobada en etapas anteriores.
+- Paso 1454Q.14H.114: prueba automatizada transfer_purchase_v1_roundtrip.
+- Paso 1454Q.14H.137: comprobacion visual de compra, guardado, reinicio y recarga aprobada.
+- No se repetiran esas pruebas sin una nueva evidencia que lo justifique.
+
+### 5. Observacion de la ultima prueba temporal
+
+- Paso 187: el archivo de la carrera temporal conservaba el mismo SHA256 que antes de la operacion.
+- Paso 188: no se encontraron instancias abiertas de FootballManager.exe durante la consulta.
+- En consecuencia, no quedo confirmado que aquella operacion concreta modificara el archivo revisado.
+- La causa de esta diferencia no fue determinada.
+- Esta observacion no invalida las comprobaciones anteriores de persistencia.
+- Tampoco permite afirmar que exista un nuevo fallo general del guardado.
+- Se conserva como observacion para revisar solo si vuelve a aparecer evidencia del problema.
+
+### 6. Pendientes expresamente conservados
+
+- Comprobar visualmente la advertencia cuando falla un guardado manual, mediante una prueba segura y aislada.
+- Mantener para una etapa posterior la validacion de la cabecera en ventana mas estrecha.
+- Mantener pendiente la revision de otros textos abreviados de la interfaz.
+- Mantener aplazadas las pruebas manuales de dificultad del Match Center.
+- No eliminar los entornos temporales ni las carreras de prueba sin una decision posterior.
+- No modificar las carreras originales, los recursos graficos ni el entorno QA estable durante este cierre.
+
+### 7. Estado de cierre
+
+- Mejoras implementadas: SI.
+- Compilacion: APROBADA.
+- Pruebas automatizadas: 236 PASS, 0 FAIL.
+- Mensaje visual de fichaje guardado: COMPROBADO.
+- Persistencia de fichajes: COMPROBADA EN ETAPAS ANTERIORES.
+- Aviso visual de fallo de guardado manual: PENDIENTE.
+- Diferencia del archivo temporal en los pasos 187 y 188: SIN CAUSA DETERMINADA.
+- Fase actual: CERRADA DOCUMENTALMENTE CON PENDIENTES REGISTRADOS.
+
+PASO 1454Q.14H.190 COMPLETADO
+
+
+<!-- FOOTBALLITO_ANEXO_ADITIVO_Q14H191_H301_20261030 -->
+
+---
+
+# FOOTBALLITO - ANEXO ADITIVO DE CONTINUIDAD DESPUES DE Q.14H.190
+
+**Fecha de corte de la evidencia:** 30 de octubre de 2026, hasta las capturas finales de Liga posteriores a Q.14H.300.  
+**Documento local de partida verificado:** `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md`, 728259 bytes, 13043 lineas, SHA-256 `6C442DDD4D7D631027291E19F06FCF7D050E9D60247389C5EA4C2B3E6127A165`.  
+**Ultimo cierre previamente documentado:** `1454Q.14H.190`.  
+**Ultimo cambio de codigo con compilacion comprobada en los registros recuperados:** `1454Q.14H.300`.  
+**Alcance:** complemento basado en salidas de PowerShell y capturas de la conversacion «Continuar Footballito Q14E5»; NO es una transcripcion literal de todos los mensajes. El presente anexo no modifica codigo, datos deportivos, partidas ni pruebas.
+
+## 1. Reglas de interpretacion
+
+- Los pasos de **diagnostico/solo lectura** no constituyen implementaciones.
+- **Compilado correctamente** no equivale a prueba automatica completa ni a validacion visual.
+- Las capturas visuales prueban que se mostro la interfaz en ese momento, no el correcto funcionamiento de todas las funciones del juego.
+- Un paso que fallo se registra como fallo, junto con su correccion cuando esta acreditada; nunca se cuenta la tentativa fallida como cambio completado.
+- La numeracion de pasos no es necesariamente continua: NO se infiere la ejecucion de numeros faltantes.
+- Los cambios se dirigieron a la GUI. No atribuirles modificaciones al motor de simulacion, resultados ni estructura de partidas sin evidencia.
+
+## 2. Q.14H.191-Q.14H.232: rediseno del Inicio y cuadros
+
+- **Q.14H.191:** se propuso continuar la revision del juego; no se dispone de registro que permita certificar su ejecucion. **Q.14H.192 y Q.14H.193:** diagnosticos de interfaz y distribucion, modo solo lectura, sin tocar partidas.
+- **Q.14H.194:** primer parche del rediseno del Inicio rechazado porque una sustitucion de colores coincidia dos veces; el archivo se reporto intacto. **Q.14H.194B:** parche corregido aplicado a `src/gui/gui_layout.cpp` para reorganizar el dashboard, alinear indicadores, ampliar tarjetas y navegacion; registro de cambio completado (no se le atribuyen pruebas que no se mostraron).
+- **Q.14H.199:** inspeccion sin cambios. **Q.14H.203:** instalacion del dibujo de iconos de navegacion en `gui_shared.cpp`; fuente modificada. **Q.14H.205-207:** diagnosticos de los escudos PNG, del club activo y de los paneles.
+- **Q.14H.208:** integracion en codigo y compilacion del escudo del club en el dashboard. **Q.14H.210:** mejora compilada del espacio de resumen y clasificacion y del nombre del club.
+- **Q.14H.212:** intento rechazado por SHA-256 de `gui_layout.cpp` inesperado; no contabilizar como parche aplicado. **Q.14H.212B:** comprobacion de versiones/marcadores, sin cambios. Un intento posterior de **Q.14H.214** fallo al compilar `gui_layout.cpp` (error de tipos en `std::max`); **Q.14H.214B** corrigio e incorporo cabecera y bordes/acento en cinco paneles, con compilacion aprobada.
+- **Q.14H.216 y Q.14H.217B:** verificaciones de controles y eventos, sin modificaciones. **Q.14H.218** incorporo controlador de encabezados oscuros del dashboard y compilo. **Q.14H.221** conecto las tablas de Inicio, con compilacion; el propio registro aclaro que el inicio de juego no se verifico en ese paso.
+- **Q.14H.223:** mejora compilada de legibilidad de las tablas, incluida la columna «Pos». **Q.14H.225-226:** examenes de modelos y presentacion, modo solo lectura.
+- **Q.14H.227:** primer parche para posiciones duplicadas/acciones proximas rechazo la aplicacion por no localizar un patron unico. **Q.14H.227B:** correccion compilada de anchuras y posicion. **Q.14H.229:** ajuste compilado del dibujo final de Clasificacion para eliminar una franja vacia. **Q.14H.231:** comprobacion sin cambios. **Q.14H.232:** estilo oscuro aplicado y compilado en secciones del estado del plantel y control Historial.
+
+## 3. Q.14H.235-Q.14H.258: modernizacion de Plantilla
+
+- **Q.14H.235A:** diagnostico previo, sin cambios. **Q.14H.235B:** encabezados oscuros de las tablas de Plantilla integrados y compilados, preservando el menu Inicio.
+- **Q.14H.236, Q.14H.236B y Q.14H.237:** diagnosticos de distribucion, desplazamiento, controles y estilos. **Q.14H.238:** modernizacion de navegacion, cabecera y marco lateral de Plantilla, con compilacion correcta, sin reubicar tablas ni controles.
+- **Q.14H.240:** cabecera del club con escudo y nombre del club activo en Plantilla, compilada; los controles de gestion permanecieron en su lugar. **Q.14H.245:** revision de codigo, sin cambios.
+- **Q.14H.249:** estilo moderno de campos superiores, compilado. **Q.14H.251:** correccion visual del marco de Manager, compilada. **Q.14H.253:** comprobacion de controles, sin cambios.
+- **Q.14H.256:** ampliacion de altura de tabla de jugadores, redistribucion de paneles y comparador, compilada. **Q.14H.258:** el registro recuperado muestra primero una compilacion satisfactoria de ajustes de legibilidad, pero **otra ejecucion posterior del mismo identificador** rechazo el parche por no coincidir el hash del paso 256. No atribuir a la ejecucion fallida una modificacion posterior.
+
+## 4. Q.14H.263-Q.14H.275: modernizacion de Tacticas
+
+- **Q.14H.263:** cabecera moderna y cinco tarjetas de Tacticas incorporadas y compiladas, conservando estilo de Plantilla.
+- **Q.14H.265:** controles superiores de Tacticas modernizados y compilados. **Q.14H.269:** cambios de distribucion compilados; los registros preservan las partidas originales.
+- **Q.14H.271-272:** diagnosticos de encabezados, filas y modelos de tablas, sin cambios.
+- **Q.14H.273:** encabezados oscuros y mayor ancho minimo de la columna Rol, compilados. **Q.14H.275:** margenes de las columnas Hab y Fisico ajustados y compilados. **Q.14H.279:** inspeccion de la cabecera compartida, sin cambios.
+
+## 5. Q.14H.280-Q.14H.289: modernizacion de Calendario
+
+- **Q.14H.280:** navegacion a Calendario modernizada y compilada, sin cambios directos a la logica del calendario.
+- **Q.14H.282:** cabecera con nombre/escudo del club y cinco tarjetas modernas de Calendario incorporadas y compiladas.
+- **Q.14H.285-286:** inspecciones de encabezados, tablas y estructuras existentes, sin cambios.
+- **Q.14H.287:** titulo «Preparacion del partido» y encabezados oscuros de tablas incorporados y compilados. **Q.14H.289:** altura de la tabla de Calendario ampliada y compilada.
+
+## 6. Q.14H.292-Q.14H.300: modernizacion de Liga
+
+- **Q.14H.292:** navegacion a Liga modernizada en codigo, resaltado verde y compilacion correcta, sin tocar clasificacion ni simulacion.
+- **Q.14H.294:** cabecera de Liga con escudo, subtitulo y cinco tarjetas vectoriales incorporadas y compiladas.
+- **Q.14H.296:** botones superiores alineados; rotulo «ACCIONES DEL CLUB» y marcos de Division, Club y Manager integrados y compilados.
+- **Q.14H.298:** altura de Clasificacion ampliada para mostrar la liga de 14 equipos; contexto e historial accesibles por desplazamiento. Compilacion correcta.
+- **Q.14H.300:** encabezados oscuros en tablas de Liga incorporados en `src/gui/gui_shared.cpp`, compilacion correcta de `FootballManager` y `FootballManagerTests`; los datos de Clasificacion se reportan sin cambios directos. **ATENCION:** en el propio registro se indica **PRUEBAS AUTOMATICAS: NO EJECUTADAS**.
+- **Revision visual posterior al Q.14H.300 (referida al continuar como Q.14H.301):** se aportaron capturas de Liga, una con la clasificacion de **14 clubes** en la zona superior y otra con las tablas «Contexto de la tabla» e «Historial reciente» mas abajo. Las capturas confirman la presentacion de esos paneles, pero NO acreditan por si solas correccion integral del desplazamiento, todos los textos ni funcionamiento deportivo. En la vista visible hay subtitulos truncados y espacios/filas vacios cuyo caracter esperado debe comprobarse. **No se dispone de salida PowerShell de un parche Q.14H.301 aplicado; no registrarlo como implementacion de codigo.**
+- **Q.14H.302:** tarea propuesta de iniciar la revision visual de Fichajes. **Pendiente, no implementada en esta evidencia**.
+
+## 7. Pruebas, integridad y restricciones vigentes
+
+- En **Q.14H.179** se habian registrado **236 PASS / 0 FAIL**; el historial previo al cierre Q.14H.190 ya conserva pruebas de persistencia de fichajes y la confirmacion visual de «Fichaje guardado». No se duplican esas pruebas aqui.
+- Numerosos pasos Q.14H.191-Q.14H.300 acreditan compilacion satisfactoria e integridad **22/22 partidas originales**, pero muchas salidas dicen expresamente que **la bateria automatica no se ejecuto**. Por eso no afirmar «236 PASS» para el estado final Q.14H.300 sin una nueva corrida.
+- En validaciones anteriores se protegieron **46 escudos PNG** y **7 guardados QA** cuando esos recursos fueron expresamente comprobados. No suponer que todos los pasos posteriores recalcularon sus hashes.
+- Mantener originales y sus hashes sin cambios; pruebas manuales con carreras ficticias y entornos aislados. No borrar carpetas de partidas, crear una nueva carpeta de respaldo de saves, limpiar Git, hacer commit o publicar automaticamente.
+- La **Segunda Division Profesional** es una sola liga de **14 clubes**; no subdividirla. Un calendario con menos partidos visibles puede deberse al filtro de partidos pendientes, no necesariamente a un error.
+- Mantener **aplazadas las seis pruebas manuales** pendientes de dificultades/localia del Match Center mientras el usuario no solicite retomarlas.
+
+## 8. Pendientes al cierre de la conversacion recuperada
+
+- [ ] Ejecutar y registrar una **bateria completa de regresion** sobre la version final posterior a Q.14H.300 (las 236 pruebas anteriores no certifican los cambios visuales posteriores).
+- [ ] Revisar visualmente la pantalla Liga en tamanos de ventana y desplazamientos, posibles truncamientos/filas vacias, sin alterar el contenido de las competiciones ni las partidas.
+- [ ] Continuar desde el **diagnostico visual de Fichajes (Q.14H.302 propuesto)**, sin modificar compras, negociaciones, presupuestos, guardado ni modelos de datos hasta separar claramente la capa visual.
+- [ ] Conservar pendientes historicos previos: advertencia visual del fallo de guardado manual en prueba aislada, abreviaciones de interfaz, validacion de ventana estrecha y demas tareas no cerradas del historial.
+- [ ] Mantener pospuestas las pruebas manuales de dificultad del Match Center.
+- [ ] Antes de cambios nuevos, verificar el estado actual del repositorio, ejecutable y hashes de partidas/escudos; no suponer que los ejecutables actuales coinciden con una copia antigua.
+
+## 9. Evidencia de trazabilidad resumida
+
+- Salidas de PowerShell en archivos «Texto pegado(20261029-214337).txt» y «...(20261029-214649).txt»: Q.14H.194 fallido y Q.14H.194B corregido.
+- «Texto pegado(20261029-234236).txt» y «...(20261029-234724).txt»: compilacion fallida Q.14H.214 y parche corregido Q.14H.214B.
+- «Texto pegado(20261030-002747).txt» y «...(20261030-012439).txt»: Q.14H.227 y Q.14H.227B.
+- «Texto pegado(20261030-024344).txt», «...(20261030-042134).txt» y «...(20261030-044108).txt»: Plantilla Q.14H.240, .256, .258.
+- «Texto pegado(20261030-201138).txt», «...(20261030-203645).txt» y «...(20261030-204332).txt»: Tacticas Q.14H.263, .273, .275.
+- «Texto pegado(20261030-223815).txt», «...(20261030-235531).txt», «...(20261031-000929).txt», «...(20261031-001428).txt»: Calendario.
+- «Texto pegado(20261031-002432).txt», «...(20261031-002851).txt», «...(20261031-003246).txt», «...(20261031-003929).txt», «...(20261031-004228).txt»: Liga Q.14H.292-.300.
+- Capturas «image(20261031-004352).png» y «image(20261031-004400).png»: clasificacion y sector inferior de Liga posteriores a Q.14H.300.
+
+**Estado documental final:** el trabajo recuperado hasta la compilacion Q.14H.300 queda descrito en el presente anexo, diferenciando intentos fallidos, diagnosticos, cambios compilados, validacion visual y pendientes. Este anexo NO demuestra que no existan mensajes o pasos adicionales fuera de la evidencia recuperada.
+
+<!-- FIN_FOOTBALLITO_ANEXO_ADITIVO_Q14H191_H301_20261030 -->
+
+## Q14H.303Q - Cierre de mejoras de Fichajes
+
+<!-- FOOTBALLITO_FICHAJES_Q14H303Q_CIERRE -->
+
+Fecha de registro: 2026-10-31
+
+### Mejoras completadas
+
+- Se compacto el resumen de presupuesto, filtros, scouting y prioridades.
+- Se amplio la tabla central del mercado para mostrar mas jugadores.
+- Se verifico manualmente el desplazamiento horizontal del mercado.
+- Se reorganizo el informe del jugador en secciones: OBJETIVO DE FICHAJE, CONDICIONES, SEGUIMIENTO y NEGOCIACION.
+- Se incorporo desplazamiento independiente del informe del jugador mediante el cambio Q14H.303K en gui.cpp.
+- El usuario confirmo manualmente que el desplazamiento interno funciona.
+- Se mantuvo sin cambios el mecanismo protector de recorte de controles.
+
+### Compilacion
+
+- Q14H.303L: FootballManager compilado correctamente.
+- Q14H.303L: FootballManagerTests compilado correctamente.
+- Ejecutable del juego SHA256: BD2BF2670DE6D404AE658343496814FDF87E690F5348CB306EC7CE507180E704
+
+### Validacion automatica
+
+- Q14H.303O: pruebas ejecutadas en entorno temporal aislado.
+- Pruebas aprobadas: 236.
+- Pruebas fallidas: 0.
+- Codigo de salida: 0.
+- Las partidas originales no se copiaron al entorno temporal.
+- Entorno temporal eliminado y eliminacion verificada.
+
+### Integridad del proyecto
+
+- 22 archivos originales en saves verificados sin cambios.
+- 46 escudos PNG verificados sin cambios.
+- Codigo fuente e historial anterior verificados.
+- No se modificaron partidas guardadas.
+- No se altero el sistema de recorte general de la interfaz.
+
+### Estado y continuidad
+
+- Etapa actual de mejoras de Fichajes: VALIDADA.
+- No se requieren nuevas correcciones de desplazamiento en esta etapa.
+- Los demas pendientes de Footballito permanecen abiertos segun el historial existente.
+- Las futuras modificaciones deberan conservar compatibilidad con las partidas guardadas.
+
+## Seguimiento: desplazamiento vertical de Fichajes
+
+Fecha de registro: 2026-11-02
+
+- En `placeWindowWithMode`, la proteccion del borde superior ocultaba cualquier control desplazable cuyo borde superior cruzara el viewport, incluso cuando `IntersectRect` confirmaba que aun quedaba una parte visible. En Fichajes, esa regla podia hacer desaparecer la lista al desplazarse.
+- Las tres listas de Fichajes ahora conservan visibles las partes que intersectan el viewport y dejan que la region de recorte existente limite el dibujo. Los demas controles de Fichajes y las otras pantallas conservan la regla anterior.
+- El dibujo oscuro de cabeceras ya reconocia Fichajes, pero la instalacion del subclass que reenvia el repintado de la cabecera no incluia esa pagina. Se incorporo Fichajes a esa condicion.
+- No se modificaron datos de jugadores, negociaciones, guardados ni el motor de simulacion.
+- `FootballManager` y `FootballManagerTests` compilaron correctamente en `build-ci`.
+- La suite completa `FootballManagerTests.exe` termino con `All tests passed` desde una copia temporal que incluia fuentes, datos, mods y saves; la copia se elimino al finalizar. Una primera prueba con una copia incompleta no se considero valida y sus artefactos temporales identificados se limpiaron.
+- **Prueba visual aislada:** se abrio una copia del juego con copias de los saves, se desplazo Fichajes hacia abajo hasta dejar parcialmente fuera la cabecera de la tabla y luego hacia arriba. Las filas permanecieron visibles en el viewport y, al volver, reaparecieron la cabecera y las primeras filas. Tras limitar la excepcion a las tres listas, el resumen no invadio la franja de acciones. La copia temporal se retiro.
+- En las capturas estaticas tomadas no se observaron franjas blancas transitorias; no son una grabacion continua y no permiten descartar parpadeos durante todo el desplazamiento. Si reaparecen, se necesita una grabacion de la ejecucion para diagnosticar el repintado cuadro a cuadro.
+
+## Seguimiento: repintado durante el desplazamiento de Fichajes
+
+Fecha de registro: 2026-11-02
+
+- El usuario confirmo que la correccion previa no resolvia la incidencia: tablas parcialmente vacias y franjas blancas durante el desplazamiento, con recuperacion al volver arriba. Por ello, la validacion visual anterior no se considera suficiente.
+- Se aislo un segundo factor en el camino de scroll: `MoveWindow` repintaba cada control inmediatamente y las invalidaciones solicitaban borrar el fondo mientras `layoutWindow` todavia recolocaba controles.
+- Solo en Fichajes, el movimiento de controles y el cambio de regiones de recorte ahora difieren el repintado; al completar el layout, se invalida la ventana y sus hijos sin solicitar borrado previo. Las demas pantallas conservan el repintado previo.
+- `FootballManager` y `FootballManagerTests` recompilaron correctamente y la suite completa volvio a terminar con `All tests passed` en una copia aislada.
+- La comprobacion visual aislada de la compilacion nueva cubrio el inicio, un desplazamiento parcial y el regreso arriba: se conservaron filas en la parte visible y se restauraron cabecera y primeras filas. La copia temporal se retiro.
+- **Confirmacion pendiente del usuario:** la captura estatica no permite certificar el fin de los parpadeos transitorios. La instancia del juego abierta antes de esta recompilacion mantiene cargada la version anterior; para comprobar el nuevo repintado se debe cerrar esa instancia cuando sea seguro y abrir `build-ci/bin/FootballManager.exe`. Si aun aparecen franjas, se necesita una grabacion del desplazamiento para distinguir repintado transitorio de las lineas de cuadricula normales.
+
+## Seguimiento: analisis de la grabacion de Fichajes
+
+Fecha de registro: 2026-11-02
+
+- Se reviso `Grabacion de pantalla 2026-11-02 215411.mp4` (6,73 s, 30 fps). En el desplazamiento se observan areas de cliente vacias en las listas mientras siguen visibles sus barras de desplazamiento nativas; las filas reaparecen mas adelante. El video confirma el fallo, pero no demuestra que el dibujo de cabeceras sea su causa.
+- Prueba A/B temporal: se desactivo `LVS_EX_DOUBLEBUFFER` solo en Fichajes para las tres listas. La grabacion `Grabacion de pantalla 2026-11-02 221451.mp4` mostro que las tablas seguian quedando vacias durante el scroll; la prueba no soluciono el fallo y se retiro el cambio temporal.
+- `FootballManager` y `FootballManagerTests` compilaron; `ctest --test-dir build-ci --output-on-failure` paso.
+- El usuario compartio `Grabacion de pantalla 2026-11-02 221451.mp4` (15,87 s). En los cuadros muestreados, las listas quedan vacias/negras durante el desplazamiento y luego recuperan filas; desactivar el doble bufer no elimina el defecto. El A/B queda descartado como solucion.
+- Segunda prueba diagnostica temporal: se omitio `SetWindowRgn` para las tres listas durante Fichajes, manteniendo el dibujo sin doble bufer. La grabacion `Grabacion de pantalla 2026-11-02 221959.mp4` muestra controles de lista dibujandose fuera de sus paneles y solapando otras zonas; las filas aun desaparecen mientras se desplaza y reaparecen cuando las listas vuelven a quedar dentro de la vista. Quitar la region no resuelve el fallo y empeora el desbordamiento visual, asi que tambien se retiro.
+- No atribuir la desaparicion de filas unicamente a `SetWindowRgn`: esta prueba solo demuestra que la region contiene los hijos y que omitirla no basta para que el ListView mantenga las filas visibles. La causa del vaciado durante el scroll sigue sin quedar aislada.
+- Se restauraron en el codigo fuente las opciones normales de doble bufer y de recorte dinamico. La instancia de diagnostico ya no esta abierta; la compilacion verificada tras restaurar el codigo esta pendiente.
+- La recompilacion posterior a restaurar ambos comportamientos termino correctamente y `ctest --test-dir build-ci --output-on-failure` paso.
+- El usuario compartio `Grabacion de pantalla 2026-11-02 222606.mp4` con los valores por defecto restaurados. Los cuadros entre aproximadamente 2,3 s y 5,3 s vuelven a mostrar las listas negras/vacias durante el desplazamiento, con las barras nativas visibles; despues, las filas reaparecen. El defecto original persiste tambien con el recorte habitual. No se ha identificado aun la causa raiz.
+- Accion de mitigacion siguiente: el usuario pidio priorizar una solucion rapida. El arrastre de la barra ahora limita `layoutWindow` en Fichajes a una actualizacion por cada 33 ms y conserva la aplicacion inmediata de la posicion final (`SB_THUMBPOSITION`). Asi se evita relayout y repintado a una frecuencia superior a ~30 Hz durante `SB_THUMBTRACK`; debe validarse visualmente antes de considerarlo resuelto.
+- `FootballManager` y `FootballManagerTests` recompilaron tras cerrar la instancia en ejecucion; `ctest --test-dir build-ci --output-on-failure` paso. Se abrio la compilacion actualizada para la comprobacion manual; el parche sigue pendiente de video del usuario.
+- El usuario compartio `Grabacion de pantalla 2026-11-02 223233.mp4` (10,03 s). En los cuadros muestreados, durante el desplazamiento del viewport de Fichajes (aprox. 7–9 s), la tabla del mercado y el radar conservan sus filas y contenido; no se observan las listas negras/vacias de las grabaciones anteriores. La limitacion a ~30 actualizaciones/s parece mitigar el fallo en esta prueba. El muestreo no permite descartar un parpadeo de uno o pocos cuadros; queda pendiente la confirmacion del usuario de si aun lo percibe.
+- El usuario confirmo que las franjas blancas seguian presentes en esa grabacion. Una inspeccion mas densa del tramo 7–8 s muestra que las franjas anchas con control deslizante son las barras horizontales nativas de los `ListView`, que entran al viewport cuando las listas se desplazan verticalmente; no son las cabeceras ni el motor de simulacion.
+- Causa concreta encontrada para el mercado: `autosizeListViewColumns` aplicaba anchos minimos de 210, 62, 64, 72, 72, 145, 135, 130, 145, 155 y 210 px (1400 px en total antes de DPI) despues de reducir columnas para ajustarlas al panel. Eso forzaba una barra horizontal blanca aun cuando la tabla era mas estrecha.
+- Correccion localizada: conservar esos minimos de legibilidad solo si la suma de anchos cabe en el cliente actual; si no cabe, mantener los anchos responsivos ya calculados y evitar la barra horizontal. El cambio no altera las otras tablas ni la logica de compras/plantilla.
+- `FootballManager` y `FootballManagerTests` compilaron y `ctest --test-dir build-ci --output-on-failure` paso. Falta comprobar visualmente que desaparezca la franja blanca en la nueva compilacion.
+- El usuario reporto que la grabacion del 3 de noviembre sigue mostrando vaciados temporales, incluso con las correcciones anteriores. La grabacion nueva no esta presente en los archivos del proyecto/escritorio; solo se encuentra la de 2026-11-02.
+- Cambio diagnostico localizado en `scrollViewportTo`: para Fichajes, la invalidacion ya no suprime el borrado de fondo ni deja el pintado pendiente; se pide a Windows repintar sincronicamente la ventana y sus hijos despues de aplicar geometria y recortes. Esto busca impedir cuadros intermedios sin contenido en los ListView. No es una causa raiz confirmada ni se considera validado visualmente.
+- `FootballManager` y `FootballManagerTests` compilaron y `ctest --test-dir build-ci --output-on-failure` paso despues del cambio. La comprobacion visual con desplazamiento sigue pendiente.
+- El usuario reporto que una grabacion de aproximadamente 12 s del 3 de noviembre sigue mostrando paneles/listas parcial o temporalmente vacios en 5,2 y 9,2 s, recuperandose hacia 10–11 s. El archivo no esta presente en los medios del proyecto.
+- Ajuste siguiente, limitado al repintado: despues del repintado sincrono general en Fichajes, se solicita una pasada sincrona final por cada `ListView` visible, incluyendo su marco y barras. No se modifican las regiones, los estilos de listas ni el doble bufer. Resultado visual pendiente.
+- La compilacion de `FootballManager` y `FootballManagerTests`, `ctest --test-dir build-ci --output-on-failure` y `git diff --check` sobre el codigo fuente pasaron. No considerar cerrada la correccion hasta revisar una grabacion nueva.
+- El usuario proporciono los nombres `Grabación de pantalla 2026-11-03 014140.mp4` y `Grabación de pantalla 2026-11-03 015607.mp4`, describiendo franjas en cabeceras/tabla y recortes intermitentes. Los archivos no se encontraron en el proyecto ni en el Escritorio al buscar por nombre.
+- Cambio localizado de cabeceras en `handleListCustomDraw`: se pinta el fondo completo del cliente de la cabecera en `CDDS_PREPAINT` antes de dibujar cada item, se comprueban resultados de GDI, y se guarda/restaura el DC al dibujar items. Esto evita depender exclusivamente del area de items para cubrir zonas vacias/stale y limita la fuga de estado GDI entre elementos. No demuestra por si solo que todos los defectos de scroll esten resueltos.
+- Compilacion de `FootballManager` y `FootballManagerTests`, `ctest --test-dir build-ci --output-on-failure` y `git diff --check` pasaron. Falta validar visualmente con la grabacion nueva o una nueva prueba de Fichajes.
+- El usuario reporto una grabacion de 14 s de las 02:14 del 3 de noviembre: a 5,6 s la tabla se recorta, a 6,4 s queda una fila visible y a 11,2 s el radar aparece en franjas, recuperandose entre 12–13 s. La grabacion no esta en los medios accesibles; solo esta disponible localmente la del 2 de noviembre.
+- Se retiro la segunda pasada de `RedrawWindow` por lista individual que se habia agregado anteriormente. Ahora cada desplazamiento de Fichajes usa una sola pasada sincrona sobre la ventana padre y todos sus hijos, para evitar repintar las tablas por separado despues del panel. No se modificaron posicion, recorte ni estilos de `ListView`.
+- La compilacion de ambos objetivos, `ctest --test-dir build-ci --output-on-failure` y `git diff --check` sobre los fuentes pasaron. El resultado visual sigue pendiente; no cerrar la incidencia sin comprobar otra grabacion.
+- El usuario reporto una segunda grabacion del 3 de noviembre a las 02:40 (10 s): mercado correcto inicialmente; recortes a 3,7 s; paneles vacios a 6,7 s; recuperacion parcial a 7,2 s y vista normal a 8–9 s. El archivo `024059.mp4` no esta en el workspace ni en el Escritorio; solo se encuentra localmente el video del 2 de noviembre.
+- Nueva mitigacion de presentacion: crear la ventana principal con `WS_EX_COMPOSITED`, para que el contenedor pinte a sus hijos mediante doble bufer y orden de abajo hacia arriba, manteniendo el repintado sincronico general al completar cada desplazamiento. No se cambiaron posiciones calculadas, regiones de recorte, datos de carrera ni estilos propios de los `ListView`.
+- La compilacion de `FootballManager` y `FootballManagerTests`, `ctest --test-dir build-ci --output-on-failure` y `git diff --check` pasaron con `WS_EX_COMPOSITED`. Validacion visual pendiente; no considerar finalizada la incidencia.
+- El usuario reporto que abrir una partida se queda pegado despues de probar esa compilacion. Evidencia del flujo: `loadCareer` se ejecuta en el hilo de la GUI y, al cargar, `refreshCurrentPage` actualiza las listas y `ScopedRefreshRedrawLock` invalida/redibuja el arbol completo de controles con `RDW_ALLCHILDREN`. El `WS_EX_COMPOSITED` global añadido justo antes puede hacer costosa esta pintura sincrona; se considera causa probable, no medida/confirmada.
+- Se retiro `WS_EX_COMPOSITED` para evitar el costo global al abrir guardados, conservando el repintado sincronico localizado en Fichajes y sin tocar los datos/partidas. Compilacion, `ctest --test-dir build-ci --output-on-failure` y `git diff --check` pasan. Falta que el usuario compruebe la apertura de su guardado con esta compilacion.
+- Revision del bloqueo: `loadCareerService()` inicializaba a la fuerza toda la liga antes de cargar el guardado. La deserializacion de guardados actuales reconstruye sus equipos directamente, y la ruta de compatibilidad antigua inicializa su propia liga, por lo que esa inicializacion previa era trabajo descartado. Se retiro sin cambiar la deserializacion ni las partidas.
+- `FootballManager` y `FootballManagerTests` compilaron. La suite completa paso al ejecutarse desde una copia aislada del proyecto; sus escrituras ocurrieron solo en la copia temporal. La comparacion SHA-256 confirma que los 22 archivos originales de `saves` y los 46 escudos no cambiaron. El ejecutable recompilado tiene una huella distinta como se esperaba.
+- La carga aun se realiza en el hilo de la interfaz; esta optimizacion evita trabajo duplicado, pero no mide ni confirma por si sola la causa de cualquier bloqueo restante. La correccion visual de Fichajes tampoco se puede aprobar sin una nueva comprobacion visual, ya que el video reciente no esta disponible en el workspace.
+- Prueba interactiva posterior en una copia aislada: se abrio el selector, se cargo una partida con la accion real `Abrir seleccionado` y la llamada termino en 425 ms; el proceso seguia respondiendo despues de la carga. El SHA-256 del archivo de partida de prueba permanecio igual y la cantidad de archivos de `saves` de la copia siguio en 22. Esta comprobacion no escribio en los guardados originales.
+
+## Q14H.306BH - Cierre de Fichajes
+
+Fecha: 2026-11-03
+
+### Estado
+
+- Correccion visual: APROBADA en la grabacion revisada.
+- Pruebas automatizadas: APROBADAS.
+- Integridad de archivos protegidos: VERIFICADA.
+- Etapa de correccion visual de Fichajes: CERRADA.
+
+### Validacion visual
+
+Se reviso la grabacion del 2026-11-03 a las 15:03,
+correspondiente a la compilacion posterior a las 14:54.
+
+En el recorrido observado:
+- Mercado de fichajes visible correctamente.
+- Radar de mercado y negociaciones visibles.
+- Desplazamiento vertical funcional.
+- Recuperacion correcta de filas y cabeceras.
+- Sin franjas blancas transitorias identificadas.
+- Sin desapariciones inesperadas de filas identificadas.
+
+Los recortes observados al salir del viewport se
+consideran compatibles con el desplazamiento normal.
+
+La aprobacion corresponde a la grabacion revisada;
+no representa una garantia de ausencia de defectos
+en todos los recorridos y configuraciones posibles.
+
+### Pruebas automatizadas
+
+Paso ejecutado: Q14H.306BG.
+
+- FootballManagerTests.exe ejecutado en copia aislada.
+- Codigo de salida: 0.
+- Resultado final: All tests passed.
+- No se atribuye una cantidad total de casos porque
+  el resumen disponible no informa ese total.
+- Carpeta temporal de QA eliminada correctamente.
+
+### Integridad
+
+- Partidas originales: 22.
+- Escudos originales: 46.
+- Comparacion SHA-256 antes y despues de las pruebas:
+  sin diferencias.
+- No se modificaron las partidas ni los escudos originales.
+
+### Identificacion de la compilacion
+
+FootballManager.exe SHA256:
+B3661B7E3F75B06A126BD396C43151A1BF4EBCAEE2D7660142C67A2A7CBD691C
+
+FootballManagerTests.exe SHA256:
+E9334A2CA6B0AE611859B5C291DB55BBEDAFA022DE1C34E63DF504A69232F96D
+
+### Alcance del cierre
+
+Se cierra la incidencia visual observada en Fichajes
+durante las grabaciones revisadas.
+
+Las otras tareas pendientes de Chilean Footballito
+permanecen abiertas y conservan su prioridad propia.
+
+Esta etapa no requiere nuevos cambios visuales
+mientras no aparezca evidencia de una regresion.
+
+## Q14H.306BP - Validacion multitemporada
+
+Fecha: 2026-11-03
+
+### Objetivo
+
+Incorporar una prueba automatizada para comprobar
+cinco cierres consecutivos de temporada en una misma
+carrera ficticia de Chilean Footballito.
+
+### Implementacion
+
+Archivo modificado:
+tests/project_tests.cpp
+
+Funcion incorporada:
+testFiveConsecutiveSeasonTransitionsPreserveCareer
+
+Caso registrado:
+five_consecutive_season_transitions
+
+La prueba utiliza ocho clubes ficticios distribuidos
+entre Primera Division y Primera B.
+
+Ejecuta cinco llamadas consecutivas a endSeason(career).
+
+### Comprobaciones
+
+- Avance de una temporada por cada cierre.
+- Reinicio de la semana a 1.
+- Incorporacion de un registro al historial.
+- Generacion del calendario siguiente.
+- Conservacion de la cantidad total de equipos.
+- Ausencia de duplicaciones por nombre de club.
+- Permanencia del club del entrenador.
+- Generacion del resumen de cada cierre.
+
+### Compilacion
+
+Paso Q14H.306BN.
+
+FootballManagerTests compilado correctamente.
+
+Codigo de salida: 0.
+
+SHA256 del ejecutable de pruebas:
+958A160B00E902D29DFF90C2EBFD5705B96F061BAC16C0A2FBDE9A217AB1C19D
+
+### Ejecucion
+
+Paso Q14H.306BO.
+
+La suite se ejecuto dentro de una copia temporal
+aislada del proyecto.
+
+Resultado del nuevo caso:
+PASS - five_consecutive_season_transitions
+
+Resultado global:
+All tests passed.
+
+Codigo de salida: 0.
+
+### Integridad
+
+La comparacion de inventarios SHA-256 antes y despues
+de la ejecucion confirmo:
+
+- 22 partidas originales sin cambios.
+- 46 escudos originales sin cambios.
+
+El entorno temporal de QA fue eliminado correctamente.
+
+### Limitaciones y pendientes
+
+Esta prueba fuerza cinco transiciones consecutivas
+de temporada, pero no disputa todos los partidos.
+
+Tampoco representa una carrera completa de cinco
+temporadas con las cinco divisiones chilenas.
+
+Queda pendiente una prueba de larga duracion que
+incluya jornadas, ascensos, descensos, calendarios,
+persistencia y continuidad entre temporadas.
+
+### Estado
+
+PRUEBA DE CINCO TRANSICIONES: APROBADA.
+
+VALIDACION INTEGRAL DE CARRERA LARGA: PENDIENTE.
+
+Se preserva el cierre visual de Fichajes Q14H.306BH.
+No se requieren modificaciones adicionales al motor
+por el resultado de esta prueba.
+
+## Q14H.306BV - Validacion de cinco divisiones
+
+Fecha: 2026-11-03
+
+### Objetivo
+
+Validar cinco transiciones consecutivas sobre una
+carrera ficticia con las cinco divisiones de Footballito.
+
+### Implementacion
+
+Archivo: tests/project_tests.cpp
+
+Funcion:
+testFiveDivisionConsecutiveSeasonsPreserveStructure
+
+Caso:
+five_division_consecutive_seasons
+
+Clubes ficticios iniciales:
+- Primera Division: 16
+- Primera B: 16
+- Segunda Division: 14 (liga unica)
+- Tercera Division A: 16
+- Tercera Division B: 26
+- Total: 88
+
+### Verificaciones
+
+- Cinco cambios consecutivos de temporada.
+- Incremento correcto del numero de temporada.
+- Reinicio de la semana a 1.
+- Historial actualizado por cada cierre.
+- Conservacion de 88 equipos.
+- Conservacion de cantidades por division.
+- Ausencia de clubes duplicados por nombre.
+- Continuidad del club del entrenador.
+- Division activa coherente con su club.
+- Calendario activo no vacio.
+- Indices validos en los partidos del calendario activo.
+- Generacion de resumen por cada cierre.
+
+### Compilacion Q14H.306BT
+
+FootballManagerTests: compilacion correcta.
+Codigo de salida: 0.
+
+SHA256 del ejecutable:
+112147C971B0EF33F8E00EDC91CD097BEC7E579C545378D2B7A5C4078FA5C83E
+
+### Ejecucion Q14H.306BU
+
+Entorno: copia temporal aislada.
+
+[PASS] five_division_consecutive_seasons
+[PASS] five_consecutive_season_transitions
+
+Resultado global: All tests passed.
+Codigo de salida: 0.
+
+### Integridad
+
+Inventarios SHA256 comparados antes y despues:
+- 22 partidas originales sin cambios.
+- 46 escudos originales sin cambios.
+
+Entorno temporal eliminado correctamente.
+
+### Alcance y limitaciones
+
+La prueba fuerza cinco cierres consecutivos de temporada.
+
+No disputa todas las jornadas de cinco campeonatos,
+no comprueba todos los emparejamientos de cada division
+ni realiza ciclos de guardado y carga entre temporadas.
+
+La simulacion integral de carrera larga sigue pendiente.
+
+### Estado
+
+VALIDACION ESTRUCTURAL DE CINCO DIVISIONES: APROBADA.
+
+SIMULACION INTEGRAL DE CARRERA LARGA: PENDIENTE.
+
+Motor de simulacion: sin modificaciones en esta fase.
+Fichajes y mejoras anteriores: conservados.
+
+<!-- INICIO_ANEXO_FOOTBALLITO_Q14H302_Q14H306EO_20261104 -->
+
+---
+
+# ANEXO DE CONTINUIDAD — CHILEAN FOOTBALLITO — 04/11/2026
+
+**Alcance:** consolidación de los avances conocidos posteriores al cierre Q14H.301, desde la revisión de fichajes (Q14H.302) hasta la validación de promociones Q14H.306EO, junto con la integración del icono de Windows y las decisiones de continuidad. Este anexo **complementa** el historial anterior: no elimina ni reemplaza sus registros, y evita presentar como nuevas las verificaciones que el documento ya contiene (entre otras Q14H.306BH y Q14H.306BP).
+
+**Convención de evidencia:** «aprobado» indica que se recibió una salida de compilación/prueba o confirmación del usuario; «inspeccionado» significa análisis en modo solo lectura; «pendiente» significa que no se ha verificado todavía. Los nombres `QA ...` corresponden a clubes ficticios empleados por las pruebas, no a clubes reales de Chile.
+
+## 1. Punto de partida y reglas de protección
+
+- Proyecto: `C:\Users\moise\OneDrive\Escritorio\Juego` (C++ / GUI Win32 / CMake, ejecutable `build-ci\bin\FootballManager.exe`, tests `build-ci\bin\FootballManagerTests.exe`).
+- Documento maestro local: `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md`. Antes de este anexo, la actualización Q14H.301 había añadido las entradas H191–H301 y conservado el contenido anterior; el SHA-256 comunicado tras esa aplicación fue `E9F01116F67EB4061D091C37049A7CCF41B17043685A8A29B18EFD10A9C1D537`. **Este hash es histórico, no una exigencia para la versión actual del archivo.**
+- Restricción continua: **no borrar ni reescribir las partidas `saves` ni los escudos `assets\gui\team_logos`**. En las pruebas recientes se inventariaron y comprobaron **22 partidas / 46 escudos** mediante nombres y SHA-256 antes y después; los resultados confirmaron integridad.
+- No recrear por defecto la carpeta permanente de respaldos de partidas que el usuario retiró. Los respaldos temporales de archivos de código/historial no son respaldos de partidas.
+- Ejecutar pruebas con escrituras posibles dentro de carpetas aisladas de `%TEMP%`, copiando insumos de forma separada y manteniendo el ejecutable principal original sin cambios. No eliminar evidencias QA sin autorización.
+- Trabajo por etapas de PowerShell, verificando los resultados antes de continuar; distinguir inspección, edición de tests, compilación, prueba y verificación visual.
+
+## 2. Q14H.302–Q14H.305 y Q14H.306BH: revisión de la interfaz de fichajes
+
+**Objetivo:** que el mercado de fichajes, sus tablas y controles se muestren correctamente en la interfaz sin alterar negociaciones, fichajes, presupuestos, plantillas, simulación ni partidas.
+
+- **Q14H.302:** revisión de recortes, scroll y regiones de controles Win32, con análisis inicial en solo lectura de `src\gui\gui_layout.cpp`, `src\gui\gui_shared.cpp` y elementos asociados. Se comprobaron las carpetas de partidas y logotipos.
+- **Q14H.302G–302H:** se preparó y compiló una corrección visual localizada del recorte en la pantalla de fichajes. Las capturas posteriores motivaron una reevaluación.
+- **Q14H.302J:** se **revirtió** la corrección que introdujo una regresión visual, restaurando la copia de código previa; no se trató como una mejora definitiva.
+- **Q14H.302L–302R:** se inspeccionaron áreas/regiones de controles, se amplió la tabla del mercado de fichajes y se compiló la nueva distribución. Se revisaron las pruebas disponibles.
+- **Q14H.302S:** auditoría solo lectura de los tests; se detectaron patrones que **podían escribir** archivos (guardados de carrera, mods, settings y pruebas de ida/vuelta). De ahí la decisión de usar entornos QA aislados para ejecutarlos. El motor, los saves y los escudos no fueron alterados por la auditoría.
+- **Q14H.305Q:** ajuste localizado en `src\gui\gui_shared.cpp` para evitar reinicios redundantes de región en controles fijos de fichajes; se realizó compilación correcta y se preservaron el ejecutable y los datos según las comprobaciones de ese paso.
+- **Q14H.306F–306G:** restauración de instrumentación temporal de diagnóstico, reconstrucción correcta y observación de ciclos de la pantalla de fichajes; el registro de QA documentó **277 ciclos y 0 cambios** en el parámetro observado. Interpretar el dato en su alcance: no demuestra por sí solo ausencia de todos los fallos visuales.
+- **Q14H.306BH:** cierre/documentación de la etapa de fichajes y sus pendientes, ya tratado en una sección previa del historial local. **No debe confundirse cierre del trabajo de esa etapa con una certificación visual universal** para todas las resoluciones, escalados y equipos.
+- Se mantuvo la preferencia de **no tocar los cálculos del partido ni las partidas** para solucionar problemas meramente visuales.
+
+## 3. Identidad de la aplicación e icono Windows (trabajo paralelo)
+
+- Se creó y refinó la imagen de marca **Chilean Footballito**, incluida una variante sin fondo, y se preparó el recurso `Chilean_Footballito.ico`.
+- El icono se incorporó a los recursos del ejecutable Windows mediante un archivo `.rc` (identificado como `Chilean_Footballito.rc`) y el ajuste de `CMakeLists.txt`; también se revisó la integración de la GUI.
+- La compilación y comprobación en el equipo de desarrollo confirmaron que el icono aparece. El usuario indicó expresamente «sí aparece el logo».
+- Para distribuirlo a otros ordenadores, el recurso incrustado viaja con el ejecutable compilado; **no se ha demostrado aquí un instalador distribuible, una firma de código o la eliminación de avisos de editor desconocido/SmartScreen**. Estos puntos permanecen separados del funcionamiento del icono.
+- Se efectuaron comprobaciones de fuentes, tests y ejecución local sin afirmar que el programa completo se haya probado en otros ordenadores.
+
+## 4. Q14H.306BI–306BP: revisión documental y planificación de temporada larga
+
+- **Q14H.306BI:** inspección en modo solo lectura de los pendientes y de los encabezados del historial. Se corroboró la existencia de secciones anteriores, entre ellas el cierre de fichajes; **no se reescribió el historial** en ese paso.
+- **Q14H.306BP:** quedó documentada la planificación/auditoría de carreras y temporadas completas de cinco divisiones. Al terminar ese paso, la validación integral de varios cierres de temporada seguía pendiente. **Los apartados siguientes registran cómo se abordó y comprobó posteriormente.**
+- La auditoría separó las comprobaciones de estructura de ligas, calendario, ascensos/descensos, cambio de temporada, historial, club del entrenador y guardado/carga.
+
+## 5. Q14H.306C–306DR: pruebas integrales de las cinco divisiones
+
+**Estructura empleada:** **88 clubes** distribuidos en cinco niveles: Primera División (16), Primera B (16), Segunda División Profesional (14, **liga única**), Tercera A (14) y Tercera B (28, divididos en dos grupos de 14: Norte y Sur). La Segunda **no** se divide en grupos regionales.
+
+- Se inspeccionaron los flujos de `season_transition.cpp`, `week_simulation.cpp` y los tests de `tests\project_tests.cpp` para verificar las transiciones automáticas y el orden de clasificación.
+- Se añadieron y ajustaron escenarios de temporada completa con clubes ficticios, cambios de división y continuidad de la carrera; se confirmó la preservación de los 88 clubes y la transición de temporada. En etapas previas se probaron guardado/carga y transiciones desde las cinco divisiones.
+- **Q14H.306CQ:** salida de ejecución aislada aprobada para simulación/guardado y transiciones de las cinco divisiones, con **código de salida 0**, **22 saves / 46 escudos originales intactos**.
+- **Q14H.306DF:** el test se ajustó para admitir un **despido legítimo del entrenador** y estado sin club durante una simulación prolongada, sin confundir ese flujo con una pérdida de identidad/carrera. Se mantuvo la verificación del club inicial, identidad, guardado y carga. El cambio afectó únicamente `tests\project_tests.cpp`; no al motor.
+- **Q14H.306DR y pasos próximos:** se consolidó una simulación de **dos temporadas consecutivas**, sin errores reportados, con 88 clubes persistentes y el historial de ascensos/descensos conservado. El test principal usó Primera División activa; se agregó después cobertura con divisiones inferiores activas.
+- Semanas esperadas en los escenarios comprobados: **Primera 30**, **Segunda 26**, **Tercera A 26**, **Tercera B 13** (según la forma en que se representaron los grupos/calendarios de estas pruebas). No usar el número de partidos visibles por el filtro «Toda la fase» como prueba aislada de error: ese filtro puede mostrar solo jornadas pendientes.
+- Esta comprobación automatizada no sustituye la QA visual de cada pantalla ni cubre todas las combinaciones de resultados aleatorios.
+
+## 6. Q14H.306DY–306EE: divisiones inferiores activas e identidad por club
+
+- **Q14H.306DY:** se incorporaron tres escenarios de carrera con división activa **Segunda**, **Tercera A** y **Tercera B**. **Q14H.306DZ:** compilación del ejecutable de pruebas. **Q14H.306EA:** ejecución aislada aprobada.
+- Marcadores registrados en Q14H.306EA:
+
+| División activa | Jornadas del test | Segunda → Primera B | Primera B → Segunda | Segunda → Tercera A | Tercera A → Segunda | Tercera A → Tercera B | Tercera B → Tercera A |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Segunda | 26 | 1 | 1 | 2 | 2 | 0 | 0 |
+| Tercera A | 26 | 0 | 0 | 2 | 2 | 4 | 4 |
+| Tercera B | 13 | 0 | 0 | 0 | 0 | 2 | 2 |
+
+- **Q14H.306EB:** auditoría solo lectura: `rankedDivisionTeams()` construye tabla con `LeagueTable.sortTable()`; `addMovementLines()` alimenta `promotedTeams` y `relegatedTeams`; `recordSeasonHistory()` conserva campeón, ascendidos, descendidos y nota de temporada; `simulateCareerWeek()` desencadena el cierre cuando corresponde.
+- **Q14H.306EC:** se añadieron verificaciones para que los **nombres de los clubes** movidos entre divisiones coincidan con los nombres del resumen y del historial. **Q14H.306ED:** compilación. **Q14H.306EE:** suite aislada aprobada, con las tres marcas de identidad y **cero fallos**:
+
+```text
+[LOWER_DIVISION_IDENTITY] active=segunda division champion=QA Lower segunda division 5 promoted_recorded=1 relegated_recorded=2 playoff_b_recorded=0
+[LOWER_DIVISION_IDENTITY] active=tercera division a champion=QA Lower tercera division a 5 promoted_recorded=4 relegated_recorded=4 playoff_b_recorded=2
+[LOWER_DIVISION_IDENTITY] active=tercera division b champion=QA Lower tercera division b 7 promoted_recorded=2 relegated_recorded=2 playoff_b_recorded=0
+```
+
+- Se conservaron los 22 saves, 46 logos y el ejecutable principal en las comprobaciones asociadas. Las verificaciones de identidad no son por sí solas una prueba independiente de que cada posición de tabla sea correcta; esa cobertura llegó en los pasos posteriores.
+
+## 7. Q14H.306EF–306EJ: clasificaciones controladas y desempates
+
+- **Q14H.306EF y 306EG:** inspecciones en solo lectura de las funciones de ordenación y de los tests existentes. Primera/competiciones similares priorizan puntos y diferencia de goles, con criterios suplementarios; Tercera A y Tercera B utilizan perfiles con reglas particulares, incluidos enfrentamientos directos.
+- Se comprobó el uso de `rankedDivisionTeams()` para Segunda y de la tabla activa para Tercera A. El playoff de Tercera A selecciona a los clubes clasificados del **2.º al 5.º** para disputar semifinales y final.
+- **Q14H.306EH:** se incorporaron pruebas de tablas conocidas para Segunda y Tercera A con **14 clubes**, ganador y dos últimos esperados; en Segunda se forzó un empate a **90 puntos** resuelto por **diferencia de goles** a favor del club ficticio 2.
+- SHA-256 de `tests\project_tests.cpp` tras Q14H.306EH: `E224498EE4BB9F08BA6BE485AE23A26A95CF21B86BDD23D6728015674F8D3BBE` (hash histórico intermedio).
+- **Q14H.306EI:** compilación aprobada (código 0). **Q14H.306EJ:** suite ejecutada en carpeta temporal aislada, **código 0 y 0 fallos**, marcas esperadas **2/2 tablas** y **3/3 escenarios inferiores**:
+
+```text
+[CONTROLLED_STANDINGS_IDENTITY] active=segunda division champion=QA Controlled segunda division 2 relegated_1=QA Controlled segunda division 13 relegated_2=QA Controlled segunda division 14 season=42
+[CONTROLLED_STANDINGS_IDENTITY] active=tercera division a champion=QA Controlled tercera division a 1 relegated_1=QA Controlled tercera division a 13 relegated_2=QA Controlled tercera division a 14 season=42
+```
+
+- La verificación contrastó **posición previa**, **campeón**, **ascenso**, **descensos**, **resumen de movimientos**, avance a temporada 42 y conservación del total de clubes. Se mantuvieron archivos originales intactos.
+- Evidencia QA Q14H.306EJ (conservada al finalizar): `%TEMP%\Footballito_QA_306EJ_98ecadcac58b4cc9ad7112d2528cf1c5`.
+
+## 8. Q14H.306EK–306EO: eliminatorias y promoción Tercera A/B
+
+- **Q14H.306EK y 306EL:** inspección en modo solo lectura del algoritmo de ida/vuelta y de las pruebas existentes. `simulateTwoLegAggregateTie()` ejecuta ida y vuelta, suma los goles globales y, si hay empate, decide por `teamPenaltyStrength()`; los resultados quedan escritos en el resumen. Tercera B tiene campeones de grupo Norte/Sur con ascenso directo a Tercera A y cruces de segundos/terceros para acceder a promociones frente a clubes de Tercera A.
+- Se identificó que el test existente verificaba la llegada de los ganadores de cruces a la promoción, pero faltaba contrastar de manera explícita el **resultado global de cada promoción con el cambio efectivo de división**.
+- **Q14H.306EM:** se incorporó a `tests\project_tests.cpp` una verificación que reconstruye el marcador global desde ida/vuelta, valida ganadores y registros de penales cuando los hay, y exige que la división final y el resumen de ascensos/descensos correspondan al ganador. Se guardó respaldo temporal del archivo fuente, sin editar el motor.
+- SHA-256 **actual al cierre de Q14H.306EO** de `tests\project_tests.cpp`: `0CB8E6A588DAA1E89BE03D85F55270DBD2B85B18CC0564BC264FCD00F3B80604`.
+- Respaldo temporal anterior a Q14H.306EM: `%TEMP%\Footballito_project_tests_pre_306EM_c14cbad69f8a4f5294439194e0988354.cpp`.
+- **Q14H.306EN:** compilación de **solo** `FootballManagerTests` aprobada, código 0; fuente y `FootballManager.exe` intactos. SHA-256 del ejecutable de pruebas: `5BEA4336A3CF786889B104159480258FD68E40259A82D3B7232B3DAF07DAE78D`.
+- **Q14H.306EO:** ejecución aislada aprobada. Los dos enfrentamientos del escenario tuvieron estos resultados:
+
+| Promoción | Club de Tercera B | Club de Tercera A | Global | Ganador | Consecuencia comprobada |
+|---|---|---|---:|---|---|
+| 1 | `Tercera B Sur AB 2` | `Tercera A AB 13` | **4–0** | `Tercera B Sur AB 2` | B asciende a A; A desciende a B |
+| 2 | `Tercera B Sur AB 3` | `Tercera A AB 14` | **4–0** | `Tercera B Sur AB 3` | B asciende a A; A desciende a B |
+
+- Marcas finales Q14H.306EO: **promociones 2/2, clasificaciones controladas 2/2, validaciones de identidad inferior 3/3, registros de fallo 0**. La suite imprimió `All tests passed.` y el proceso terminó con **código 0**. No debe asignarse un número global de tests a esta ejecución si el log no lo publica expresamente.
+- Originales comprobados al final: **22 partidas intactas**, **46 escudos intactos**, **ejecutable principal intacto**, **archivo de tests intacto**. No hubo modificaciones de fuentes ni eliminación de carpetas temporales durante la ejecución.
+- Evidencia temporal Q14H.306EO **conservada**: `C:\Users\moise\AppData\Local\Temp\Footballito_QA_306EO_5b1cb85c89b942eda520bbd44f1658f1`, con `resultado.txt` y `errores.txt` de la ejecución.
+
+## 9. Alcance de lo aprobado y lo todavía no probado
+
+**Aprobado por la evidencia disponible:** estructura de los 88 clubes en los escenarios de test; temporadas completas y dos temporadas consecutivas; transiciones con Primera y divisiones inferiores activas; identidad de ascensos/descensos en historial; campeones y dos últimos conocidos en Segunda y Tercera A; desempate conocido por diferencia de goles; los dos resultados globales 4–0 de promoción y sus movimientos; suite completa de Q14H.306EO sin fallos; protección de partidas, escudos y ejecutable.
+
+**Pendiente, sin atribuirlo a un bug:**
+
+1. Forzar y comprobar directamente una promoción Tercera A/B **ganada por el club de Tercera A**, confirmando la permanencia de ambos.
+2. Forzar un **empate en el global** y comprobar de manera independiente la función de fortaleza de penales, su ganador y el movimiento de división; el test actual comprueba la coherencia del registro de penales *si ocurre*, pero las dos promociones Q14H.306EO acabaron 4–0.
+3. Ampliar cuando se necesite la comprobación independiente del **ganador del playoff de ascenso de Tercera A** (semifinales 2.º–5.º y final), además de las pruebas generales ya aprobadas.
+4. Conservar las verificaciones manuales de Match Center que el usuario decidió **posponer** (matriz de ocho escenarios de dificultad; no reabrir sin petición).
+5. Mantener como observaciones para futuras sesiones el retraso visual residual de hasta **2 minutos en las muestras de Q14F.36**, los paneles blancos transitorios observados al acabar un partido y la posible mejora visual del Match Center 2D. Ninguna de ellas se debe etiquetar como resuelta por los tests recientes de ascensos.
+6. Retomar las comprobaciones visuales de fichajes, escalados y navegación solo si aparece un problema concreto o el usuario lo solicita; los arreglos y reversiones ya hechos quedan documentados arriba y en las secciones históricas de fichajes.
+7. Para distribuir a otros PC: comprobar instalación/paquete, recursos, ruta de assets, dependencias y, si se desea evitar advertencias de editor desconocido, estudiar **firma de código**. Haber incrustado el icono no implica que el programa esté firmado.
+8. Mantener abiertos los pendientes históricos del documento que no se han cerrado con evidencias específicas, incluidos los que correspondan a auditoría de Git y pruebas de otras pantallas o flujos. No marcarlos automáticamente como completados.
+
+## 10. Estado de referencia al 04/11/2026 y continuidad
+
+- **Último paso aprobado:** `Q14H.306EO` (promociones A/B e integridad de QA).
+- **Compilación vigente de tests comprobada:** `FootballManagerTests.exe` SHA-256 `5BEA4336A3CF786889B104159480258FD68E40259A82D3B7232B3DAF07DAE78D`; fuente de tests SHA-256 `0CB8E6A588DAA1E89BE03D85F55270DBD2B85B18CC0564BC264FCD00F3B80604`. Estos hashes representan **ese momento**, no deben tratarse como válidos después de futuras modificaciones.
+- **Estado de datos comprobado en el último QA:** 22/22 saves y 46/46 logos idénticos antes/después. Motor y ejecutable principal no fueron modificados por Q14H.306EM–306EO.
+- **No se borró ninguna evidencia temporal** asociada a las pruebas finales. No asumir que otras carpetas temporales anteriores siguen existiendo sin comprobarlo.
+- **Plan para retomar el desarrollo:** consultar primero el historial, revisar en solo lectura los archivos/sha actuales, decidir un cambio concreto, preparar una edición reversible y ejecutar las pruebas que correspondan en una carpeta QA aislada; no repetir toda la auditoría si el objetivo no lo requiere.
+- **Limitación explícita de esta actualización:** se reconstruye a partir de logs y decisiones disponibles; algunas subsecuencias intermedias de Q14H.303–Q14H.306 no cuentan con salida individual suficiente para afirmar todos sus detalles. Se conserva lo documentado anteriormente sin inventar operaciones adicionales.
+
+<!-- FIN_ANEXO_FOOTBALLITO_Q14H302_Q14H306EO_20261104 -->
+
+<!-- INICIO_ANEXO_DISENO_INTERFAZ_FOOTBALLITO_Q14H306EQ_20261104 -->
+
+---
+
+# ANEXO Q14H.306EQ — INVENTARIO DE DISEÑO E INTERFAZ DE CHILEAN FOOTBALLITO
+
+**Fecha de registro:** 04/11/2026. **Alcance:** documentar las mejoras visuales, de distribución, interacción, navegación y accesibilidad de los apartados trabajados hasta el cierre de pruebas Q14H.306EO y la actualización documental Q14H.306EP. Este inventario es **complementario** al historial completo y al anexo Q14H.302–306EO: no sustituye sus entradas ni considera una modificación nueva un cambio ya registrado con anterioridad.
+
+**Criterio de estado:**
+- **Implementado en la etapa histórica:** el historial anterior registra el cambio de código o diseño; no significa que se haya repetido una inspección visual en noviembre de 2026.
+- **Comprobado:** existe una compilación, prueba automática o confirmación visual específica señalada en la evidencia citada.
+- **Revertido:** una intervención se deshizo; no se debe tratar como parte de la versión estable.
+- **Pendiente o condicionado:** no hay prueba suficiente para declararlo resuelto universalmente; no implica necesariamente un defecto actual.
+
+## 1. Estructura general de la interfaz Win32
+
+**Implementado históricamente:**
+- Refactorización de la GUI hacia componentes y archivos separados (`gui_layout.cpp`, `gui_shared.cpp`, `gui_views.cpp`, `gui_actions.cpp`, `gui_runtime.cpp` y vistas específicas), facilitando ajustes localizados sin rehacer el juego.
+- Estructura tipo manager: barra superior con club, fecha/semana, presupuesto, reputación y alertas; navegación lateral; panel central y columna informativa opcional. Componentes como tarjetas, encabezados, tablas, botones y pizarra táctica.
+- Mayor altura de cabecera, separación entre botones, tarjetas más legibles, anchura y espaciado del menú, paneles con márgenes y perfiles de distribución distintos por pantalla (Inicio, Plantilla, Tácticas, Fichajes, Noticias y Finanzas).
+- Adaptación de la cabecera y del menú a ventanas estrechas; redistribución de métricas por columnas y filas; tipografías y controles ajustados para escalado de Windows. Registro histórico de `WM_DPICHANGED`, reconstrucción de fuentes y autoajuste de columnas `ListView`.
+- Separación del desplazamiento de contenidos respecto de controles fijos: barra superior, navegación, acciones y estados no deberían desplazarse con los paneles largos. Se revisaron repintados al cambiar entre páginas para reducir restos visuales o *ghosting*.
+- Sustitución de identificadores técnicos por nombres de sección comprensibles y códigos de color para estados positivos, advertencias, descensos y lesiones.
+
+**Evidencia histórica:** entradas de 10/03/2026 (claridad de GUI y refactorización), 25/03/2026 (espaciado, header adaptable, DPI y tablas) y 26/03/2026 (scroll parcial, repintado y menú).
+
+**Pendiente condicionado:** repetir QA visual específica si se cambia resolución, escala DPI (125 %/150 %), tamaño de fuentes, longitud de textos o composición de una vista. La compilación automática por sí sola no demuestra ausencia de recortes en todos los monitores.
+
+## 2. Menú principal e Inicio / Resumen del club
+
+**Menú principal — implementado y comprobado en su etapa:**
+- Portada simplificada manteniendo título **Chilean Footballito**, lema **«Construye tu club. Define tu estilo. Deja tu legado.»** y referencia de versión/desarrollo.
+- Retirada de los paneles antiguos «Centro del manager», «Configuración actual» y «Atajos», y del separador anterior; portada reorganizada como tarjeta central «BIENVENIDO, MANAGER».
+- Seis acciones conservadas y alineadas: **Nueva carrera, Continuar partida, Cargar partida, Opciones, Créditos y Salir**. Botones de mayor ancho útil y ajuste de altura en ventanas pequeñas.
+- Eliminación de mensajes internos de fullscreen/restauración que distraían, limpieza del estado inferior antiguo y separación del pie de página respecto del panel central.
+- El registro de 27/09/2026 informa de compilación, apertura manual, navegación y presentación comprobada en ventana reducida y pantalla completa.
+
+**Inicio / Dashboard — implementado históricamente:**
+- Jerarquía visual de Próximo partido, Tabla de liga, Estado del equipo, Último resultado, Lesiones y Noticias, con panel de próximo partido más destacado y columna secundaria para contexto.
+- Indicadores de fatiga, moral, lesiones, sanciones, carga física y vestuario; uso de estados por color y reducción de espacios sin información.
+- Estado sin carrera transformado en pantalla orientativa con pasos y acciones **Crear carrera** y **Abrir guardado**.
+- Correcciones históricas de métricas que se solapaban con botones y de controles que permanecían pintados tras cambiar de pantalla; distinguir cambios implementados de su validación final posterior.
+
+## 3. Cargar partida, Configuraciones y Créditos
+
+**Rediseño registrado el 30/09/2026 y comprobado entonces:**
+- **Cargar partida:** dos columnas, listado en tarjetas personalizadas `LBS_OWNERDRAWFIXED`, detalle de club/división/manager/temporada/semana/fecha/archivo, acción **Abrir** en cada tarjeta y doble clic para cargar. Reorganización de «Guardados disponibles», «Detalle del guardado» y «Resumen»; limpieza de barras innecesarias.
+- **Configuraciones:** cuadrícula de dos columnas, controles más amplios, organización de volumen, dificultad, velocidad, simulación, idioma, texto, visual y audio; acciones **Volver**, **Aplicar ajustes** y **Restaurar** más claras y sin restos del diseño anterior. Se conservó la persistencia de los ajustes.
+- **Créditos:** tres columnas («Hoja de ruta», «Perfil del manager», «Panorama de arranque»), títulos que evitan superposición, botón Volver centrado y eliminación de controles o textos decorativos redundantes.
+- En aquella etapa constan compilaciones y `ctest` correctos, sin inferir de ello una QA visual exhaustiva de todas las versiones posteriores.
+
+## 4. Plantilla, perfiles de futbolistas y Convocatoria
+
+**Implementado históricamente:**
+- Listado de plantilla y perfil de jugador con información contextual, salud, rol, forma y decisiones del entrenador. La ficha se amplió con **Radar FM**, lectura técnica/mental/física/riesgo contractual, «Decisión manager» y «Plan 30 días».
+- **Convocatoria** integrada en la pantalla de Tácticas, situada junto a la tabla de futbolistas para evitar recorridos largos; controles **Destino, Titular, Suplente, Fuera, Auto convocatoria, Aplicar convocatoria** próximos al contenido y con comportamiento de permanencia visible (*sticky*) cuando procede.
+- Tabla de convocados con columnas Jugador, Convocatoria, Destino, Pos, Hab, Rol, Encaje, Físico y Estado; orden Titulares / Suplentes / Fuera, marcas de puesto XI, suplentes 1–7 y colores para disponibilidad.
+- La distribución en el campo usa el XI realmente preparado. La validación del botón **Aplicar convocatoria** exige 11 titulares y 7 suplentes, sin duplicaciones, lesiones o sanciones incompatibles.
+- Corrección histórica de regresiones sobre la banca durante pausas: el Match Center conserva la banca de inicio; no considerar que la interfaz puede reconstruirla arbitrariamente sin afectar sustituciones.
+
+**Límite:** constan pruebas históricas de datos/convocatoria; no se declara que todas las alineaciones, largos de nombres y tamaños de ventana se hayan revisado manualmente en la fase Q14H.306EO.
+
+## 5. Tácticas: editor, pizarra y accesibilidad de controles
+
+**Rediseño registrado 08/10/2026:**
+- Panel «CENTRO TÁCTICO | PLAN PERSONALIZADO», con selectores reales de formación (4-4-2, 4-3-3, 3-5-2, 5-3-2 y 3-4-3), mentalidad, presión, ritmo, anchura, línea defensiva, marcaje e instrucción de partido; no se creó un estado táctico visual desconectado del motor.
+- Editor oscuro y redondeado adaptado a **4, 2 o 1 columnas**, según el espacio disponible; diferenciación del filtro «Vista» frente a los ajustes tácticos. Se conservaron «Plan rival», «Entreno+», resumen, informe, XI e impacto.
+- Pizarra rediseñada: campo con líneas de portero, defensas, mediocampistas y delanteros, etiquetas de formación y mentalidad, marcadores diferenciados, nombres acortados con elipsis, menor riesgo de superposición y retirada de barras antiguas que saturaban el césped.
+- Integración del editor, sus selectores y acciones en un mismo flujo de **scroll**, con recorte correcto de controles Win32. Registro de comprobación visual de la separación entre mediocampistas y delanteros.
+- En la convocatoria el control «Puesto XI» evolucionó a «Destino»; quedó registrada una corrección de ubicación de botones, tablas y controles flotantes.
+
+**Pendiente condicionado:** comprobar accesibilidad y legibilidad tras nuevas ampliaciones de parámetros o cambios DPI; las verificaciones de jugabilidad Q14H.306EO no certifican el diseño de esta pantalla.
+
+## 6. Fichajes, búsqueda, scouting y negociaciones
+
+**Implementado en etapas históricas:**
+- Paneles informativos de fichajes y perfil de objetivos, radar de contratación y lectura de incertidumbre de scouting. La «Mesa de negociación» compara escenarios seguro/balanceado/agresivo con importe, salario y estado probable.
+- Confirmación final de compra con jugador, clubes, importe, salario, contrato, primas y cláusula; botón **No** como selección predeterminada. En la prueba manual histórica, cancelar con **No** impidió la formalización.
+
+**Trabajo visual más reciente Q14H.302–306BH:**
+- Diagnóstico del **recorte del mercado**, de la región de controles y del desplazamiento de tabla en `gui_layout.cpp` y `gui_shared.cpp`.
+- Q14H.302G–302H: intento de reparación y compilación; **Q14H.302J revirtió ese cambio al observar regresión visual**. No presentarlo como mejora definitiva.
+- Q14H.302L–302P: inspección de clipping, ampliación del área útil de tabla y compilación de la nueva distribución.
+- Q14H.305Q: ajuste acotado para evitar reinicios redundantes de la región de controles **fijos** del apartado; resultado de compilación informado como correcto.
+- Q14H.306F–306G: diagnóstico posterior de fichajes con **277 ciclos / 0 cambios en el parámetro observado**; eso no equivale a validar todas las resoluciones.
+- Q14H.306BH: cierre de la etapa de fichajes **con pendientes documentados**, no certificación universal de su GUI.
+
+**Pendiente condicionado:** si reaparece el recorte, contrastar ancho de tabla, región visible, scroll, superposición, controles fijos y DPI con capturas; no rehacer reglas económicas/negociaciones para resolver solo un problema de presentación.
+
+## 7. Calendario, Liga y navegación entre jornadas
+
+**Implementado históricamente:**
+- Fecha de carrera y división presentadas en la cabecera; acciones contextuales **Jugar partido**, **Avanzar día** y **Procesando**, vinculadas a si realmente corresponde disputar la jornada.
+- En Calendario, panel de previa con rival, local/visitante, riesgo de encuentro, foco semanal, informe rival, checklist y microciclo de preparación. El registro del test `calendar_match_preview` y compilaciones posteriores consta en el historial.
+- Pantallas de Liga/Tablas y estados por color para posiciones altas, zonas medias y puestos de descenso. Mejoras de scroll para que los paneles largos no arrastren la cabecera.
+- El filtro **«Toda la fase» puede presentar los partidos restantes** a partir de la fecha actual. No diagnosticar como calendario incompleto una lista corta sin comprobar cuántos encuentros ya fueron disputados.
+- Segunda División Profesional es **una liga única de 14 equipos**, normalmente 7 encuentros por jornada; los grupos Norte/Sur corresponden a **Tercera B**. El alcance de las pruebas Q14H.306EO es de motor/calendario/transición, no una revisión visual nueva de todas estas pantallas.
+
+## 8. Match Center interactivo y visualización 2D
+
+**Diseño e interacción — avances históricamente implementados:**
+- Vista estilo Football Manager 2D con campo, porterías, balón, 22 jugadores, dorsales y representación de acciones. Diseño moderno con **cronología a la izquierda, campo central, estadísticas a la derecha y controles inferiores**.
+- Controles de **Pausar/Reanudar**, velocidades **1x/2x/4x**, **Sustituciones x/5** y **Continuar**, centrados en la fila inferior. Panel de sustituciones dividido en «SALE»/«ENTRA» con jugador, posición, físico y media.
+- Cambio de mentalidad e instrucciones en cortes de decisión: selección por separado, instrucciones incompatibles deshabilitadas, estado pendiente hasta pulsar **CONTINUAR**. Posteriormente se registraron estados visuales **ACTIVA** y **PENDIENTE**, cinco botones de instrucciones compatibles y decisiones en los minutos finales 80, 85, 87 y 89.
+- Secuencias visuales de cuatro fases (preparación/inicio, pase/desarrollo, remate/resolución y desenlace según evento), desplazamiento progresivo de jugadores/balón, animaciones de goles, tiros, córners y contraataques, descanso y cambio de lado.
+- La GUI llegó a diferenciar **«JUGADA X'»** y **«RELOJ Y'»**, conservó temporalmente cifras marcadas «EN ESPERA» y trató de evitar mostrar resultados antes de representar su jugada.
+- Se separó el selector/reproductor visual del motor de simulación, incluyendo control de cola de escenas y evitación de repeticiones. No atribuir a estos cambios alteraciones de los partidos automáticos de las otras divisiones.
+
+**QA visual y estado real:**
+- Q14E4: instalación y pruebas automáticas históricas **215 PASS / 0 FAIL**; pruebas visuales sucesivas y Q14E5 confirmaron funcionamiento de controles tácticos, aunque seguían observaciones de sincronía.
+- Q14F.27: aceleración de escenas activas con conservación de cuatro fases; la batería alcanzó **222 PASS**, pero la prueba visual Q14F.31 todavía mostró hasta **4 minutos** de diferencia entre JUGADA y RELOJ en muestras.
+- Q14F.36–Q14F.39: controlador preventivo según cola; pruebas documentadas **227 PASS** y vídeos muestreados con desfase máximo observado de **2 minutos**. Es una comparación de muestras, **no garantía de cero atraso**.
+- Q14F.40: revisión de segunda parte y resultado final; se observó recuperación del reloj en múltiples momentos y **paneles blancos transitorios** cerca del cierre, condicionados a verificar si reaparecen.
+- Se verificaron cambios, fases y cronología en los escenarios examinados; no se afirma que todas las jugadas, velocidades y estados de interfaz estén libres de artefactos.
+
+**Pendientes expresos:**
+- Investigar **solo si se retoma esta línea** la sincronización visual residual y los paneles blancos de transición al resumen; evaluar fluidez/legibilidad del 2D con nuevos vídeos de QA aislada.
+- La matriz manual de dificultad del Match Center contemplaba **8 escenarios**; se habían comprobado **Accesible local y Accesible visitante** y quedaron **6 aplazados expresamente por decisión del usuario**. No reabrir ni desarrollar la dificultad sin solicitud.
+- Las pruebas de ascenso/descenso Q14H.306EO **no cierran** estas observaciones visuales.
+
+## 9. Noticias, bandeja, directiva, finanzas, cantera y otras áreas de gestión
+
+**Noticias / Bandeja:**
+- Feed de resultados, fichajes, renovaciones y sucesos del club; tarjetas con mayor espacio para lectura. «Tablero de decisiones» y alertas semanales registradas históricamente.
+- Correcciones de superposiciones durante el overlay **«Simulando semana»**: controles `ListView`, `Edit` y filtros se ocultan mientras el overlay está activo y se restauran al terminar. La validación histórica específica figura en entradas de mayo; no convertirla en revisión integral de Noticias de noviembre.
+
+**Directiva:**
+- Vistas con objetivos y presión institucional; paneles de progreso y contexto del entrenador, según entradas de mayo y octubre. Su existencia no implica comprobación manual reciente de cada alerta.
+
+**Club y Finanzas:**
+- Paneles de presupuesto, deuda, patrocinio, ingresos por entradas, estadio, instalaciones y cantera; distribución propia de la pantalla dentro de la GUI adaptable. Mantener diferenciadas las cifras reales de la carrera y las tarjetas informativas.
+
+**Cantera / Scouting / Entrenamiento:**
+- Navegación y paneles de desarrollo de juveniles, informes, incertidumbre del scouting y microciclo. En el historial figuran como funciones de gestión y mejoras de presentación, sin una certificación visual completa de todos los tamaños de panel.
+
+**Historial de temporadas y competición:**
+- Registro consultable de campeones, ascensos y descensos. Las pruebas Q14H.306EA–306EO verificaron identidad de movimientos en datos/historial y no una nueva auditoría de la pantalla visual del historial.
+
+## 10. Identidad visual, iconos y activos de clubes
+
+- Se diseñó el distintivo **Chilean Footballito**, incluidas iteraciones y variante sin fondo; se preparó `Chilean_Footballito.ico` y se integró como recurso Windows mediante `.rc` y CMake.
+- **Confirmación visual del usuario:** «sí aparece el logo» en el equipo de desarrollo. La incrustación del icono permite que acompañe al `.exe` recompilado; no se ha comprobado el comportamiento del juego en otro ordenador ni firmado digitalmente el ejecutable.
+- Los **46 escudos activos** inventariados en la carpeta protegida pertenecen a recursos del juego; no confundirlos con otros inventarios de SVG en `logos_equipo`. No mover, reemplazar ni regenerar estos recursos al documentar el diseño.
+
+## 11. Registro de incidencias y cambios revertidos
+
+| Área | Cambio / incidencia | Estado correcto de documentación |
+|---|---|---|
+| Fichajes | Primer ajuste de clipping Q14H.302G–302H | **Revertido en Q14H.302J**; no contarlo como corrección final. |
+| Fichajes | Tabla ampliada Q14H.302O–302P y controles fijos Q14H.305Q | **Aplicado/compilado** en sus pasos; QA visual universal pendiente. |
+| Match Center | Versión Q14D corregida falló por referencia `small` | Se restauró la versión anterior; no parte de la implementación estable de aquella etapa. |
+| Match Center | Q14F.27: mejor control de fases, pero 4 min de desfase en muestra visual | Pruebas de código aprobadas; **desfase no resuelto entonces**. |
+| Match Center | Q14F.36: cola preventiva y muestra con hasta 2 min | Mejora observada en muestra, **no desaparición definitiva** del desfase. |
+| Match Center | Paneles blancos transitorios al terminar | **Observación pendiente**; comprobar reproducción si vuelve a aparecer. |
+| Tácticas/Convocatoria | Banca reconstruida durante pausas | Regresión histórica corregida conservando suplentes iniciales. |
+| GUI general | Recortes, controles residuales, superposición con overlays | Hay correcciones históricas; volver a verificar cuando se modifique la vista afectada. |
+
+## 12. Estado consolidado de las pantallas al cierre documental
+
+| Apartado | Cambios registrados | Nivel de validación que puede afirmarse |
+|---|---|---|
+| Menú principal | Portada central, accesos y layout adaptable | **Compilación y QA manual** documentadas en septiembre. |
+| Inicio / Resumen | Dashboard, widgets, estados y encabezados | **Implementación histórica** y correcciones específicas. |
+| Cargar partida | Tarjetas, abrir/doble clic y resumen | **Compilación/tests** documentados en septiembre. |
+| Configuraciones y Créditos | Reorganización de cuadrículas y paneles | **Compilación/tests** documentados en septiembre. |
+| Plantilla y perfiles | Tabla, ficha, radar y contexto | **Implementación histórica**; QA visual futura condicionada. |
+| Tácticas y Convocatoria | Editor adaptable, campo, controles y XI | **Implementación y validaciones históricas**; revisar al alterar la pantalla. |
+| Fichajes | Tabla, clipping, controles fijos, negociación | **Correcciones/reversión y compilación** Q14H; cierre documental con pendientes. |
+| Calendario y Liga | Previa, fecha, estado de avance, tablas | **Funciones/tests** documentados; no inferir fallo de filtro. |
+| Match Center 2D | Campo, animación, táctica, ritmo, controles | **Pruebas automáticas + QA visual parcial**; desfase y panel blanco no cerrados. |
+| Noticias y Bandeja | Feed, alertas y decisiones | **Implementación histórica** y mejoras puntuales de overlay. |
+| Directiva, Finanzas, Cantera | Paneles de seguimiento y gestión | **Implementación histórica**, sin afirmar QA integral reciente. |
+| Historial de temporadas | Datos de títulos y movimientos | **Tests de datos** aprobados Q14H.306EO; pantalla no revalidada allí. |
+| Icono/branding | Recurso `.ico` integrado en Windows | **Icono visible** confirmado localmente; distribución externa pendiente. |
+
+## 13. Pendientes de diseño e interfaz, sin reabrir trabajo aplazado
+
+1. **Mercado de fichajes:** revalidar la geometría de tabla, controles fijos y scroll únicamente ante una incidencia concreta o una nueva resolución/escala; conservar la reversión Q14H.302J.
+2. **Match Center 2D:** conservar como asuntos conocidos el desfase visual residual (hasta 2 minutos en las muestras Q14F.36–40) y los paneles blancos transitorios; analizarlos solo cuando se retome el diseño del partido.
+3. **Match Center / dificultad:** las seis combinaciones manuales no verificadas de la matriz de ocho **siguen pospuestas**. No alterar dificultad ni plantear su QA como siguiente paso automático.
+4. **Consistencia Win32:** comprobar clipping, DPI, redimensionado, nombres largos, uso de teclado, scroll y controles que permanecen fijos cuando se modifique una vista.
+5. **Icono y distribución:** distinguir comprobación local del `.ico` de instalador, dependencias, recursos en otro equipo y eventual firma de código; no afirmar que el aviso «editor desconocido» desapareció.
+6. **Historial y documentación:** mantener un registro por pantalla con «implementado / verificado / revertido / pendiente», sin traducir una suite de motor exitosa a validación visual universal.
+7. **Flujos de carrera no visuales:** mantener pendientes previos de negociación, confirmación de compra afirmativa, compatibilidad de partidas y controles de temporada solo si no cuentan con una evidencia posterior de cierre; no reabrirlos por el mero hecho de actualizar este anexo.
+
+## 14. Garantías y referencia para continuidad
+
+- Este anexo es **solo documentación**: no modifica archivos `.cpp`, `.h`, CMake, ejecutables, configuración, partidas ni escudos.
+- Última ejecución funcional general confirmada antes de este documento: **Q14H.306EO**, código 0, promociones 2/2, clasificaciones controladas 2/2, divisiones inferiores 3/3, `All tests passed.`, cero fallos; integridad original 22 partidas y 46 escudos. **Esos tests no equivalen a QA visual.**
+- Actualización histórica inmediatamente anterior: **Q14H.306EP**, script ejecutado por el usuario, con SHA-256 del documento resultante `83E185E6790473B8A5A6445453F6B22E4B7E365FFA6E75F029580147CD13E163`. El SHA-256 de `tests/project_tests.cpp` al cierre funcional fue `0CB8E6A588DAA1E89BE03D85F55270DBD2B85B18CC0564BC264FCD00F3B80604`.
+- Fuentes de contraste interno: historial original (entradas de marzo a octubre de 2026, especialmente rediseños del 27/09 y 30/09, tácticas/convocatoria 08–09/10, calendario 14–15/10, Q1454Q y Q14F) y anexo de continuidad Q14H.302–306EO. Ante conflicto con una inspección posterior de código, **debe prevalecer la observación comprobada más reciente**, documentando el cambio.
+- Mantener **22 partidas**, **46 escudos**, y las evidencias QA existentes; no recrear carpetas de respaldo de partidas que el usuario eliminó ni borrar entornos temporales sin autorización. No efectuar operaciones de Git (reset, clean, commit, push) sin indicación expresa.
+
+<!-- FIN_ANEXO_DISENO_INTERFAZ_FOOTBALLITO_Q14H306EQ_20261104 -->
+
+<!-- INICIO_ANEXO_LIMPIEZA_FOOTBALLITO_20261212 -->
+
+## 12/12/2026 — Revisión y limpieza de archivos de Chilean Footballito
+
+### Archivos retirados
+
+Se revisaron 2.427 archivos fuera de `.git`. El usuario retiró primero `assets/gui/RevoUninProSetup.exe`, un instalador de Revo Uninstaller Pro ajeno al juego. Tras comprobar la compilación y la ejecución en copias temporales, se verificaron las rutas y las huellas SHA-256 de los **1.099 archivos restantes del inventario de limpieza** y se eliminaron con autorización del usuario.
+
+| Grupo | Archivos | Tamaño en bytes |
+|---|---:|---:|
+| Archivos intermedios de Debug en `out/build/CMakeFiles/` | 363 | 375.104.446 |
+| Archivos intermedios de Release en `build-ci/CMakeFiles/` | 734 | 51.965.969 |
+| Objeto suelto `match_momentum.o` y registro `football_manager.log` | 2 | 18.395 |
+| **Total sin contar el instalador** | **1.099** | **427.088.810** |
+
+La limpieza retiró **427,09 MB** de archivos ignorados por Git. Los 1.097 archivos intermedios eran objetos `.obj`, dependencias `.obj.d` y bibliotecas `objects.a`. La siguiente compilación puede tardar más mientras se regeneran los archivos necesarios. La consola vuelve a crear su registro al iniciarse.
+
+### Comprobaciones de desarrollo y ejecución
+
+- Antes de la limpieza, en copias aisladas sin los archivos candidatos, se compilaron el juego, la consola y las pruebas en Debug, y el ejecutable de pruebas en Release. Se comprobó que Ninja y MinGW podían reconstruir archivos faltantes y que GDB localizaba `WinMain` en el código fuente.
+- La ventana del juego abrió, creó sus controles, respondió y cerró con código 0. Se usó una copia del ejecutable sin cargar partidas personales.
+- Tras la limpieza, las rutas y las huellas SHA-256 de los **1.327 archivos conservados** coincidían con las registradas antes del borrado. Se preservaron los 22 archivos de `saves/`, los 46 escudos PNG, los SVG, las evidencias de pruebas, los ejecutables, el código y la configuración. El estado de Git se mantuvo sin cambios.
+- En una copia temporal posterior a la limpieza, `FootballManagerCLI.exe --validate` revisó 5 divisiones, 88 equipos y 2.151 registros de jugadores con 0 errores y 0 advertencias. Pasaron las cuatro pruebas puntuales de inicio, simulación semanal con guardado y carga, respaldo y cambio de carrera.
+
+### Pendiente previo en la pantalla de fichajes
+
+El ejecutable de pruebas anterior pasó las 244 comprobaciones. Al recompilar desde los fuentes actuales en Release, pasaron 243 de 244. La ejecución completa en Debug alcanzó el límite de cinco minutos.
+
+La prueba `transfer_selection_source` de `tests/project_tests.cpp` busca `Mesa de negociacion`, `Perfil Segura` y `Perfil Agresiva`. La vista de `src/gui/gui_view_management.cpp` genera `MESA DE NEGOCIACION` y el prefijo `PERFIL` en mayúsculas. Se reprodujo el mismo fallo con y sin los archivos del inventario. Queda pendiente revisar la coincidencia entre los rótulos de la interfaz y los textos esperados por la prueba. Ambos archivos se conservaron intactos.
+
+<!-- FIN_ANEXO_LIMPIEZA_FOOTBALLITO_20261212 -->
+
+<!-- INICIO_ANEXO_ESCUDOS_INTERFAZ_DESPLAZAMIENTO_FOOTBALLITO_20261212 -->
+
+## 12/12/2026 — Escudos de clubes, diseño de Liga y desplazamiento en las pestañas
+
+Continuación de la revisión y limpieza del 12/12/2026. Este anexo registra los cambios posteriores y el cierre de la prueba de Fichajes que quedó pendiente en la entrada anterior.
+
+### 1. Escudos de los 88 equipos
+
+**Implementado**
+
+- Se revisaron las asignaciones de `src/gui/gui_team_logos.cpp` y se compararon los PNG que carga el juego desde `assets/gui/team_logos/` con los SVG de `logos_equipo/` y las imágenes de la ANFP.
+- Se sustituyeron nueve escudos de `assets/gui/team_logos/segunda division/` por versiones de la ANFP. Los clubes fueron Concón National, Deportes Linares, Club Deportes Rengo, General Velásquez, Lota Schwager, Provincial Osorno, Provincial Ovalle, Real San Joaquín y Santiago City.
+- A petición del usuario se revisó por separado **CSD Colo-Colo**. El juego cargaba el PNG asignado al club, pero la imagen anterior difería de la actualizada de la ANFP. Se reemplazó `assets/gui/team_logos/primera division/colo-colo.png` y se conservó la asociación con `colocolo`.
+- En total se actualizaron **10 PNG**. Se conservaron los nombres y rutas que utiliza el juego y los 46 SVG del proyecto.
+
+**Verificado**
+
+| División | Equipos revisados | Con PNG propio | Sin PNG propio |
+|---|---:|---:|---:|
+| Primera División | 16 | 16 | 0 |
+| Primera B | 16 | 16 | 0 |
+| Segunda División | 14 | 14 | 0 |
+| Tercera A | 14 | 0 | 14 |
+| Tercera B | 28 | 0 | 28 |
+| **Total** | **88** | **46** | **42** |
+
+Los 46 equipos con imagen propia resolvieron 46 rutas distintas. Se comprobó el dibujo de cada escudo a 20, 25, 30, 40 y 56 píxeles y en una tarjeta de 96 × 96. El usuario confirmó en el juego que ya aparecía el escudo actualizado de Colo-Colo. Los 42 equipos de Tercera A y B conservan los escudos generados por el juego.
+
+### 2. Diseño común de Fichajes a Noticias
+
+**Implementado**
+
+Se aplicó el estilo de Liga a **Fichajes, Finanzas, Cantera, Directiva y Noticias**. Las cinco pantallas comparten la cabecera del club, el escudo, el nombre de la sección, la división, la barra de acciones, las tarjetas de indicadores, el menú lateral y los encabezados oscuros de las tablas. Inicio conserva su cabecera propia.
+
+| Pantalla | Elementos conservados | Cambio de filtro comprobado |
+|---|---|---|
+| Fichajes | Mercado, seguimiento, negociación e informe del jugador | Todos → ARQ |
+| Finanzas | Balance, salarios, renovaciones y mejoras | Resumen → Salarios |
+| Cantera | Jugadores juveniles y opciones de desarrollo | Todos → Sub-21 |
+| Directiva | Objetivos, informe e historial | Resumen → Objetivos |
+| Noticias | Titulares, alertas y decisiones del club | Todo → Alertas |
+
+- El resaltado del menú utiliza la misma correspondencia entre botón y página que la navegación. La tarjeta del club toma el título de la sección activa.
+- Se reservó espacio para el escudo cuando Club y Manager ocupan filas distintas. Se separó la barra de acciones de la primera fila y se ajustaron las alturas del menú para mantener Noticias accesible.
+- En Noticias, el título interno `ActionableInbox` se muestra como «Acciones pendientes». Los tiempos de renderizado siguen registrándose y solo se muestran en compilaciones de depuración.
+
+**Verificado**
+
+Se usó una carrera temporal de Colo-Colo para recorrer Liga y las cinco pantallas a 1366 × 768, 1920 × 1080 y 2560 × 1440, con escala del 125 %. Las **18 combinaciones** pasaron las comprobaciones de navegación, sección activa, filtros y separación entre controles y escudo. El usuario confirmó el resultado después de abrir el ejecutable actualizado.
+
+**Pendiente anterior resuelto**
+
+- [x] Se ajustó `transfer_selection_source` en `tests/project_tests.cpp` a los rótulos existentes `MESA DE NEGOCIACION`, `PERFIL Segura` y `PERFIL Agresiva`. Se mantuvieron las comprobaciones de selección del jugador, club y perfiles de oferta.
+- [x] Se añadió `club_page_navigation_style` para comprobar la relación entre botones, páginas, títulos y estilos. La batería Release de esta etapa terminó con **245 pruebas aprobadas y 0 fallos**.
+
+### 3. Paneles en blanco al bajar y fluidez del desplazamiento
+
+**Incidencia reproducida**
+
+Al cruzar el borde superior del área de lectura, una tabla o un informe podía desaparecer por completo aunque quedaran filas visibles. Además, mover la rueda provocaba trabajo de redibujo en controles fijos. Se reprodujo la desaparición en las nueve pestañas con desplazamiento vertical de la carrera de prueba. En Inicio el contenido cabía en la ventana.
+
+**Implementado**
+
+- Se conserva la parte visible de cada control al cruzar los bordes del área de lectura. Solo se retiran del área visible los controles que quedan completamente fuera. Se corrigió también el recorte lateral de los paneles.
+- Durante el desplazamiento se mantienen fijos la cabecera, el menú y las acciones que corresponden a cada vista. Se agrupan los movimientos de los controles y se prepara el dibujo en memoria antes de mostrar la zona actualizada.
+- La rueda acumula movimientos consecutivos con una transición de 120 ms cuando Windows permite animaciones. Se admite invertir la dirección, se cancela el movimiento al cambiar de vista y se conserva la respuesta directa de la barra y el teclado.
+- Se mantuvieron los controles de alineación de Tácticas y el desplazamiento local del informe de Fichajes.
+
+**Verificado**
+
+- Se recorrieron las diez pestañas a 1920 × 1080 y 1366 × 768. En los recorridos corregidos se registraron **0 desapariciones** y **0 diferencias de recorte** en las comprobaciones de paneles parcialmente visibles.
+- A 1920 × 1080, el tiempo medio por paso medido en las nueve pestañas desplazables pasó de **39,9 ms a 4,4 ms**. La medición corresponde a la copia de prueba en este equipo. También se comprobaron el regreso al inicio, la llegada al final, la inversión de dirección y el cambio de pestaña con movimiento pendiente.
+- [x] Se añadió `scroll_partial_panels` para comprobar el recorte superior y la recuperación del informe completo al volver arriba. La batería final Release terminó con **246 pruebas aprobadas y 0 fallos**.
+
+### 4. Archivos, ejecución y continuidad
+
+- Se trabajó en `include/gui/gui_internal.h`, `src/gui/gui.cpp`, `src/gui/gui_layout.cpp`, `src/gui/gui_shared.cpp`, `src/gui/gui_runtime.cpp` y `tests/project_tests.cpp`, además de los diez PNG indicados.
+- Se compiló y probó en copias aisladas. Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se abrió el juego actualizado y respondió. La auditoría de inicio registró 0 errores y 0 advertencias.
+- Durante las pruebas de interfaz se comprobaron las huellas de los 22 archivos de `saves/`, los 46 PNG ya actualizados y los 46 SVG. Se usaron carreras temporales para las comprobaciones.
+- **Reversiones.** No se registraron reversiones en esta etapa. Se mantiene la reversión histórica Q14H.302J.
+- **Cobertura pendiente.** Quedan 42 clubes sin PNG propio en Tercera A y B. La revisión visual cubrió las resoluciones y filtros indicados. Las operaciones de compra, venta y negociación completa conservan el estado de verificación de sus entradas anteriores.
+- **Match Center 2D.** La incidencia de desplazamiento corregida aquí es independiente de los paneles blancos transitorios al terminar un partido. Se conservan los pendientes anteriores de sincronización y las seis pruebas de dificultad aplazadas.
+
+<!-- FIN_ANEXO_ESCUDOS_INTERFAZ_DESPLAZAMIENTO_FOOTBALLITO_20261212 -->

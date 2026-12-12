@@ -442,6 +442,711 @@ bool negotiatePlayerSide(const Career& career,
 
 }  // namespace
 
+ClubTransferNegotiationResponse evaluateClubTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    const ClubTransferNegotiationSession& session,
+    const TransferOffer& offer) {
+
+    ClubTransferNegotiationResponse response;
+
+    // Una negociacion cerrada o desactualizada no
+    // puede aceptar nuevas ofertas.
+    if (session.completed ||
+        session.withdrawn ||
+        session.accepted ||
+        session.buyerClubName != buyer.name ||
+        session.sellerClubName != seller.name ||
+        session.playerName != player.name ||
+        session.startSeason != career.currentSeason ||
+        session.startWeek != career.currentWeek ||
+        session.maxRounds <= 0 ||
+        session.round < 0 ||
+        session.round >= session.maxRounds ||
+        buyer.name == seller.name ||
+        player.onLoan) {
+
+        response.message =
+            "La negociacion no esta disponible.";
+        return response;
+    }
+
+    // Primera etapa: solamente importe del traspaso.
+    if (offer.transferFee <= 0 ||
+        offer.transferFee > buyer.budget ||
+        offer.signingBonus != 0 ||
+        offer.sellOnPercentage != 0 ||
+        offer.appearanceBonus != 0 ||
+        offer.loan ||
+        offer.loanWeeks != 0 ||
+        offer.triggerReleaseClause ||
+        session.sellerDemand.transferFee <= 0) {
+
+        response.message =
+            "La oferta contiene importes o "
+            "condiciones no validos.";
+
+        return response;
+    }
+
+    const long long demand =
+        session.sellerDemand.transferFee;
+
+    // Reutilizar el umbral economico del motor.
+    const long long minimumFee = max(
+        1LL,
+        transferThreshold(demand, player)
+    );
+
+    const long double ratio =
+        static_cast<long double>(offer.transferFee) /
+        static_cast<long double>(demand);
+
+    response.agreementScore = clampInt(
+        static_cast<int>(
+            min(100.0L, ratio * 100.0L)
+        ),
+        0,
+        100
+    );
+
+    if (offer.transferFee >= minimumFee) {
+        response.decision =
+            ClubTransferNegotiationDecision::Accepted;
+
+        response.message =
+            seller.name +
+            " acepta la oferta de traspaso por " +
+            formatMoneyValue(offer.transferFee) + ".";
+
+        return response;
+    }
+
+    // Si esta es la ultima ronda disponible,
+    // el vendedor da por terminada la negociacion.
+    if (session.round + 1 >= session.maxRounds) {
+        response.decision =
+            ClubTransferNegotiationDecision::Rejected;
+
+        response.message =
+            seller.name +
+            " rechaza la ultima oferta de traspaso.";
+
+        return response;
+    }
+
+    // Contraoferta entre la propuesta actual
+    // y la expectativa original del vendedor.
+    response.decision =
+        ClubTransferNegotiationDecision::CounterOffer;
+
+    response.counterOffer = offer;
+
+    const long long remainingDifference =
+        max(0LL, demand - offer.transferFee);
+
+    response.counterOffer.transferFee = max(
+        minimumFee,
+        offer.transferFee + remainingDifference / 2
+    );
+
+    response.message =
+        seller.name +
+        " presenta una contraoferta por " +
+        formatMoneyValue(
+            response.counterOffer.transferFee
+        ) + ".";
+
+    return response;
+}
+
+PlayerTransferNegotiationResponse evaluatePlayerTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    const PlayerTransferNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise) {
+
+    PlayerTransferNegotiationResponse response;
+
+    response.counterOffer = session.requestedTerms;
+
+    // Comprobar que la negociacion sigue vigente.
+    if (session.completed ||
+        session.accepted ||
+        session.withdrawn ||
+        session.transferCompleted ||
+        session.buyerClubName != buyer.name ||
+        session.sellerClubName != seller.name ||
+        session.playerName != player.name ||
+        session.startSeason != career.currentSeason ||
+        session.startWeek != career.currentWeek ||
+        session.agreedTransferFee <= 0 ||
+        session.maxRounds <= 0 ||
+        session.round < 0 ||
+        session.round >= session.maxRounds ||
+        buyer.name.empty() ||
+        seller.name.empty() ||
+        buyer.name == seller.name ||
+        player.onLoan ||
+        session.requestedTerms.promisedRole !=
+            promiseLabel(promise)) {
+
+        response.message =
+            "La negociacion contractual no esta disponible.";
+
+        return response;
+    }
+
+    // No aceptar condiciones economicas invalidas.
+    if (offer.wage <= 0 ||
+        offer.contractWeeks < 26 ||
+        offer.contractWeeks > 260 ||
+        offer.signingBonus < 0 ||
+        offer.agentFee < 0 ||
+        offer.loyaltyBonus < 0 ||
+        offer.appearanceBonus < 0 ||
+        offer.releaseClause <= 0) {
+
+        response.message =
+            "La oferta contiene condiciones contractuales invalidas.";
+
+        return response;
+    }
+
+    const ContractOffer& requested =
+        session.requestedTerms;
+
+    // Cada componente aporta una parte de la puntuacion.
+    const auto scorePart = [](
+        long long offered,
+        long long expected,
+        int weight) {
+
+        if (expected <= 0) {
+            return weight;
+        }
+
+        const long double ratio = std::min(
+            1.0L,
+            static_cast<long double>(
+                std::max(0LL, offered)
+            ) /
+            static_cast<long double>(expected)
+        );
+
+        return static_cast<int>(
+            ratio * weight
+        );
+    };
+
+    int score = 0;
+
+    score += scorePart(
+        offer.wage, requested.wage, 50
+    );
+
+    score += scorePart(
+        offer.contractWeeks,
+        requested.contractWeeks,
+        14
+    );
+
+    score += scorePart(
+        offer.signingBonus,
+        requested.signingBonus,
+        8
+    );
+
+    score += scorePart(
+        offer.loyaltyBonus,
+        requested.loyaltyBonus,
+        6
+    );
+
+    score += scorePart(
+        offer.agentFee,
+        requested.agentFee,
+        5
+    );
+
+    score += scorePart(
+        offer.appearanceBonus,
+        requested.appearanceBonus,
+        4
+    );
+
+    // Una clausula menor favorece al jugador.
+    if (offer.releaseClause <=
+        requested.releaseClause) {
+
+        score += 5;
+
+    } else {
+        score += scorePart(
+            requested.releaseClause,
+            offer.releaseClause,
+            5
+        );
+    }
+
+    const bool suitableRole =
+        offer.promisedRole ==
+            requested.promisedRole &&
+        offer.promisedRole ==
+            promiseLabel(promise);
+
+    if (suitableRole) {
+        score += 8;
+    }
+
+    response.agreementScore =
+        std::max(0, std::min(100, score));
+
+    const bool acceptableWage =
+        static_cast<long double>(offer.wage) >=
+        static_cast<long double>(
+            requested.wage
+        ) * 0.94L;
+
+    // Aceptacion del representante.
+    if (response.agreementScore >= 91 &&
+        acceptableWage &&
+        suitableRole) {
+
+        response.decision =
+            PlayerTransferNegotiationDecision::Accepted;
+
+        response.counterOffer = offer;
+
+        response.message =
+            "El representante acepta las condiciones. "
+            "El contrato queda pendiente de formalizacion.";
+
+        return response;
+    }
+
+    // Rechazo por puntuacion demasiado baja
+    // o por agotar la ultima ronda.
+    const bool lastRound =
+        session.round + 1 >= session.maxRounds;
+
+    if (response.agreementScore < 38 ||
+        lastRound) {
+
+        response.decision =
+            PlayerTransferNegotiationDecision::Rejected;
+
+        response.message = lastRound
+            ? "Se agotaron las rondas sin acuerdo contractual."
+            : "El representante considera insuficiente "
+              "la oferta presentada.";
+
+        return response;
+    }
+
+    // El representante plantea una contraoferta.
+    response.decision =
+        PlayerTransferNegotiationDecision::CounterOffer;
+
+    response.counterOffer = requested;
+
+    response.counterOffer.wage = std::max(
+        offer.wage,
+        requested.wage - requested.wage / 33
+    );
+
+    response.message =
+        "El representante presenta nuevas "
+        "condiciones contractuales.";
+
+    return response;
+}
+
+PlayerTransferNegotiationResponse submitPlayerTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    PlayerTransferNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise) {
+
+    const PlayerTransferNegotiationResponse response =
+        evaluatePlayerTransferNegotiationOffer(
+            career,
+            buyer,
+            seller,
+            player,
+            session,
+            offer,
+            promise
+        );
+
+    // Una sesion cerrada, caducada o de otro objetivo
+    // no debe consumir rondas.
+    if (session.completed ||
+        session.accepted ||
+        session.withdrawn ||
+        session.transferCompleted ||
+        session.buyerClubName != buyer.name ||
+        session.sellerClubName != seller.name ||
+        session.playerName != player.name ||
+        session.startSeason != career.currentSeason ||
+        session.startWeek != career.currentWeek ||
+        session.agreedTransferFee <= 0 ||
+        session.maxRounds <= 0 ||
+        session.round < 0 ||
+        session.round >= session.maxRounds ||
+        buyer.name.empty() ||
+        seller.name.empty() ||
+        buyer.name == seller.name ||
+        player.onLoan ||
+        session.requestedTerms.promisedRole !=
+            promiseLabel(promise)) {
+
+        return response;
+    }
+
+    // No consumir rondas ante importes invalidos.
+    if (offer.wage <= 0 ||
+        offer.contractWeeks < 26 ||
+        offer.contractWeeks > 260 ||
+        offer.signingBonus < 0 ||
+        offer.agentFee < 0 ||
+        offer.loyaltyBonus < 0 ||
+        offer.appearanceBonus < 0 ||
+        offer.releaseClause <= 0) {
+
+        return response;
+    }
+
+    session.lastOffer = offer;
+    ++session.round;
+
+    if (response.decision ==
+        PlayerTransferNegotiationDecision::Accepted) {
+
+        session.agreedTerms = offer;
+        session.accepted = true;
+        session.completed = true;
+        session.rejectionReason.clear();
+
+    } else if (response.decision ==
+               PlayerTransferNegotiationDecision::Rejected) {
+
+        session.accepted = false;
+        session.completed = true;
+        session.rejectionReason = response.message;
+    }
+
+    // Una contraoferta mantiene abierta la sesion.
+    // No se modifica ningun presupuesto ni plantilla.
+    return response;
+}
+
+void withdrawPlayerTransferNegotiation(
+    PlayerTransferNegotiationSession& session) {
+
+    if (session.completed) {
+        return;
+    }
+
+    session.accepted = false;
+    session.withdrawn = true;
+    session.completed = true;
+
+    session.rejectionReason =
+        "La negociacion contractual fue cancelada.";
+}
+
+PlayerTransferNegotiationSession beginPlayerTransferNegotiation(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    const ClubTransferNegotiationSession& clubSession,
+    NegotiationProfile profile,
+    NegotiationPromise promise) {
+
+    PlayerTransferNegotiationSession session;
+
+    session.buyerClubName = buyer.name;
+    session.sellerClubName = seller.name;
+    session.playerName = player.name;
+    session.startSeason = career.currentSeason;
+    session.startWeek = career.currentWeek;
+
+    // Primero debe existir un acuerdo valido
+    // con el club propietario del jugador.
+    if (!clubSession.completed ||
+        !clubSession.accepted ||
+        clubSession.withdrawn ||
+        clubSession.buyerClubName != buyer.name ||
+        clubSession.sellerClubName != seller.name ||
+        clubSession.playerName != player.name ||
+        clubSession.startSeason != career.currentSeason ||
+        clubSession.startWeek != career.currentWeek ||
+        clubSession.round <= 0 ||
+        clubSession.round > clubSession.maxRounds ||
+        clubSession.maxRounds <= 0 ||
+        clubSession.agreedTerms.transferFee <= 0 ||
+        clubSession.agreedTerms.transferFee !=
+            clubSession.lastOffer.transferFee ||
+        buyer.name.empty() ||
+        seller.name.empty() ||
+        buyer.name == seller.name ||
+        player.name.empty() ||
+        player.onLoan) {
+
+        session.completed = true;
+        session.rejectionReason =
+            "No existe un acuerdo de traspaso valido.";
+        return session;
+    }
+
+    // Conservar las reglas actuales de rechazo
+    // cuando un jugador no desea cambiar de club.
+    std::string rejectionReason;
+
+    if (playerRejectsMove(
+            career,
+            buyer,
+            seller,
+            player,
+            promise,
+            rejectionReason)) {
+
+        session.completed = true;
+        session.rejectionReason = rejectionReason;
+        return session;
+    }
+
+    const long long fee =
+        clubSession.agreedTerms.transferFee;
+
+    session.agreedTransferFee = fee;
+
+    const bool competingClubPresent =
+        competitionPressureScore(
+            career, buyer, seller, player
+        ) >= 16;
+
+    ContractOffer& requested =
+        session.requestedTerms;
+
+    requested.wage = max(
+        1LL,
+        negotiatedWageDemand(
+            career,
+            buyer,
+            seller,
+            player,
+            profile,
+            promise,
+            competingClubPresent
+        )
+    );
+
+    requested.signingBonus =
+        signingBonusDemand(player, fee, false);
+
+    requested.agentFee = estimatedAgentFee(
+        player,
+        max(fee, player.value / 2 + 1)
+    );
+
+    requested.loyaltyBonus = max(
+        12000LL,
+        requested.wage * 3
+    );
+
+    requested.appearanceBonus = max(
+        500LL,
+        requested.wage / 26
+    );
+
+    requested.contractWeeks = min(
+        260,
+        max(
+            26,
+            promiseContractWeeks(
+                promise,
+                max(player.contractWeeks, 78)
+            )
+        )
+    );
+
+    requested.releaseClause = max(
+        static_cast<long long>(
+            player.value *
+            negotiationClauseFactor(profile)
+        ),
+        max(
+            requested.wage * 42,
+            (fee +
+             requested.signingBonus +
+             requested.agentFee) * 2
+        )
+    );
+
+    requested.releaseClause = max(
+        1LL,
+        requested.releaseClause
+    );
+
+    requested.promisedRole =
+        promiseLabel(promise);
+
+    session.round = 0;
+    session.maxRounds = 4;
+    session.completed = false;
+    session.accepted = false;
+    session.withdrawn = false;
+
+    return session;
+}
+
+ClubTransferNegotiationResponse submitClubTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    ClubTransferNegotiationSession& session,
+    const TransferOffer& offer) {
+
+    const ClubTransferNegotiationResponse response =
+        evaluateClubTransferNegotiationOffer(
+            career,
+            buyer,
+            seller,
+            player,
+            session,
+            offer
+        );
+
+    // No consumir rondas si la sesion esta cerrada,
+    // corresponde a otro objetivo o ha caducado.
+    if (session.completed ||
+        session.withdrawn ||
+        session.accepted ||
+        session.buyerClubName != buyer.name ||
+        session.sellerClubName != seller.name ||
+        session.playerName != player.name ||
+        session.startSeason != career.currentSeason ||
+        session.startWeek != career.currentWeek ||
+        session.maxRounds <= 0 ||
+        session.round < 0 ||
+        session.round >= session.maxRounds ||
+        buyer.name == seller.name ||
+        player.onLoan) {
+        return response;
+    }
+
+    // Las ofertas invalidas tampoco consumen rondas.
+    if (offer.transferFee <= 0 ||
+        offer.transferFee > buyer.budget ||
+        offer.signingBonus != 0 ||
+        offer.sellOnPercentage != 0 ||
+        offer.appearanceBonus != 0 ||
+        offer.loan ||
+        offer.loanWeeks != 0 ||
+        offer.triggerReleaseClause ||
+        session.sellerDemand.transferFee <= 0) {
+        return response;
+    }
+
+    session.lastOffer = offer;
+    ++session.round;
+
+    if (response.decision ==
+        ClubTransferNegotiationDecision::Accepted) {
+
+        session.agreedTerms = offer;
+        session.accepted = true;
+        session.completed = true;
+
+    } else if (
+        response.decision ==
+        ClubTransferNegotiationDecision::Rejected) {
+
+        session.accepted = false;
+        session.completed = true;
+    }
+
+    // Una contraoferta deja la sesion abierta.
+    // El usuario decidira que proponer despues.
+    return response;
+}
+
+void withdrawClubTransferNegotiation(
+    ClubTransferNegotiationSession& session) {
+
+    if (session.completed) {
+        return;
+    }
+
+    session.accepted = false;
+    session.withdrawn = true;
+    session.completed = true;
+}
+
+ClubTransferNegotiationSession beginClubTransferNegotiation(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player) {
+
+    ClubTransferNegotiationSession session;
+
+    session.buyerClubName = buyer.name;
+    session.sellerClubName = seller.name;
+    session.playerName = player.name;
+
+    session.startSeason = career.currentSeason;
+    session.startWeek = career.currentWeek;
+    session.maxRounds = 4;
+
+    // No iniciar una negociacion con datos invalidos.
+    if (buyer.name.empty() ||
+        seller.name.empty() ||
+        buyer.name == seller.name ||
+        player.name.empty() ||
+        player.onLoan) {
+        session.completed = true;
+        return session;
+    }
+
+    // Mantener las reglas economicas existentes.
+    const bool competingClubPresent =
+        competitionPressureScore(
+            career, buyer, seller, player
+        ) >= 16;
+
+    session.sellerDemand.transferFee = max(
+        1LL,
+        transferExpectation(
+            buyer,
+            seller,
+            player,
+            competingClubPresent,
+            career.managerStress
+        )
+    );
+
+    // No se ha presentado ninguna oferta.
+    session.round = 0;
+    session.completed = false;
+    session.accepted = false;
+    session.withdrawn = false;
+
+    return session;
+}
+
 NegotiationState runTransferNegotiation(const Career& career,
                                         const Team& buyer,
                                         const Team& seller,
@@ -565,6 +1270,332 @@ NegotiationState runPreContractNegotiation(const Career& career,
 
     state.status = "Precontrato acordado";
     return state;
+}
+
+RenewalNegotiationSession beginRenewalNegotiation(
+    const Team& team,
+    const Player& player,
+    NegotiationPromise promise,
+    int currentWeek) {
+
+    RenewalNegotiationSession session;
+
+    session.playerName = player.name;
+    session.clubName = team.name;
+
+    const long long baseWage = max(
+        1LL,
+        max(
+            player.wage,
+            static_cast<long long>(
+                wageDemandFor(player) * promiseWageFactor(promise))
+        )
+    );
+
+    const int agentMarkup = agentDifficulty(player) / 16;
+    const int departureMarkup = player.wantsToLeave ? 15 : 0;
+    const int promiseMarkup =
+        promiseAtRisk(player, currentWeek) ? 8 : 0;
+
+    const int totalMarkup =
+        100 + agentMarkup + departureMarkup + promiseMarkup;
+
+    ContractOffer& requested = session.requestedTerms;
+
+    requested.wage = max(
+        1LL,
+        baseWage * totalMarkup / 100
+    );
+
+    requested.contractWeeks = min(
+        260,
+        max(
+            52,
+            promiseContractWeeks(
+                promise,
+                max(104, player.contractWeeks + 26)
+            )
+        )
+    );
+
+    requested.signingBonus = max(
+        10000LL,
+        requested.wage * 3
+    );
+
+    requested.agentFee = max(
+        8000LL,
+        estimatedAgentFee(
+            player,
+            max(1LL, player.value / 2)
+        ) / 2
+    );
+
+    requested.loyaltyBonus = max(
+        12000LL,
+        requested.wage * 3
+    );
+
+    requested.appearanceBonus = max(
+        500LL,
+        requested.wage / 28
+    );
+
+    requested.releaseClause = max(
+        player.value * 2,
+        requested.wage * 40
+    );
+
+    requested.promisedRole = promiseLabel(promise);
+
+    session.lastOffer = requested;
+
+    return session;
+}
+RenewalNegotiationResponse evaluateRenewalNegotiationOffer(
+    const Team& team,
+    const Player& player,
+    const RenewalNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise,
+    int currentWeek) {
+
+    RenewalNegotiationResponse response;
+    response.counterOffer = session.requestedTerms;
+
+    if (session.completed || session.withdrawn) {
+        response.message = "La negociacion ya esta cerrada.";
+        return response;
+    }
+
+    if (session.playerName != player.name ||
+        session.clubName != team.name ||
+        session.maxRounds <= 0 ||
+        session.round < 0 ||
+        session.round >= session.maxRounds) {
+        response.message = "La sesion de negociacion no es valida.";
+        return response;
+    }
+
+    if (offer.wage <= 0 ||
+        offer.contractWeeks < 26 ||
+        offer.contractWeeks > 260 ||
+        offer.signingBonus < 0 ||
+        offer.agentFee < 0 ||
+        offer.loyaltyBonus < 0 ||
+        offer.appearanceBonus < 0 ||
+        offer.releaseClause <= 0) {
+
+        response.message =
+            "La oferta contiene condiciones contractuales invalidas.";
+        return response;
+    }
+
+    const ContractOffer& requested = session.requestedTerms;
+
+    auto scorePart = [](long long offered,
+                        long long expected,
+                        int weight) {
+        if (expected <= 0) return weight;
+
+        const double proportion = std::min(
+            1.0,
+            static_cast<double>(std::max(0LL, offered)) /
+                static_cast<double>(expected)
+        );
+
+        return static_cast<int>(proportion * weight);
+    };
+
+    int score = 0;
+
+    score += scorePart(offer.wage, requested.wage, 50);
+    score += scorePart(
+        offer.contractWeeks, requested.contractWeeks, 14);
+    score += scorePart(
+        offer.signingBonus, requested.signingBonus, 8);
+    score += scorePart(
+        offer.loyaltyBonus, requested.loyaltyBonus, 6);
+    score += scorePart(
+        offer.agentFee, requested.agentFee, 5);
+    score += scorePart(
+        offer.appearanceBonus, requested.appearanceBonus, 4);
+
+    if (offer.releaseClause <= requested.releaseClause) {
+        score += 5;
+    } else {
+        score += scorePart(
+            requested.releaseClause,
+            offer.releaseClause,
+            5
+        );
+    }
+
+    const bool suitableRole =
+        offer.promisedRole == requested.promisedRole &&
+        !renewalNeedsStrongerPromise(
+            player, promise, currentWeek);
+
+    if (suitableRole) {
+        score += 8;
+    }
+
+    response.agreementScore = std::min(100, std::max(0, score));
+
+    const bool acceptableWage =
+        static_cast<double>(offer.wage) >=
+        static_cast<double>(requested.wage) * 0.94;
+
+    if (response.agreementScore >= 91 &&
+        acceptableWage &&
+        suitableRole) {
+
+        response.decision =
+            RenewalNegotiationDecision::Accepted;
+
+        response.counterOffer = offer;
+
+        response.message =
+            "El representante acepta las condiciones. "
+            "El contrato esta listo para su firma.";
+
+        return response;
+    }
+
+    const bool lastRound =
+        session.round + 1 >= session.maxRounds;
+
+    if (response.agreementScore < 38 || lastRound) {
+        response.decision =
+            RenewalNegotiationDecision::Rejected;
+
+        response.message = lastRound
+            ? "Se agotaron las rondas de negociacion sin acuerdo."
+            : "El representante considera la oferta demasiado baja.";
+
+        return response;
+    }
+
+    response.decision =
+        RenewalNegotiationDecision::CounterOffer;
+
+    ContractOffer counter = requested;
+
+    // Una contraoferta del agente debe ser aceptable si
+    // el club decide asumir sus condiciones completas.
+    counter.wage = std::max(
+        offer.wage,
+        requested.wage - requested.wage / 20
+    );
+
+    counter.contractWeeks = std::max(
+        offer.contractWeeks,
+        requested.contractWeeks
+    );
+
+    counter.signingBonus = std::max(
+        offer.signingBonus,
+        requested.signingBonus
+    );
+
+    counter.agentFee = std::max(
+        offer.agentFee,
+        requested.agentFee
+    );
+
+    counter.loyaltyBonus = std::max(
+        offer.loyaltyBonus,
+        requested.loyaltyBonus
+    );
+
+    counter.appearanceBonus = std::max(
+        offer.appearanceBonus,
+        requested.appearanceBonus
+    );
+
+    counter.releaseClause = std::min(
+        offer.releaseClause,
+        requested.releaseClause
+    );
+
+    counter.promisedRole = requested.promisedRole;
+
+    response.counterOffer = counter;
+
+    response.message =
+        "El representante presenta una contraoferta. "
+        "Puedes mejorar las condiciones o retirarte.";
+
+    if (!suitableRole) {
+        response.message =
+            "El jugador exige una promesa de rol mas adecuada. "
+            "El representante presenta nuevas condiciones.";
+    }
+
+    return response;
+}
+
+RenewalNegotiationResponse submitRenewalNegotiationOffer(
+    const Team& team,
+    const Player& player,
+    RenewalNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise,
+    int currentWeek) {
+
+    const RenewalNegotiationResponse response =
+        evaluateRenewalNegotiationOffer(
+            team, player, session, offer,
+            promise, currentWeek
+        );
+
+    // Una sesion cerrada o invalida no debe cambiar.
+    if (session.completed ||
+        session.withdrawn ||
+        session.playerName != player.name ||
+        session.clubName != team.name ||
+        session.maxRounds <= 0 ||
+        session.round < 0 ||
+        session.round >= session.maxRounds) {
+        return response;
+    }
+
+    // Las ofertas invalidas no consumen una ronda.
+    if (offer.wage <= 0 ||
+        offer.contractWeeks < 26 ||
+        offer.contractWeeks > 260 ||
+        offer.signingBonus < 0 ||
+        offer.agentFee < 0 ||
+        offer.loyaltyBonus < 0 ||
+        offer.appearanceBonus < 0 ||
+        offer.releaseClause <= 0) {
+        return response;
+    }
+
+    session.lastOffer = offer;
+    ++session.round;
+
+    if (response.decision ==
+        RenewalNegotiationDecision::Accepted) {
+        session.accepted = true;
+        session.completed = true;
+    } else if (response.decision ==
+               RenewalNegotiationDecision::Rejected) {
+        session.accepted = false;
+        session.completed = true;
+    }
+
+    return response;
+}
+
+void withdrawRenewalNegotiation(
+    RenewalNegotiationSession& session) {
+
+    if (session.completed) return;
+
+    session.accepted = false;
+    session.withdrawn = true;
+    session.completed = true;
 }
 
 NegotiationState runRenewalNegotiation(const Career& career,

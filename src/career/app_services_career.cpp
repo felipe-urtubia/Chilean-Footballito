@@ -1,3 +1,5 @@
+#include <unordered_map>
+#include "career/career_service.h"
 #include "app_services.h"
 
 #include "ai/ai_transfer_manager.h"
@@ -168,15 +170,23 @@ string buildUniqueCareerSavePath(const string& managerName, const string& teamNa
     const string baseName =
         "career_" + careerSaveToken(managerName) + "_" + careerSaveToken(teamName);
 
+    // FOOTBALLITO_SAVE_CONTAINER_V1_1454Q14H79_NAMES
+    // Reservar la misma base si existe en cualquiera de los dos formatos.
     auto isAvailable = [](const string& path) {
-        return !pathExists(path) && !pathExists(path + ".bak");
+        const string base = path.substr(0, path.size() - string(".footballito").size());
+        for (const char* ext : {".txt", ".footballito"}) {
+            const string existing = base + ext;
+            if (pathExists(existing) || pathExists(existing + ".bak") ||
+                pathExists(existing + ".tmp")) return false;
+        }
+        return true;
     };
 
-    string candidate = joinPath("saves", baseName + ".txt");
+    string candidate = joinPath("saves", baseName + ".footballito");
     if (isAvailable(candidate)) return candidate;
 
     for (int suffix = 2;; ++suffix) {
-        candidate = joinPath("saves", baseName + "_" + to_string(suffix) + ".txt");
+        candidate = joinPath("saves", baseName + "_" + to_string(suffix) + ".footballito");
         if (isAvailable(candidate)) return candidate;
     }
 }
@@ -240,6 +250,10 @@ ServiceResult startCareerService(Career& career,
     candidate.achievements.clear();
     candidate.currentSeason = 1;
     candidate.currentWeek = 1;
+    candidate.currentDate = footballito_calendar::Date{2026, 1, 30};
+    candidate.currentDay = footballito_calendar::dayOfWeek(candidate.currentDate);
+    candidate.leagueMatchesPlayedThisWeek = false;
+    candidate.leaguePointsDeltaThisWeek = 0;
     candidate.resetSeason();
 
     // === Inicializar Nuevos Sistemas de Gameplay ===
@@ -296,7 +310,6 @@ ServiceResult startCareerService(Career& career,
 }
 ServiceResult loadCareerService(Career& career) {
     ServiceResult result;
-    career.initializeLeague(true);
     result.ok = career.loadCareer();
     if (result.ok && career.activePromises.empty()) {
         world_state_service::seedSeasonPromises(career);
@@ -330,7 +343,11 @@ SeasonStepResult simulateSeasonStepService(Career& career, IdleCallback idleCall
     if (!offerDecision) {
         offerDecision = autoOfferDecision;
     }
-    return controller.simulateWeek(offerDecision, autoRenewDecision, autoManagerJobDecision, idleCallback);
+    ManagerJobSelectionCallback managerDecision = managerJobSelectionCallback();
+    if (!managerDecision) {
+        managerDecision = autoManagerJobDecision;
+    }
+    return controller.simulateWeek(offerDecision, autoRenewDecision, managerDecision, idleCallback);
 }
 
 ServiceResult simulateCareerWeekService(Career& career, IdleCallback idleCallback) {
@@ -339,3 +356,200 @@ ServiceResult simulateCareerWeekService(Career& career, IdleCallback idleCallbac
     return result;
 }
 
+ServiceResult playScheduledCareerMatchService(Career& career) {
+    ServiceResult result;
+
+    if (!career.myTeam) {
+        result.messages.push_back(
+            "No hay un club controlado."
+        );
+        return result;
+    }
+
+    if (!footballito_calendar::isValidDate(
+            career.currentDate) ||
+        footballito_calendar::dayOfWeek(
+            career.currentDate) != 7) {
+        result.messages.push_back(
+            "Hoy no corresponde disputar la jornada de liga."
+        );
+        return result;
+    }
+
+    if (career.currentWeek < 1 ||
+        career.currentWeek >
+            static_cast<int>(career.schedule.size()) ||
+        career.getActiveTeamCount() == 0) {
+        result.messages.push_back(
+            "No hay una jornada de liga disponible."
+        );
+        return result;
+    }
+
+    if (career.leagueMatchesPlayedThisWeek) {
+        result.messages.push_back(
+            "Los partidos de esta jornada ya se disputaron."
+        );
+        return result;
+    }
+
+    const auto& matches = career.schedule[
+        static_cast<size_t>(career.currentWeek - 1)
+    ];
+
+    bool hasManagedMatch = false;
+
+    for (const auto& match : matches) {
+        const Team* home =
+            career.getActiveTeamAt(match.first);
+
+        const Team* away =
+            career.getActiveTeamAt(match.second);
+
+        if (home && away &&
+            (home == career.myTeam ||
+             away == career.myTeam)) {
+            hasManagedMatch = true;
+            break;
+        }
+    }
+
+    if (!hasManagedMatch) {
+        result.messages.push_back(
+            "Tu club no tiene partido en esta jornada."
+        );
+        return result;
+    }
+
+    std::unordered_map<TeamId, int> pointsBefore;
+
+    for (int i = 0;
+         i < career.getActiveTeamCount();
+         ++i) {
+
+        const Team* team =
+            career.getActiveTeamAt(i);
+
+        if (!team) continue;
+
+        pointsBefore.emplace(
+            career.getTeamIdFor(team),
+            team->points
+        );
+    }
+
+    int pointsDelta = 0;
+
+    // Usa el motor existente. La presentacion
+    // interactiva la determina el contexto GUI.
+    CareerService(career).simulateWeekMatches(
+        matches,
+        pointsBefore,
+        pointsDelta
+    );
+
+    career.leagueMatchesPlayedThisWeek = true;
+    career.leaguePointsDeltaThisWeek = pointsDelta;
+
+    result.ok = true;
+    result.messages.push_back(
+        "Partidos de la jornada disputados. "
+        "La fecha no ha avanzado."
+    );
+
+    return result;
+}
+
+ServiceResult simulateCareerDayService(
+    Career& career,
+    IdleCallback idleCallback) {
+
+    ServiceResult result;
+
+    if (!footballito_calendar::isValidDate(
+            career.currentDate)) {
+        result.ok = false;
+        result.messages.push_back(
+            "La fecha de la carrera no es valida."
+        );
+        return result;
+    }
+
+    const int weekday =
+        footballito_calendar::dayOfWeek(
+            career.currentDate
+        );
+
+    footballito_calendar::Date nextDate =
+        career.currentDate;
+
+    if (!footballito_calendar::advanceOneDay(
+            nextDate)) {
+        result.ok = false;
+        result.messages.push_back(
+            "No se puede avanzar fuera del calendario."
+        );
+        return result;
+    }
+
+    // Antes de terminar el domingo solamente
+    // avanza la fecha. No se cobran salarios ni
+    // se descuentan semanas de contrato.
+    if (weekday != 7) {
+        career.currentDate = nextDate;
+        career.currentDay =
+            footballito_calendar::dayOfWeek(
+                career.currentDate
+            );
+
+        result.ok = true;
+        result.messages.push_back(
+            "Calendario: " +
+            std::to_string(career.currentDate.day) + "/" +
+            std::to_string(career.currentDate.month) + "/" +
+            std::to_string(career.currentDate.year) +
+            " | Semana " +
+            std::to_string(career.currentWeek) + "."
+        );
+
+        return result;
+    }
+
+    // Los procesos semanales siguen ejecutandose
+    // una sola vez al concluir el domingo.
+    if (career.getActiveTeamCount() == 0 ||
+        career.schedule.empty() ||
+        career.currentWeek < 1 ||
+        career.currentWeek >
+            static_cast<int>(career.schedule.size())) {
+
+        result.ok = false;
+        result.messages.push_back(
+            "No hay una jornada valida para cerrar la semana."
+        );
+        return result;
+    }
+
+    result = simulateCareerWeekService(
+        career, idleCallback
+    );
+
+    if (result.ok) {
+        career.currentDate = nextDate;
+        career.currentDay =
+            footballito_calendar::dayOfWeek(
+                career.currentDate
+            );
+
+        result.messages.push_back(
+            "Calendario: lunes " +
+            std::to_string(career.currentDate.day) + "/" +
+            std::to_string(career.currentDate.month) + "/" +
+            std::to_string(career.currentDate.year) +
+            " | Semana " +
+            std::to_string(career.currentWeek) + "."
+        );
+    }
+
+    return result;
+}

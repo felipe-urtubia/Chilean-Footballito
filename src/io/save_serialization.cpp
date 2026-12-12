@@ -13,7 +13,7 @@ using namespace std;
 
 namespace {
 
-static constexpr int kCareerSaveVersion = 16;
+static constexpr int kCareerSaveVersion = 19;
 static constexpr int kSaveSchemaVersion = 1;
 
 vector<string> splitEscapedFields(const string& encoded, char delimiter);
@@ -110,8 +110,19 @@ bool validateLoadedIntegrity(const Career& career, const SaveIntegritySnapshot& 
 
 bool validateLoadedCareerBasics(const Career& career) {
     if (career.currentSeason <= 0 || career.currentWeek <= 0) return false;
+    if (career.currentDay < 1 || career.currentDay > 7) return false;
+    if (!footballito_calendar::isValidDate(career.currentDate)) return false;
     if (career.allTeams.empty()) return false;
-    if (!career.myTeam) return false;
+    if (!career.myTeam) {
+        const int index = career.activeHumanManagerIndex;
+        if (index < 0 ||
+            index >= static_cast<int>(career.humanManagers.size()) ||
+            !career.humanManagers[static_cast<size_t>(index)].teamName.empty() ||
+            career.getActiveTeamCount() <= 0 ||
+            career.schedule.empty()) {
+            return false;
+        }
+    }
     for (const auto& team : career.allTeams) {
         if (team.name.empty() || team.division.empty() || team.players.empty()) return false;
         if (team.budget < 0 || team.debt < 0) return false;  // Validate budget/debt non-negative
@@ -598,7 +609,8 @@ string encodePlayerFields(const Player& player) {
         to_string(player.fatigueLoad),
         to_string(player.unhappinessWeeks),
         player.promisedPosition,
-        player.socialGroup
+        player.socialGroup,
+        to_string(player.lastRenewedSeason)
     }, '|');
 }
 
@@ -688,6 +700,8 @@ Player decodePlayerFields(const vector<string>& fields) {
     if (idx < fields.size()) player.unhappinessWeeks = parseIntField(fields[idx++]); else player.unhappinessWeeks = 0;
     if (idx < fields.size()) player.promisedPosition = fields[idx++]; else player.promisedPosition = player.position;
     if (idx < fields.size()) player.socialGroup = fields[idx++]; else player.socialGroup.clear();
+    if (idx < fields.size()) player.lastRenewedSeason = parseIntField(fields[idx++], -1);
+    else player.lastRenewedSeason = -1;
     ensurePlayerProfile(player, player.traits.empty());
     return player;
 }
@@ -703,6 +717,8 @@ int currentCareerSaveVersion() {
 bool serializeCareer(ostream& file, const Career& career) {
     const int& currentSeason = career.currentSeason;
     const int& currentWeek = career.currentWeek;
+    const int& currentDay = career.currentDay;
+    const auto& currentDate = career.currentDate;
     const string& activeDivision = career.activeDivision;
     Team* const& myTeam = career.myTeam;
     const string& managerName = career.managerName;
@@ -750,7 +766,17 @@ bool serializeCareer(ostream& file, const Career& career) {
     file << "VERSION " << kCareerSaveVersion << "\n";
     file << "save_version = " << kSaveSchemaVersion << "\n";
     file << "INTEGRITY " << encodeIntegritySnapshot(integrity) << "\n";
-    file << "SEASON " << currentSeason << " WEEK " << currentWeek << "\n";
+    file << "SEASON " << currentSeason
+         << " WEEK " << currentWeek
+         << " DAY " << currentDay
+         << " DATE " << currentDate.year
+         << " " << currentDate.month
+         << " " << currentDate.day
+         << " PLAYED "
+         << (career.leagueMatchesPlayedThisWeek ? 1 : 0)
+         << " POINTS "
+         << career.leaguePointsDeltaThisWeek
+         << "\n";
     file << "DIVISION " << escapeSaveField(activeDivision) << "\n";
     file << "MYTEAM " << escapeSaveField(myTeam ? myTeam->name : "") << "\n";
     file << "MANAGER " << joinEscapedFields({managerName, to_string(managerReputation)}, '|') << "\n";
@@ -801,7 +827,105 @@ bool serializeCareer(ostream& file, const Career& career) {
     file << "LASTMATCH_HEAT_OPP " << encodeHeatMap(lastMatchCenter.oppHeatMap) << "\n";
     file << "LASTMATCH_PLAYER_STATS " << encodeStringList(lastMatchCenter.playerStatLines) << "\n";
     file << "LASTMATCH_TIMELINE " << encodeStringList(lastMatchCenter.timelineLines) << "\n";
+    // FOOTBALLITO_MATCH_ARCHIVE_1407
+    file << "MATCH_ARCHIVE_COUNT " << career.matchArchive.size() << "\n";
+    for (const MatchArchiveEntry& item : career.matchArchive) {
+        file << "MATCH_ARCHIVE_META "
+             << encodeStringList({
+                    item.managedClub,
+                    item.playedDate,
+                    std::to_string(item.season),
+                    item.playerOfMatch
+                }) << "\n";
+
+        file << "MATCH_ARCHIVE_CENTER "
+             << encodeMatchCenterSnapshot(item.report) << "\n";
+
+        file << "MATCH_ARCHIVE_RATINGS "
+             << encodeStringList(item.report.playerRatingLines) << "\n";
+
+        file << "MATCH_ARCHIVE_PHASES "
+             << encodeStringList(item.report.phaseSummaries) << "\n";
+
+        file << "MATCH_ARCHIVE_HEAT_MY "
+             << encodeHeatMap(item.report.myHeatMap) << "\n";
+
+        file << "MATCH_ARCHIVE_HEAT_OPP "
+             << encodeHeatMap(item.report.oppHeatMap) << "\n";
+
+        file << "MATCH_ARCHIVE_PLAYER_STATS "
+             << encodeStringList(item.report.playerStatLines) << "\n";
+
+        file << "MATCH_ARCHIVE_TIMELINE "
+             << encodeStringList(item.report.timelineLines) << "\n";
+
+        file << "MATCH_ARCHIVE_EVENTS "
+             << encodeStringList(item.events) << "\n";
+    }
     
+    // FOOTBALLITO_WORLD_MATCH_HISTORY_1419
+    file << "WORLD_MATCH_COUNT "
+         << career.worldMatchHistory.size() << "\n";
+
+    for (const WorldMatchRecord& match : career.worldMatchHistory) {
+        // FOOTBALLITO_WORLD_REPORT_1434
+        vector<string> fields = {
+            std::to_string(match.season),
+            std::to_string(match.week),
+            std::to_string(match.round),
+            match.playedDate,
+            match.divisionId,
+            match.groupLabel,
+            match.competition,
+            match.homeTeam,
+            match.awayTeam,
+            std::to_string(match.homeGoals),
+            std::to_string(match.awayGoals),
+            match.stadiumName,
+            match.neutralVenue ? "1" : "0",
+            match.verdict
+        };
+
+        if (match.hasDetailedReport) {
+            fields.push_back(std::to_string(match.homeShots));
+            fields.push_back(std::to_string(match.awayShots));
+            fields.push_back(std::to_string(match.homePossession));
+            fields.push_back(std::to_string(match.awayPossession));
+            fields.push_back(std::to_string(match.homeCorners));
+            fields.push_back(std::to_string(match.awayCorners));
+            fields.push_back(std::to_string(match.homeSubstitutions));
+            fields.push_back(std::to_string(match.awaySubstitutions));
+            fields.push_back(match.weather);
+            fields.push_back(match.playerOfMatch);
+
+            fields.push_back(std::to_string(match.events.size()));
+            fields.insert(
+                fields.end(),
+                match.events.begin(),
+                match.events.end()
+            );
+
+            fields.push_back(std::to_string(match.reportLines.size()));
+            fields.insert(
+                fields.end(),
+                match.reportLines.begin(),
+                match.reportLines.end()
+            );
+
+            // FOOTBALLITO_WORLD_SAVE_1454N2
+            // Extension opcional despues del informe antiguo.
+            if (match.hasAdvancedStatistics) {
+                fields.push_back("WORLD_ADVANCED_1454N2");
+                fields.push_back(std::to_string(match.homeShotsOnTarget));
+                fields.push_back(std::to_string(match.awayShotsOnTarget));
+                fields.push_back(std::to_string(match.homeExpectedGoalsTenths));
+                fields.push_back(std::to_string(match.awayExpectedGoalsTenths));
+            }
+        }
+
+        file << "WORLD_MATCH_ROW "
+             << encodeStringList(fields) << "\n";
+    }
     // Serialize new gameplay systems
     file << "GAMEPLAY_SYSTEMS " 
          << joinEscapedFields({
@@ -963,6 +1087,8 @@ bool serializeCareer(ostream& file, const Career& career) {
 bool deserializeCareer(istream& file, Career& career) {
     auto& currentSeason = career.currentSeason;
     auto& currentWeek = career.currentWeek;
+    auto& currentDay = career.currentDay;
+    auto& currentDate = career.currentDate;
     string activeDivision;
     auto& myTeam = career.myTeam;
     auto& managerName = career.managerName;
@@ -1038,7 +1164,132 @@ bool deserializeCareer(istream& file, Career& career) {
     if (line.rfind("SEASON ", 0) == 0) {
         string token;
         stringstream ss(line);
-        ss >> token >> currentSeason >> token >> currentWeek;
+
+        if (!(ss >> token >> currentSeason >> token >> currentWeek)) {
+            return false;
+        }
+
+        // Las partidas anteriores a la version 17
+        // no incluyen DAY y comienzan en lunes.
+        currentDay = 1;
+        bool hasAbsoluteDate = false;
+        bool hasMatchState = false;
+        career.leagueMatchesPlayedThisWeek = false;
+        career.leaguePointsDeltaThisWeek = 0;
+
+        if (ss >> token) {
+            if (token != "DAY" || !(ss >> currentDay)) {
+                return false;
+            }
+
+            if (ss >> token) {
+                if (token != "DATE" ||
+                    !(ss >> currentDate.year
+                         >> currentDate.month
+                         >> currentDate.day)) {
+                    return false;
+                }
+
+                hasAbsoluteDate = true;
+
+                if (ss >> token) {
+                    if (token != "PLAYED") return false;
+
+                    int playedFlag = 0;
+                    if (!(ss >> playedFlag) ||
+                        (playedFlag != 0 && playedFlag != 1)) {
+                        return false;
+                    }
+
+                    if (!(ss >> token) ||
+                        token != "POINTS" ||
+                        !(ss >> career.leaguePointsDeltaThisWeek)) {
+                        return false;
+                    }
+
+                    career.leagueMatchesPlayedThisWeek =
+                        playedFlag == 1;
+                    hasMatchState = true;
+
+                    string trailing;
+                    if (ss >> trailing) return false;
+                }
+            }
+        }
+
+        if (currentDay < 1 || currentDay > 7) {
+            return false;
+        }
+
+        // VERSION 18 exige fecha completa.
+        // VERSION 17 y anteriores no la almacenaban.
+        if ((saveVersion >= 18 && !hasAbsoluteDate) ||
+            (saveVersion < 18 && hasAbsoluteDate)) {
+            return false;
+        }
+
+        // VERSION 19 incluye el estado de la jornada.
+        // Las versiones anteriores comienzan sin
+        // partidos previamente marcados como jugados.
+        if ((saveVersion >= 19 && !hasMatchState) ||
+            (saveVersion < 19 && hasMatchState)) {
+            return false;
+        }
+
+        if (career.leaguePointsDeltaThisWeek < 0 ||
+            career.leaguePointsDeltaThisWeek > 100 ||
+            (!career.leagueMatchesPlayedThisWeek &&
+             career.leaguePointsDeltaThisWeek != 0)) {
+            return false;
+        }
+
+        if (!hasAbsoluteDate) {
+            // La fecha historica exacta no puede recuperarse
+            // de un guardado exclusivamente semanal.
+            // Migracion estimada desde el comienzo de cada
+            // temporada, conservando semana y dia guardados.
+            if (currentSeason < 1 || currentSeason > 7974 ||
+                currentWeek < 1) {
+                return false;
+            }
+
+            currentDate = footballito_calendar::Date{
+                2025 + currentSeason, 1, 30
+            };
+
+            long long daysRemaining =
+                (static_cast<long long>(currentWeek) - 1) * 7 +
+                currentDay - 1;
+
+            while (daysRemaining > 0) {
+                const int daysLeftInMonth =
+                    footballito_calendar::daysInMonth(
+                        currentDate.year, currentDate.month
+                    ) - currentDate.day;
+
+                if (daysRemaining <= daysLeftInMonth) {
+                    currentDate.day +=
+                        static_cast<int>(daysRemaining);
+                    daysRemaining = 0;
+                } else {
+                    daysRemaining -= daysLeftInMonth + 1;
+                    currentDate.day = 1;
+                    ++currentDate.month;
+
+                    if (currentDate.month > 12) {
+                        currentDate.month = 1;
+                        ++currentDate.year;
+                        if (currentDate.year > 9999) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!footballito_calendar::isValidDate(currentDate)) {
+            return false;
+        }
 
         string divisionLine;
         if (!getline(file, divisionLine)) return false;
@@ -1227,6 +1478,259 @@ bool deserializeCareer(istream& file, Career& career) {
             if (!getline(file, teamsLine)) return false;
         }
         
+        // FOOTBALLITO_MATCH_ARCHIVE_1407
+        career.matchArchive.clear();
+
+        if (teamsLine.rfind("MATCH_ARCHIVE_COUNT ", 0) == 0) {
+            const int count = parseIntField(
+                teamsLine.substr(std::string("MATCH_ARCHIVE_COUNT ").size()),
+                -1
+            );
+
+            if (count < 0 || count > 100000) return false;
+            if (!getline(file, teamsLine)) return false;
+
+            for (int i = 0; i < count; ++i) {
+                MatchArchiveEntry item;
+
+                if (teamsLine.rfind("MATCH_ARCHIVE_META ", 0) != 0) {
+                    return false;
+                }
+
+                const auto meta = decodeStringList(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_META ").size())
+                );
+
+                if (meta.size() != 4) return false;
+
+                item.managedClub = meta[0];
+                item.playedDate = meta[1];
+                item.season = parseIntField(meta[2]);
+                item.playerOfMatch = meta[3];
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_CENTER ", 0) != 0) {
+                    return false;
+                }
+
+                item.report = decodeMatchCenterSnapshot(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_CENTER ").size())
+                );
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_RATINGS ", 0) != 0) {
+                    return false;
+                }
+
+                item.report.playerRatingLines = decodeStringList(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_RATINGS ").size())
+                );
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_PHASES ", 0) != 0) {
+                    return false;
+                }
+
+                item.report.phaseSummaries = decodeStringList(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_PHASES ").size())
+                );
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_HEAT_MY ", 0) != 0) {
+                    return false;
+                }
+
+                item.report.myHeatMap = decodeHeatMap(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_HEAT_MY ").size())
+                );
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_HEAT_OPP ", 0) != 0) {
+                    return false;
+                }
+
+                item.report.oppHeatMap = decodeHeatMap(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_HEAT_OPP ").size())
+                );
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_PLAYER_STATS ", 0) != 0) {
+                    return false;
+                }
+
+                item.report.playerStatLines = decodeStringList(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_PLAYER_STATS ").size())
+                );
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_TIMELINE ", 0) != 0) {
+                    return false;
+                }
+
+                item.report.timelineLines = decodeStringList(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_TIMELINE ").size())
+                );
+
+                if (!getline(file, teamsLine) ||
+                    teamsLine.rfind("MATCH_ARCHIVE_EVENTS ", 0) != 0) {
+                    return false;
+                }
+
+                item.events = decodeStringList(
+                    teamsLine.substr(std::string("MATCH_ARCHIVE_EVENTS ").size())
+                );
+
+                career.matchArchive.push_back(item);
+
+                if (!getline(file, teamsLine)) return false;
+            }
+        }
+
+        // Migrar solamente el ultimo informe de una carrera antigua.
+        if (career.matchArchive.empty() &&
+            !lastMatchCenter.opponentName.empty()) {
+            MatchArchiveEntry previous;
+            previous.managedClub = "";
+            previous.playedDate = "Fecha no registrada";
+            previous.season = 0;
+            previous.playerOfMatch = lastMatchPlayerOfTheMatch;
+            previous.report = lastMatchCenter;
+            previous.events = lastMatchEvents;
+            career.matchArchive.push_back(previous);
+        }
+        // FOOTBALLITO_WORLD_MATCH_HISTORY_1419
+        career.worldMatchHistory.clear();
+
+        if (teamsLine.rfind("WORLD_MATCH_COUNT ", 0) == 0) {
+            const int count = parseIntField(
+                teamsLine.substr(
+                    std::string("WORLD_MATCH_COUNT ").size()
+                ),
+                -1
+            );
+
+            if (count < 0 || count > 500000) {
+                return false;
+            }
+
+            if (!getline(file, teamsLine)) {
+                return false;
+            }
+
+            for (int i = 0; i < count; ++i) {
+                if (teamsLine.rfind("WORLD_MATCH_ROW ", 0) != 0) {
+                    return false;
+                }
+
+                const auto fields = decodeStringList(
+                    teamsLine.substr(
+                        std::string("WORLD_MATCH_ROW ").size()
+                    )
+                );
+
+                // FOOTBALLITO_WORLD_REPORT_1434
+                // Formato anterior: exactamente 14 campos.
+                // Formato detallado: 26 o mas campos.
+                if (fields.size() != 14 && fields.size() < 26) {
+                    return false;
+                }
+
+                WorldMatchRecord match;
+                match.season = parseIntField(fields[0]);
+                match.week = parseIntField(fields[1]);
+                match.round = parseIntField(fields[2]);
+                match.playedDate = fields[3];
+                match.divisionId = fields[4];
+                match.groupLabel = fields[5];
+                match.competition = fields[6];
+                match.homeTeam = fields[7];
+                match.awayTeam = fields[8];
+                match.homeGoals = parseIntField(fields[9]);
+                match.awayGoals = parseIntField(fields[10]);
+                match.stadiumName = fields[11];
+                match.neutralVenue = fields[12] == "1";
+                match.verdict = fields[13];
+
+                // FOOTBALLITO_WORLD_REPORT_1434
+                // No inventar datos para archivos antiguos.
+                if (fields.size() > 14) {
+                    size_t cursor = 14;
+
+                    match.homeShots = parseIntField(fields[cursor++]);
+                    match.awayShots = parseIntField(fields[cursor++]);
+                    match.homePossession = parseIntField(fields[cursor++]);
+                    match.awayPossession = parseIntField(fields[cursor++]);
+                    match.homeCorners = parseIntField(fields[cursor++]);
+                    match.awayCorners = parseIntField(fields[cursor++]);
+                    match.homeSubstitutions = parseIntField(fields[cursor++]);
+                    match.awaySubstitutions = parseIntField(fields[cursor++]);
+                    match.weather = fields[cursor++];
+                    match.playerOfMatch = fields[cursor++];
+
+                    const int eventsCount =
+                        parseIntField(fields[cursor++], -1);
+
+                    if (eventsCount < 0 || eventsCount > 3000 ||
+                        fields.size() - cursor <
+                            static_cast<size_t>(eventsCount) + 1) {
+                        return false;
+                    }
+
+                    for (int j = 0; j < eventsCount; ++j) {
+                        match.events.push_back(fields[cursor++]);
+                    }
+
+                    const int reportCount =
+                        parseIntField(fields[cursor++], -1);
+
+                    if (reportCount < 0 || reportCount > 3000 ||
+                        fields.size() - cursor <
+                            static_cast<size_t>(reportCount)) {
+                        return false;
+                    }
+
+                    for (int j = 0; j < reportCount; ++j) {
+                        match.reportLines.push_back(fields[cursor++]);
+                    }
+
+                    // FOOTBALLITO_WORLD_LOAD_1454N2
+                    // Los registros antiguos terminan justo aqui.
+                    // Los nuevos agregan marcador y cuatro enteros.
+                    if (cursor < fields.size()) {
+                        if (fields.size() - cursor != 5 ||
+                            fields[cursor++] != "WORLD_ADVANCED_1454N2") {
+                            return false;
+                        }
+
+                        match.homeShotsOnTarget =
+                            parseIntField(fields[cursor++], -1);
+                        match.awayShotsOnTarget =
+                            parseIntField(fields[cursor++], -1);
+                        match.homeExpectedGoalsTenths =
+                            parseIntField(fields[cursor++], -1);
+                        match.awayExpectedGoalsTenths =
+                            parseIntField(fields[cursor++], -1);
+
+                        if (match.homeShotsOnTarget < 0 ||
+                            match.awayShotsOnTarget < 0 ||
+                            match.homeExpectedGoalsTenths < 0 ||
+                            match.awayExpectedGoalsTenths < 0) {
+                            return false;
+                        }
+
+                        match.hasAdvancedStatistics = true;
+                    }
+
+                    match.hasDetailedReport = true;
+                }
+
+                career.worldMatchHistory.push_back(match);
+
+                if (!getline(file, teamsLine)) {
+                    return false;
+                }
+            }
+        }
         // Deserialize new gameplay systems
         career.managerStress = initializeManagerStress();
         career.infrastructure = InfrastructureSystem{};
@@ -1523,6 +2027,7 @@ bool deserializeCareer(istream& file, Career& career) {
     if (!(file >> season >> week)) return false;
     currentSeason = season;
     currentWeek = week;
+    currentDay = 1;
     managerName = "Manager";
     managerReputation = 50;
     humanManagers.clear();

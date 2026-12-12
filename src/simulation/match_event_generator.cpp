@@ -127,7 +127,8 @@ void playPhaseSequences(Team& attacking,
                         double defensiveRisk,
                         MatchTimeline& timeline,
                         MatchStats& stats,
-                        vector<GoalContribution>& goals) {
+                        vector<GoalContribution>& goals,
+                        bool calibrateInteractiveGoals) {
     if (attackCount <= 0 && chanceCount <= 0) return;
 
     const double transitionThreat = tactics_engine::transitionThreatWeight(attackingSnapshot.tacticalProfile);
@@ -209,7 +210,8 @@ void playPhaseSequences(Team& attacking,
                                (interruption.type == MatchEventType::Foul ? 0.06 : 0.0),
                            0.04,
                            0.26);
-            if (rand01() <= setPieceFollowUp) {
+            // FOOTBALLITO_CORNERS_1454Q12C: se conserva RNG original para ligas automaticas.
+            if (rand01() <= (calibrateInteractiveGoals ? setPieceFollowUp * 0.50 : setPieceFollowUp)) {
                 MatchEvent setPiece;
                 setPiece.minute = clampInt(minute + 1, minuteStart, minuteEnd);
                 setPiece.teamName = attacking.name;
@@ -226,6 +228,7 @@ void playPhaseSequences(Team& attacking,
                 setPieceInput.minute = clampInt(setPiece.minute + 1, minuteStart, minuteEnd);
                 setPieceInput.bigChance = false;
                 setPieceInput.attackingTeamIsHome = attackingIsHome;
+                setPieceInput.calibrateInteractiveGoals = calibrateInteractiveGoals; // FOOTBALLITO_GOAL_SCOPING_1454Q11D
                 setPieceInput.zone = finalZone;
                 setPieceInput.chanceQuality =
                     clampValue(0.07 + attackingSnapshot.setPieceThreat / 520.0 +
@@ -271,6 +274,7 @@ void playPhaseSequences(Team& attacking,
         input.minute = minute;
         input.bigChance = bigChance;
         input.attackingTeamIsHome = attackingIsHome;
+        input.calibrateInteractiveGoals = calibrateInteractiveGoals; // FOOTBALLITO_GOAL_SCOPING_1454Q11D
         input.zone = finalZone;
         input.chanceQuality = clampValue(0.06 + attackingEdge * 0.010 + bigChance * 0.18 +
                                              transitionThreat * 0.12 -

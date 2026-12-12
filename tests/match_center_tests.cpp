@@ -1,8 +1,12 @@
 #include "simulation/match_center.h"
 #include "simulation/match_center_renderer.h"
 #include "simulation/match_center_state.h"
+#include "../src/gui/footballito_match_playback_1454q14d4.h"
+#include "../src/gui/footballito_match_sequence_1454q14d.h"
 
+#include <array>
 #include <cmath>
+#include <vector>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -415,6 +419,182 @@ void testMatchCenterRendererOutput() {
     );
 }
 
+// Pruebas del controlador Win32 visual puro. No acceden a GUI ni al motor.
+struct VisualActionQ14F27 { int minute; int type; int zone; bool away; };
+
+void testAdaptiveVisualPlaybackQ14F27() {
+    namespace pb = footballito_match_playback_1454q14d4;
+    namespace seq = footballito_match_sequence_1454q14d;
+    const std::vector<VisualActionQ14F27> events = {{1,3,5,false}};
+    pb::Controller running;
+    std::array<bool,4> phases = {{false,false,false,false}};
+    int prevElapsed = -1;
+    int prevPhase = -1;
+    int finishFrame = -1;
+    bool monotonic = true;
+    bool noSkippedPhase = true;
+    bool started = false;
+    for (int frame = 0; frame < 80; ++frame) {
+        const int minute = frame < 8 ? 1 : (frame < 12 ? 2 : (frame < 18 ? 3 : 4));
+        const auto out = pb::update(running, events, minute, frame,
+                                    "Local", "Visita", false, 1);
+        if (out.active && out.clip.minute == 1) {
+            started = true;
+            const auto scene = seq::build(out.clip.type, out.clip.zone,
+                                          out.clip.away, false, out.elapsed);
+            if (!scene.active || out.elapsed < prevElapsed || scene.phase < prevPhase)
+                monotonic = false;
+            if (prevPhase >= 0 && scene.phase > prevPhase + 1)
+                noSkippedPhase = false;
+            if (scene.active) phases[static_cast<std::size_t>(scene.phase)] = true;
+            prevElapsed = out.elapsed;
+            prevPhase = scene.phase;
+        } else if (started && finishFrame < 0) {
+            finishFrame = frame;
+        }
+    }
+    bool allPhases = true;
+    for (bool seen : phases) allPhases = allPhases && seen;
+    assertTest(allPhases, "Q14F27 2D conserva cuatro fases con atraso creciente");
+    assertTest(monotonic && noSkippedPhase,
+               "Q14F27 2D no retrocede ni salta fases al acelerar");
+    assertTest(finishFrame > 0 && finishFrame < 48,
+               "Q14F27 2D acelera clip EN CURSO antes del limite fijo de 48");
+
+    bool speedsKeepStages = true;
+    for (int speed : {1,2,4}) {
+        pb::Controller speedState;
+        std::array<bool,4> seen = {{false,false,false,false}};
+        int animationFrame = 0;
+        int lastPhase = -1;
+        for (int tick = 0; tick < 35; ++tick) {
+            const auto out = pb::update(speedState, events, tick < 4 ? 1 : 2,
+                                        animationFrame, "Local", "Visita", false, speed);
+            if (out.active && out.clip.minute == 1) {
+                const auto scene = seq::build(out.clip.type, out.clip.zone,
+                                              out.clip.away, false, out.elapsed);
+                if (!scene.active || (lastPhase >= 0 && scene.phase > lastPhase + 1))
+                    speedsKeepStages = false;
+                if (scene.active) seen[static_cast<std::size_t>(scene.phase)] = true;
+                lastPhase = scene.phase;
+            }
+            animationFrame += speed;
+        }
+        for (bool value : seen) speedsKeepStages = speedsKeepStages && value;
+    }
+    assertTest(speedsKeepStages, "Q14F27 2D cuatro fases observadas a 1x 2x 4x");
+
+    pb::Controller dedup;
+    bool wasActive = false;
+    int starts = 0;
+    for (int frame = 0; frame < 100; ++frame) {
+        const auto out = pb::update(dedup, events, 1, frame,
+                                    "Local", "Visita", false, 1);
+        if (out.active && !wasActive) ++starts;
+        wasActive = out.active;
+    }
+    assertTest(starts == 1, "Q14F27 2D no repite eventos del snapshot");
+
+    pb::Controller pause;
+    const auto first = pb::update(pause, events, 1, 0,
+                                  "Local", "Visita", false, 1);
+    const auto frozen = pb::update(pause, events, 1, 0,
+                                   "Local", "Visita", false, 1);
+    assertTest(first.active && frozen.active && first.elapsed == frozen.elapsed,
+               "Q14F27 2D progreso congelado cuando animationFrame no avanza");
+
+    pb::Controller half;
+    const std::vector<VisualActionQ14F27> halfEvents = {
+        {45,7,5,false}, {46,1,5,false}
+    };
+    const auto beforeHalf = pb::update(half, halfEvents, 45, 0,
+                                       "Local", "Visita", false, 1);
+    const auto inHalf = pb::update(half, halfEvents, 45, 1,
+                                   "Local", "Visita", true, 1);
+    const auto afterHalf = pb::update(half, halfEvents, 46, 2,
+                                      "Local", "Visita", false, 1);
+    assertTest(beforeHalf.active && !inHalf.active && afterHalf.active &&
+                   afterHalf.clip.minute == 46,
+               "Q14F27 2D limpia vestuarios y reanuda sin repetir primer tiempo");
+}
+
+// FOOTBALLITO_PREVENTIVE_TESTS_1454Q14F36
+void testPreventiveVisualPlaybackQ14F36() {
+    namespace pb = footballito_match_playback_1454q14d4;
+    namespace seq = footballito_match_sequence_1454q14d;
+    const std::vector<VisualActionQ14F27> one = {{1,1,5,false}};
+    pb::Controller normal;
+    const auto first = pb::update(normal, one, 1, 0, "Local", "Visita", false, 1);
+    assertTest(first.active && normal.activeLength <= 28 && normal.activeLength >= 12,
+               "Q14F36 2D anticipa el reloj sin atraso a 1x");
+    bool completedBeforeNextMinute = false;
+    for (int frame = 1; frame <= 33; ++frame) {
+        const auto out = pb::update(normal, one, frame < 33 ? 1 : 2, frame,
+                                    "Local", "Visita", false, 1);
+        if (frame < 33 && !out.active) completedBeforeNextMinute = true;
+    }
+    assertTest(completedBeforeNextMinute,
+               "Q14F36 2D clip normal termina antes del siguiente minuto estandar");
+
+    const std::vector<VisualActionQ14F27> burst = {
+        {1,1,1,false}, {1,1,2,false}, {1,1,3,false}, {1,1,4,false},
+        {1,1,5,false}, {1,1,6,false}, {1,1,7,false}, {1,1,8,false}
+    };
+    pb::Controller dense;
+    std::array<std::array<bool,4>,8> stages{};
+    std::vector<int> startOrder;
+    int previousZone = -1;
+    bool monotonic = true;
+    int priorElapsed = -1;
+    bool shortOnPressure = false;
+    for (int frame = 0; frame < 160; ++frame) {
+        const auto out = pb::update(dense, burst, 1, frame, "Local", "Visita", false, 1);
+        if (!out.active) continue;
+        const int zone = out.clip.zone;
+        if (zone < 1 || zone > 8) { monotonic = false; continue; }
+        if (zone != previousZone) {
+            startOrder.push_back(zone);
+            previousZone = zone;
+            priorElapsed = -1;
+        }
+        const auto scene = seq::build(out.clip.type, out.clip.zone,
+                                      out.clip.away, false, out.elapsed);
+        if (!scene.active || out.elapsed < priorElapsed || scene.phase < 0 || scene.phase > 3)
+            monotonic = false;
+        if (scene.active && scene.phase >= 0 && scene.phase < 4)
+            stages[static_cast<std::size_t>(zone-1)][static_cast<std::size_t>(scene.phase)] = true;
+        priorElapsed = out.elapsed;
+        if (frame == 0 && dense.activeLength <= 12) shortOnPressure = true;
+    }
+    bool allStages = true;
+    for (const auto& eventStages : stages)
+        for (bool presented : eventStages) allStages = allStages && presented;
+    assertTest(shortOnPressure && allStages && monotonic,
+               "Q14F36 2D cola densa conserva cuatro fases por incidencia");
+    bool sortedOnce = startOrder.size() == 8;
+    for (std::size_t i = 0; i < startOrder.size(); ++i)
+        sortedOnce = sortedOnce && startOrder[i] == static_cast<int>(i + 1);
+    assertTest(sortedOnce,
+               "Q14F36 2D cola densa conserva orden y no repite incidencias");
+
+    pb::Controller growing;
+    pb::update(growing, one, 1, 0, "Local", "Visita", false, 1);
+    int prior = 0;
+    for (int frame = 1; frame <= 4; ++frame) {
+        prior = pb::update(growing, one, 1, frame,
+                           "Local", "Visita", false, 1).elapsed;
+    }
+    const std::vector<VisualActionQ14F27> grown = {
+        {1,1,5,false}, {1,1,1,false}, {1,1,2,false},
+        {1,1,3,false}, {1,1,4,false}
+    };
+    const auto accelerated = pb::update(growing, grown, 1, 5,
+                                        "Local", "Visita", false, 1);
+    assertTest(accelerated.active && accelerated.elapsed > prior &&
+                   growing.activeLength <= 16,
+               "Q14F36 2D acelera escena activa al aumentar la cola");
+}
+
 void testShowMatchCenterPlayback() {
 
     Team home;
@@ -706,6 +886,8 @@ void runMatchCenterTests() {
     testLiveManagementEvents();
     testMatchCenterRendererOutput();
     testShowMatchCenterPlayback();
+    testAdaptiveVisualPlaybackQ14F27();
+    testPreventiveVisualPlaybackQ14F36();
     testInteractiveFinalSummaryOutput();
     testManagerDecisionInput();
     testFinalState();

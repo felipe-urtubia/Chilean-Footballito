@@ -25,7 +25,8 @@ void playPhaseSequences(Team& attacking,
                         double defensiveRisk,
                         MatchTimeline& timeline,
                         MatchStats& stats,
-                        std::vector<GoalContribution>& goals);
+                        std::vector<GoalContribution>& goals,
+                        bool calibrateInteractiveGoals = false);
 
 void registerDiscipline(Team& team,
                         std::vector<int>& activeXI,

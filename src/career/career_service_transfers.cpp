@@ -64,6 +64,9 @@ void CareerService::processIncomingOffers() {
     if (areRivalClubs(*bidder, *career.myTeam)) maxOffer = maxOffer * 112 / 100;
     maxOffer = max(maxOffer, static_cast<long long>(player.value * (100 + teamPrestigeScore(*bidder) / 10) / 100));
     long long offer = max(player.value * 9 / 10, maxOffer * 85 / 100);
+    // FOOTBALLITO_INCOMING_OFFER_BUDGET_1454Q14H89_PRECHECK
+    // No presentar una oferta que el comprador no pueda pagar.
+    if (offer <= 0 || bidder->budget < offer) return;
 
     emitUiMessage("");
     emitUiMessage("Oferta recibida por " + player.name + " desde " + bidder->name + ": $" + to_string(offer) +
@@ -81,6 +84,12 @@ void CareerService::processIncomingOffers() {
     }
 
     if (choice == 1) {
+        // FOOTBALLITO_INCOMING_OFFER_BUDGET_1454Q14H89_SETTLEMENT
+        // Revalidar tras el callback, antes de mover dinero o jugadores.
+        if (bidder->budget < offer) {
+            emitUiMessage("Oferta cancelada: presupuesto insuficiente del comprador.");
+            return;
+        }
         career.myTeam->budget += offer;
         bidder->budget = max(0LL, bidder->budget - offer);
         Player moved = player;
@@ -103,7 +112,8 @@ void CareerService::processIncomingOffers() {
     }
 
     if (choice == 2) {
-        if (counter <= maxOffer && bidder->budget >= counter) {
+        // FOOTBALLITO_INCOMING_OFFER_BUDGET_1454Q14H89_COUNTER
+        if (counter > offer && counter <= maxOffer && bidder->budget >= counter) {
             career.myTeam->budget += counter;
             bidder->budget = max(0LL, bidder->budget - counter);
             Player moved = player;

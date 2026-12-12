@@ -16,6 +16,7 @@ bool applyInMatchCpuAdjustment(Team& team,
                                int availablePlayers = 11,
                                int cautionedPlayers = 0,
                                int opponentAvailablePlayers = 11,
-                               int momentumScore = 0);
+                               int momentumScore = 0,
+                               bool facingHuman = false);
 
 }  // namespace team_ai

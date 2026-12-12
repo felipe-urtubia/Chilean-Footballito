@@ -97,18 +97,43 @@ void CareerService::simulateSeasonCupRound() {
         career_match_analysis::storeMatchAnalysis(career, *home, *away, result, true);
         career_week_matches::updateRivalMemoryForUserMatch(career, *home, *away, result);
 
-        Team* winner = home;
-        if (result.awayGoals > result.homeGoals) {
+        Team* winner = nullptr;
+
+        if (result.verdict == "Doble incomparecencia") {
+            emitUiMessage(
+                "Ambos equipos eliminados por incomparecencia: " +
+                home->name + " y " + away->name
+            );
+        } else if (result.awayGoals > result.homeGoals) {
             winner = away;
-        } else if (result.homeGoals == result.awayGoals) {
-            winner = (teamPenaltyStrength(*home) >= teamPenaltyStrength(*away)) ? home : away;
+        } else if (result.homeGoals > result.awayGoals) {
+            winner = home;
+        } else {
+            winner = (teamPenaltyStrength(*home) >=
+                      teamPenaltyStrength(*away)) ? home : away;
             emitUiMessage("Gana por penales: " + winner->name);
         }
-        nextRound.push_back(winner->name);
+
+        if (winner) {
+            nextRound.push_back(winner->name);
+        }
     }
 
     career.cupRemainingTeams = nextRound;
-    if (career.cupRemainingTeams.size() == 1) {
+
+    if (career.cupRemainingTeams.empty()) {
+        career.cupActive = false;
+        career.cupChampion.clear();
+
+        career.addNews(
+            "Copa de temporada: finalizada sin campeon "
+            "por doble incomparecencia."
+        );
+
+        emitUiMessage(
+            "Copa de temporada finalizada sin campeon."
+        );
+    } else if (career.cupRemainingTeams.size() == 1) {
         career.cupActive = false;
         career.cupChampion = career.cupRemainingTeams.front();
         career.addNews("Copa de temporada: " + career.cupChampion + " se consagra campeon.");

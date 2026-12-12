@@ -6,6 +6,12 @@
 
 namespace match_postprocess {
 
+MatchResult resolveInsufficientPlayers(
+    Team& home,
+    Team& away,
+    int homeAvailable,
+    int awayAvailable);
+
 void applySimulationOutcome(Team& home,
                             Team& away,
                             const match_engine::MatchSimulationData& simulation,

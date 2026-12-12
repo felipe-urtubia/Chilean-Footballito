@@ -244,6 +244,67 @@ void CareerService::updateWeeklyManagerReputation() {
 }
 
 void CareerService::handleWeeklyManagerStatus() {
+    // Un entrenador desempleado conserva su carrera
+    // y puede recibir nuevas oportunidades semanalmente.
+    if (!career_.myTeam) {
+        const int profileIndex = career_.activeHumanManagerIndex;
+
+        if (profileIndex < 0 ||
+            profileIndex >= static_cast<int>(career_.humanManagers.size()) ||
+            !career_.humanManagers[
+                static_cast<size_t>(profileIndex)
+            ].teamName.empty() ||
+            career_.getActiveTeamCount() == 0 ||
+            career_.schedule.empty()) {
+            return;
+        }
+
+        const vector<Team*> jobs = ::buildJobMarket(career_, false);
+
+        if (jobs.empty()) {
+            emitUiMessage(
+                "[Empleo] Esta semana no hay clubes compatibles con tu reputacion."
+            );
+            return;
+        }
+
+        const ManagerJobSelectionCallback callback =
+            managerJobSelectionCallback();
+
+        // Sin una interfaz de decision, no se acepta
+        // automaticamente ningun puesto de trabajo.
+        if (!callback) {
+            return;
+        }
+
+        emitUiMessage(
+            "[Empleo] Nuevas oportunidades para el entrenador sin club."
+        );
+
+        const int selected = callback(career_, jobs);
+
+        if (selected >= 0 &&
+            selected < static_cast<int>(jobs.size()) &&
+            jobs[static_cast<size_t>(selected)]) {
+
+            ::takeManagerJob(
+                career_,
+                jobs[static_cast<size_t>(selected)],
+                "Nuevo empleo tras periodo sin club."
+            );
+
+            emitUiMessage(
+                "[Empleo] Contratacion confirmada: " +
+                career_.myTeam->name
+            );
+        } else {
+            emitUiMessage(
+                "[Empleo] Ofertas rechazadas. La carrera continua sin club."
+            );
+        }
+
+        return;
+    }
     Career& career = career_;
     if (!career.myTeam) return;
     if (career.boardConfidence >= 20 && career.boardWarningWeeks < 6) return;
@@ -258,21 +319,31 @@ void CareerService::handleWeeklyManagerStatus() {
             if (&team != career.myTeam) jobs.push_back(&team);
         }
     }
-    if (jobs.empty()) return;
+    int selected = -1;
 
-    emitUiMessage("Debes elegir nuevo club:");
-    for (size_t i = 0; i < jobs.size(); ++i) {
-        emitUiMessage(to_string(i + 1) + ". " + jobs[i]->name + " (" + divisionDisplay(jobs[i]->division) + ")");
-    }
+    if (!jobs.empty()) {
+        emitUiMessage("Ofertas de trabajo disponibles:");
+        for (size_t i = 0; i < jobs.size(); ++i) {
+            emitUiMessage(to_string(i + 1) + ". " + jobs[i]->name + " (" + divisionDisplay(jobs[i]->division) + ")");
+        }
 
-    int choice = 1;
-    if (managerJobSelectionCallback()) {
-        int selected = managerJobSelectionCallback()(career, jobs);
-        if (selected >= 0 && selected < static_cast<int>(jobs.size())) {
-            choice = selected + 1;
+        if (ManagerJobSelectionCallback callback = managerJobSelectionCallback()) {
+            selected = callback(career, jobs);
         }
     }
-    takeManagerJob(career, jobs[static_cast<size_t>(choice - 1)], "Llega tras un despido reciente.");
+
+    if (selected >= 0 &&
+        selected < static_cast<int>(jobs.size()) &&
+        jobs[static_cast<size_t>(selected)]) {
+        takeManagerJob(career, jobs[static_cast<size_t>(selected)],
+                       "Llega tras un despido reciente.");
+        return;
+    }
+
+    career.myTeam = nullptr;
+    career.syncActiveHumanManager();
+    career.addNews(career.managerName + " permanece sin club tras su despido.");
+    emitUiMessage("[Empleo] No se acepto ninguna oferta. El entrenador queda sin club.");
 }
 
 void CareerService::generateWeeklyManagerCareerEvents() {

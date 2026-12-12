@@ -1,3 +1,7 @@
+#include "competition/competition.h"
+#include <fstream>
+#include <map>
+#include "utils/utils.h"
 #include "career/match_analysis_store.h"
 
 #include "career/match_center_service.h"
@@ -32,6 +36,144 @@ void appendSection(ostringstream& out,
 
 }  // namespace
 
+namespace {
+
+// FOOTBALLITO_WORLD_CAPTURE_1420
+std::vector<std::string> footballitoWorldCsv1420(
+    const std::string& line
+) {
+    std::vector<std::string> fields;
+    std::string current;
+    bool quoted = false;
+
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char ch = line[i];
+
+        if (ch == '"') {
+            if (quoted && i + 1 < line.size() &&
+                line[i + 1] == '"') {
+                current.push_back('"');
+                ++i;
+            } else {
+                quoted = !quoted;
+            }
+        } else if (ch == ',' && !quoted) {
+            fields.push_back(current);
+            current.clear();
+        } else {
+            current.push_back(ch);
+        }
+    }
+
+    fields.push_back(current);
+    return fields;
+}
+
+std::string footballitoWorldStadium1420(
+    const std::string& divisionId,
+    const std::string& homeClub
+) {
+    static const std::map<std::string, std::string> stadiums = [] {
+        std::map<std::string, std::string> result;
+
+        std::ifstream file(resolveProjectPath(
+            "data/configs/stadium_registry.csv"
+        ));
+
+        std::string line;
+        if (!std::getline(file, line)) return result;
+
+        while (std::getline(file, line)) {
+            const auto fields = footballitoWorldCsv1420(line);
+
+            if (fields.size() < 5 ||
+                fields[2].empty() || fields[4].empty()) {
+                continue;
+            }
+
+            result.emplace(
+                fields[0] + "|" + fields[2],
+                fields[4]
+            );
+        }
+
+        return result;
+    }();
+
+    const auto exact = stadiums.find(
+        divisionId + "|" + homeClub
+    );
+
+    if (exact != stadiums.end()) {
+        return exact->second;
+    }
+
+    for (const auto& entry : stadiums) {
+        const size_t separator = entry.first.find('|');
+
+        if (separator != std::string::npos &&
+            entry.first.substr(separator + 1) == homeClub) {
+            return entry.second;
+        }
+    }
+
+    return "No registrado";
+}
+
+} // namespace
+static std::string footballitoWorldGroup1423(
+    Career& career,
+    const Team& home,
+    const Team& away,
+    bool cupMatch
+) {
+    // FOOTBALLITO_GROUP_HISTORY_1423
+    if (cupMatch) {
+        return "";
+    }
+
+    const auto teams = career.getDivisionTeams(home.division);
+    const int count = static_cast<int>(teams.size());
+
+    if (!competitionUsesGroupStage(home.division, count)) {
+        return "";
+    }
+
+    const int split =
+        getCompetitionConfig(home.division).groups.groupSize;
+
+    if (split <= 0 || split >= count) {
+        return "";
+    }
+
+    int homeIndex = -1;
+    int awayIndex = -1;
+
+    for (int i = 0; i < count; ++i) {
+        if (teams[static_cast<size_t>(i)] == &home) {
+            homeIndex = i;
+        }
+
+        if (teams[static_cast<size_t>(i)] == &away) {
+            awayIndex = i;
+        }
+    }
+
+    if (homeIndex < 0 || awayIndex < 0) {
+        return "";
+    }
+
+    if (homeIndex < split && awayIndex < split) {
+        return "Grupo Norte";
+    }
+
+    if (homeIndex >= split && awayIndex >= split) {
+        return "Grupo Sur";
+    }
+
+    // No etiquetar erroneamente un cruce entre grupos.
+    return "Intergrupo";
+}
 namespace career_match_analysis {
 
 void storeMatchAnalysis(Career& career,
@@ -39,6 +181,69 @@ void storeMatchAnalysis(Career& career,
                         const Team& away,
                         const MatchResult& result,
                         bool cupMatch) {
+    // FOOTBALLITO_WORLD_CAPTURE_1420
+    WorldMatchRecord world{};
+    world.season = career.currentSeason;
+    world.week = career.currentWeek;
+    world.round = cupMatch
+        ? career.cupRound
+        : career.currentWeek;
+
+    world.playedDate =
+        std::to_string(career.currentDate.day) + "/" +
+        std::to_string(career.currentDate.month) + "/" +
+        std::to_string(career.currentDate.year);
+
+    world.divisionId = home.division;
+    world.groupLabel = footballitoWorldGroup1423(career, home, away, cupMatch);
+    world.competition = cupMatch ? "Copa" : "Liga";
+    world.homeTeam = home.name;
+    world.awayTeam = away.name;
+    world.homeGoals = result.homeGoals;
+    world.awayGoals = result.awayGoals;
+    world.neutralVenue = cupMatch;
+    world.verdict = result.verdict;
+
+    // FOOTBALLITO_WORLD_REPORT_1434
+    // Guardar estadisticas reales antes de salir
+    // por la condicion de equipo no dirigido.
+    world.hasDetailedReport = true;
+    world.homeShots = result.homeShots;
+    world.awayShots = result.awayShots;
+    world.homePossession = result.homePossession;
+    world.awayPossession = result.awayPossession;
+    world.homeCorners = result.homeCorners;
+    world.awayCorners = result.awayCorners;
+    world.homeSubstitutions = result.homeSubstitutions;
+    world.awaySubstitutions = result.awaySubstitutions;
+
+    // FOOTBALLITO_WORLD_CAPTURE_1454N2
+    // Capturar valores reales, sin recalcular partidos.
+    world.hasAdvancedStatistics = true;
+    world.homeShotsOnTarget = result.stats.homeShotsOnTarget;
+    world.awayShotsOnTarget = result.stats.awayShotsOnTarget;
+    world.homeExpectedGoalsTenths = static_cast<int>(
+        (result.stats.homeExpectedGoals < 0.0
+             ? 0.0 : result.stats.homeExpectedGoals) * 10.0 + 0.5
+    );
+    world.awayExpectedGoalsTenths = static_cast<int>(
+        (result.stats.awayExpectedGoals < 0.0
+             ? 0.0 : result.stats.awayExpectedGoals) * 10.0 + 0.5
+    );
+
+    world.weather = result.weather;
+    world.playerOfMatch = result.report.playerOfTheMatch;
+    world.events = result.events;
+    world.reportLines = result.reportLines;
+
+    world.stadiumName = world.neutralVenue
+        ? "Sede neutral no registrada"
+        : footballitoWorldStadium1420(
+              world.divisionId, home.name
+          );
+
+    career.worldMatchHistory.push_back(world);
+
     if (!career.myTeam) return;
     const bool myHome = (&home == career.myTeam);
     const bool myAway = (&away == career.myTeam);
@@ -57,6 +262,33 @@ void storeMatchAnalysis(Career& career,
     const string opponent = myHome ? away.name : home.name;
     const Team& myTeam = myHome ? home : away;
     const Team& oppTeam = myHome ? away : home;
+
+    if (result.weather == "No disputado") {
+        career.lastMatchAnalysis =
+            string(cupMatch ? "Copa" : "Liga") + ": " +
+            career.myTeam->name + " " +
+            to_string(myGoals) + "-" +
+            to_string(oppGoals) + " " +
+            opponent +
+            " | Resultado administrativo: " +
+            result.verdict;
+
+        if (!result.report.explanation.likelyReason.empty()) {
+            career.lastMatchAnalysis +=
+                " | Motivo: " +
+                result.report.explanation.likelyReason;
+        }
+
+        career.lastMatchReportLines = result.reportLines;
+        career.lastMatchEvents = result.events;
+        career.lastMatchPlayerOfTheMatch.clear();
+
+        match_center_service::captureLastMatchCenter(
+            career, home, away, result, cupMatch
+        );
+
+        return;
+    }
 
     string verdict = (myGoals > oppGoals) ? "Partido controlado"
                      : (myGoals < oppGoals) ? "Derrota con ajustes pendientes"

@@ -402,12 +402,26 @@ GuiPageModel buildDashboardModel(AppState& state) {
     const auto storyLines = manager_advice::buildCareerStorylines(state.career, 3);
     const auto weeklyFocus = weekly_focus_service::buildWeeklyFocusSnapshot(state.career, 3, 4, 3);
     const auto weeklyDecisionOptions = buildWeeklyDecisionOptions(state.career);
-    model.title = pageTitleFor(state.currentPage);
+    const Career& career = state.career;
+    const int profileIndex = career.activeHumanManagerIndex;
+    const bool unemployedCareer =
+        !career.myTeam &&
+        profileIndex >= 0 &&
+        profileIndex < static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[static_cast<size_t>(profileIndex)].teamName.empty() &&
+        career.getActiveTeamCount() > 0 &&
+        !career.schedule.empty();
+
+    model.title = unemployedCareer && state.currentPage == GuiPage::Dashboard
+        ? "Situacion laboral"
+        : pageTitleFor(state.currentPage);
     model.breadcrumb = breadcrumbFor(state.currentPage);
     model.metrics = buildMetrics(state, alerts);
-    model.infoLine = (state.currentPage == GuiPage::NewCareer || !state.career.myTeam)
-        ? state.gameSetup.inlineMessage
-        : weeklyFocus.headline;
+    model.infoLine = unemployedCareer && state.currentPage == GuiPage::Dashboard
+        ? "Entrenador sin club. Consulta Directiva para ver posibles destinos."
+        : (state.currentPage == GuiPage::NewCareer || !career.myTeam)
+            ? state.gameSetup.inlineMessage
+            : weeklyFocus.headline;
     model.summary.title = "UpcomingMatchWidget";
     model.primary = buildLeagueTableModel(state.career, "Grupo actual");
     model.secondary = buildTeamStatusModel(state.career);
@@ -415,6 +429,65 @@ GuiPageModel buildDashboardModel(AppState& state) {
     model.detail.title = "LastResultPanel";
     model.feed.title = "NewsFeedPanel";
     model.feed.lines = state.currentFilter == "Alertas" ? alerts : buildFeedLines(state.career, state.currentFilter == "Todo" ? "" : state.currentFilter);
+
+    // A career without a managed club is not a new career.
+    // Show the manager's professional status instead of setup instructions.
+    if (state.currentPage == GuiPage::Dashboard &&
+        !state.career.myTeam) {
+
+        const Career& career = state.career;
+        const int profileIndex = career.activeHumanManagerIndex;
+
+        const bool unemployed =
+            profileIndex >= 0 &&
+            profileIndex < static_cast<int>(career.humanManagers.size()) &&
+            career.humanManagers[
+                static_cast<size_t>(profileIndex)
+            ].teamName.empty() &&
+            career.getActiveTeamCount() > 0 &&
+            !career.schedule.empty();
+
+        if (unemployed) {
+            model.infoLine =
+                "Carrera activa | Entrenador sin club";
+
+            model.summary.title = "Situacion profesional";
+
+            model.summary.content =
+                "ENTRENADOR DESEMPLEADO\r\n\r\n"
+                "Tu carrera continua activa.\r\n"
+                "Actualmente no diriges ningun club.\r\n\r\n"
+                "Entrenador: " +
+                (career.managerName.empty()
+                    ? std::string("Sin nombre")
+                    : career.managerName) +
+                "\r\nTemporada: " +
+                std::to_string(career.currentSeason) +
+                "\r\nSemana: " +
+                std::to_string(career.currentWeek) +
+                "\r\nReputacion: " +
+                std::to_string(career.managerReputation) +
+                "/100\r\n\r\n"
+                "Puedes guardar tu progreso y continuar "
+                "esta misma carrera.";
+
+            model.detail.title = "Busqueda de empleo";
+
+            model.detail.content =
+                "Actualmente estas buscando equipo.\r\n\r\n"
+                "Consulta la seccion Directiva para "
+                "conocer posibles destinos laborales.\r\n\r\n"
+                "Las oportunidades no se aceptan "
+                "automaticamente.\r\n\r\n"
+                "Al avanzar semanas podras recibir "
+                "nuevas propuestas, elegir un club "
+                "o rechazarlas todas.";
+
+            model.feed.title = "Noticias de carrera";
+
+            return model;
+        }
+    }
 
     if (state.currentPage == GuiPage::NewCareer || !state.career.myTeam) {
         const Team* setupTeam = nullptr;
@@ -684,13 +757,55 @@ GuiPageModel buildDashboardModel(AppState& state) {
 
     const auto analyticsLines = analytics_service::buildTeamAnalyticsLines(state.career, team);
     std::ostringstream detail;
+    // FOOTBALLITO_LAST_MATCH_PANEL_1405
+    const MatchCenterSnapshot& recentMatch = state.career.lastMatchCenter;
+
+    if (!recentMatch.opponentName.empty()) {
+        detail << "RESULTADO DEL ULTIMO PARTIDO\r\n";
+
+        detail << team.name << "  "
+               << recentMatch.myGoals << " - "
+               << recentMatch.oppGoals << "  "
+               << recentMatch.opponentName << "\r\n";
+
+        detail << recentMatch.competitionLabel
+               << " | " << recentMatch.venueLabel << "\r\n\r\n";
+
+        detail << "Tiros: "
+               << recentMatch.myShots << " - "
+               << recentMatch.oppShots << " | Al arco: "
+               << recentMatch.myShotsOnTarget << " - "
+               << recentMatch.oppShotsOnTarget << "\r\n";
+
+        detail << "Posesion: "
+               << recentMatch.myPossession << "% - "
+               << recentMatch.oppPossession << "%"
+               << " | Corners: "
+               << recentMatch.myCorners << " - "
+               << recentMatch.oppCorners << "\r\n";
+
+        if (!state.career.lastMatchPlayerOfTheMatch.empty()) {
+            detail << "Figura: "
+                   << state.career.lastMatchPlayerOfTheMatch
+                   << "\r\n";
+        }
+
+        detail << "\r\nVer resumen completo >"
+               << " (pulsa el encabezado del panel)\r\n\r\n";
+    } else {
+        detail << "ULTIMO PARTIDO\r\n";
+        detail << "Todavia no hay encuentros disputados.\r\n\r\n";
+    }
+
+    // FOOTBALLITO_DASHBOARD_POST_WEEK_1448
     if (!postWeekDigest.empty()) {
         detail << "Cierre post-semana\r\n";
-        for (const auto& line : postWeekDigest) detail << "- " << line << "\r\n";
+        for (const auto& line : postWeekDigest) {
+            detail << "- " << line << "\r\n";
+        }
         detail << "\r\n";
     }
-    detail << "Ultimo resultado\r\n";
-    detail << lastMatchPanelText(state.career, 6, 6) << "\r\n\r\n";
+
     detail << "Impacto inmediato\r\n";
     detail << "Confianza " << state.career.boardConfidence << "/100"
            << " | Progreso " << state.career.boardMonthlyProgress << "/" << state.career.boardMonthlyTarget << "\r\n";

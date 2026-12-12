@@ -35,7 +35,9 @@ int bestBenchReplacement(const Team& team,
                          int minute,
                          int goalsFor,
                          int goalsAgainst,
-                         int opponentAvailablePlayers);
+                         int opponentAvailablePlayers,
+                         const std::vector<int>* matchBench = nullptr,
+                         const std::vector<int>* participants = nullptr);
 
 void pushTacticalEvent(std::vector<std::string>* events, int minute, const std::string& text);
 void applyMatchFatigue(Team& team, const std::vector<int>& xi, const std::string& tactics);

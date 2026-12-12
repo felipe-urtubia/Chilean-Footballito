@@ -283,7 +283,7 @@ function(fm_configure_target target_name)
     )
 
     if(WIN32)
-        target_link_libraries(${target_name} PRIVATE comctl32 gdi32 winmm)
+        target_link_libraries(${target_name} PRIVATE comctl32 gdi32 winmm shell32 ole32 uuid gdiplus)
     endif()
 
     if(MSVC)
@@ -333,5 +333,17 @@ if(BUILD_TESTING)
     add_test(NAME FootballManagerTests COMMAND FootballManagerTests)
     set_tests_properties(FootballManagerTests PROPERTIES
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+endif()
+
+
+# Chilean Footballito - icono oficial de Windows
+if(WIN32)
+    enable_language(RC)
+    target_sources(FootballManager PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/Chilean_Footballito.rc"
+    )
+    target_include_directories(FootballManager PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
     )
 endif()

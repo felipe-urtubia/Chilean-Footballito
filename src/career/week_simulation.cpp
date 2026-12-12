@@ -436,7 +436,22 @@ void simulateMatchesPhase(Career& career,
                           const unordered_map<TeamId, int>& pointsBefore,
                           int& myTeamPointsDelta,
                           bool& cupWeek) {
-    CareerService(career).simulateWeekMatches(matches, pointsBefore, myTeamPointsDelta);
+    if (career.leagueMatchesPlayedThisWeek) {
+        // Los partidos se disputaron previamente.
+        // Conservar los puntos sin repetir encuentros.
+        myTeamPointsDelta =
+            career.leaguePointsDeltaThisWeek;
+    } else {
+        CareerService(career).simulateWeekMatches(
+            matches,
+            pointsBefore,
+            myTeamPointsDelta
+        );
+
+        career.leagueMatchesPlayedThisWeek = true;
+        career.leaguePointsDeltaThisWeek =
+            myTeamPointsDelta;
+    }
     maybeInvokeIdle();
 
     for (const auto& division : career.divisions) {
@@ -532,6 +547,12 @@ void generateNewsPhase(Career& career, const vector<pair<int, int>>& matches, in
 void advanceCalendarPhase(Career& career) {
     CareerService(career).handleWeeklyManagerStatus();
     career.currentWeek++;
+
+    // La nueva jornada todavia no tiene
+    // partidos disputados.
+    career.leagueMatchesPlayedThisWeek = false;
+    career.leaguePointsDeltaThisWeek = 0;
+
     checkAchievements(career);
     career.syncActiveHumanManager();
 

@@ -303,7 +303,40 @@ CareerReport buildBoardReport(const Career& career) {
     CareerReport report;
     report.title = "Directiva";
     if (!career.myTeam) {
-        addFact(report, "Estado", "No hay carrera activa.");
+        const int index = career.activeHumanManagerIndex;
+        const bool unemployed =
+            index >= 0 &&
+            index < static_cast<int>(career.humanManagers.size()) &&
+            career.humanManagers[static_cast<size_t>(index)].teamName.empty() &&
+            career.getActiveTeamCount() > 0 &&
+            !career.schedule.empty();
+
+        if (!unemployed) {
+            addFact(report, "Estado", "No hay carrera activa.");
+            return report;
+        }
+
+        addFact(report, "Estado", "Entrenador sin club.");
+        addFact(report, "Entrenador",
+                career.managerName.empty() ? "Manager" : career.managerName);
+        addFact(report, "Reputacion",
+                to_string(career.managerReputation) + "/100");
+        addFact(report, "Temporada",
+                to_string(career.currentSeason));
+        addFact(report, "Semana",
+                to_string(career.currentWeek));
+
+        const vector<Team*> candidates = buildJobMarket(career);
+        addFact(report, "Destinos posibles",
+                to_string(candidates.size()) + " (no son ofertas confirmadas)");
+
+        for (size_t i = 0; i < candidates.size() && i < 5; ++i) {
+            if (candidates[i]) {
+                addFact(report, "Club candidato " + to_string(i + 1),
+                        candidates[i]->name);
+            }
+        }
+
         return report;
     }
 
@@ -479,7 +512,7 @@ CareerReport buildClubReport(const Career& career) {
 CareerReport buildMatchCenterReport(const Career& career) {
     CareerReport report;
     report.title = "Match Center";
-    MatchCenterView center = match_center_service::buildLastMatchCenter(career, 5, 8);
+    MatchCenterView center = match_center_service::buildLastMatchCenter(career, 1024, 4096);
     if (!center.available) {
         addFact(report, "Estado", "No hay ultimo partido almacenado.");
         return report;

@@ -1,6 +1,7 @@
 #include "ai/ai_match_manager.h"
 
 #include "ai/team_ai.h"
+#include "career/career_runtime.h"
 #include "simulation/fatigue_engine.h"
 #include "simulation/match_engine_internal.h"
 #include "utils/utils.h"
@@ -212,7 +213,8 @@ bool applyBenchSubstitution(Team& team,
                             int goalsFor,
                             int goalsAgainst,
                             int opponentAvailablePlayers,
-                            MatchTimeline& timeline) {
+                            MatchTimeline& timeline,
+                             const vector<int>* matchBench) {
     const bool emergency = hasInjuredActivePlayer(team, xi);
 
     if (xi.empty() ||
@@ -260,7 +262,9 @@ bool applyBenchSubstitution(Team& team,
         minute,
         goalsFor,
         goalsAgainst,
-        opponentAvailablePlayers);
+        opponentAvailablePlayers,
+        matchBench,
+        matchBench ? &participants : nullptr);
 
     if (playerIn < 0) return false;
 
@@ -335,7 +339,9 @@ bool applyInMatchManagement(Team& team,
                             int goalsAgainst,
                             int opponentAvailablePlayers,
                             int momentumScore,
-                            MatchTimeline& timeline) {
+                            MatchTimeline& timeline,
+                            const vector<int>* matchBench,
+                            bool facingHuman) {
     bool changed = false;
     vector<string> notes;
 
@@ -349,7 +355,8 @@ bool applyInMatchManagement(Team& team,
             static_cast<int>(xi.size()),
             static_cast<int>(cautionedPlayers.size()),
             opponentAvailablePlayers,
-            momentumScore)) {
+            momentumScore,
+            facingHuman)) {
         changed = true;
 
         for (const string& note : notes) {
@@ -364,15 +371,58 @@ bool applyInMatchManagement(Team& team,
 
     int substitutionsUsed = countTeamSubstitutions(timeline, team.name);
 
+    // La dificultad solo modifica a la IA que enfrenta al usuario.
+    // Los partidos CPU-CPU mantienen los valores originales.
+    int firstPlannedMinute = FIRST_PLANNED_SUBSTITUTION_MINUTE;
+    int plannedNeedAdjustment = 0;
+    int lateNeedAdjustment = 0;
+
+    if (facingHuman) {
+        switch (currentCareerRuntimeContext().difficulty) {
+            case GameDifficulty::Accessible:
+                firstPlannedMinute = 65;
+                plannedNeedAdjustment = 4;
+                lateNeedAdjustment = 3;
+                break;
+
+            case GameDifficulty::Normal:
+                break;
+
+            case GameDifficulty::Challenging:
+                firstPlannedMinute =
+                    goalsFor < goalsAgainst ? 50 : 53;
+                plannedNeedAdjustment = -3;
+                lateNeedAdjustment = -2;
+                break;
+
+            case GameDifficulty::Realistic: {
+                const int averageFitness =
+                    averageActiveFitness(team, xi);
+
+                if (averageFitness < 64) {
+                    firstPlannedMinute = 52;
+                    plannedNeedAdjustment = -2;
+                    lateNeedAdjustment = -2;
+                } else if (averageFitness >= 72 &&
+                           goalsFor > goalsAgainst) {
+                    firstPlannedMinute = 58;
+                    plannedNeedAdjustment = 2;
+                    lateNeedAdjustment = 1;
+                }
+                break;
+            }
+        }
+    }
+
     const int plannedThreshold = contextualSubstitutionThreshold(
-        DEFAULT_SUBSTITUTION_NEED,
+        max(1, DEFAULT_SUBSTITUTION_NEED + plannedNeedAdjustment),
         minute,
         goalsFor,
         goalsAgainst,
         substitutionsUsed);
 
     const int lateThreshold = contextualSubstitutionThreshold(
-        LATE_SUBSTITUTION_NEED,
+        max(1, LATE_SUBSTITUTION_NEED + lateNeedAdjustment),
         minute,
         goalsFor,
         goalsAgainst,
@@ -399,7 +449,8 @@ bool applyInMatchManagement(Team& team,
             goalsFor,
             goalsAgainst,
             opponentAvailablePlayers,
-            timeline)) {
+            timeline,
+            matchBench)) {
         changed = true;
         substitutionsUsed++;
     }
@@ -407,7 +458,7 @@ bool applyInMatchManagement(Team& team,
     // Primer cambio planificado: cansancio, tarjeta o riesgo físico.
     if (substitutionsUsed < MAX_SUBSTITUTIONS &&
         !reserveEmergencySub &&
-        minute >= FIRST_PLANNED_SUBSTITUTION_MINUTE &&
+        minute >= firstPlannedMinute &&
         applyBenchSubstitution(
             team,
             xi,
@@ -418,7 +469,8 @@ bool applyInMatchManagement(Team& team,
             goalsFor,
             goalsAgainst,
             opponentAvailablePlayers,
-            timeline)) {
+            timeline,
+            matchBench)) {
         changed = true;
         substitutionsUsed++;
     }
@@ -440,7 +492,8 @@ bool applyInMatchManagement(Team& team,
             goalsFor,
             goalsAgainst,
             opponentAvailablePlayers,
-            timeline)) {
+            timeline,
+            matchBench)) {
         changed = true;
     }
 

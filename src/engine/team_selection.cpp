@@ -140,7 +140,7 @@ vector<int> Team::getStartingXIIndices() const {
     if (xi.size() < 11) {
         vector<int> candidates;
         for (size_t i = 0; i < players.size(); ++i) {
-            if (!used[i] && players[i].matchesSuspended <= 0) candidates.push_back(static_cast<int>(i));
+            if (!used[i] && !players[i].injured && players[i].matchesSuspended <= 0) candidates.push_back(static_cast<int>(i));
         }
         sort(candidates.begin(), candidates.end(), [&](int a, int b) {
             int aScore = selectionScore(*this, a);

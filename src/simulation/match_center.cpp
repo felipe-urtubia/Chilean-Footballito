@@ -338,6 +338,18 @@ void showInteractiveFinalSummary(
               << result.homeGoals << " - "
               << result.awayGoals << " "
               << away.name << "\n";
+    if (result.weather == "No disputado") {
+        std::cout << "Resultado administrativo: "
+                  << result.verdict << "\n";
+
+        for (const auto& warning : result.warnings) {
+            std::cout << "- " << warning << "\n";
+        }
+
+        std::cout << "\n";
+        return;
+    }
+
     std::cout << "Tiros: "
               << result.homeShots << " - "
               << result.awayShots << "\n";

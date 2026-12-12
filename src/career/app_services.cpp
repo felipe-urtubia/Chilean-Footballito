@@ -63,7 +63,15 @@ ServiceResult changeYouthRegionService(Career& career, const string& region) {
 }
 
 ServiceResult takeManagerJobService(Career& career, const string& teamName, const string& reason) {
-    if (!career.myTeam) return failure("No hay una carrera activa.");
+    if (!career.myTeam) {
+        const int index = career.activeHumanManagerIndex;
+        if (career.allTeams.empty() ||
+            index < 0 ||
+            index >= static_cast<int>(career.humanManagers.size()) ||
+            !career.humanManagers[static_cast<size_t>(index)].teamName.empty()) {
+            return failure("No hay una carrera activa.");
+        }
+    }
     Team* team = career.findTeamByName(teamName);
     if (!team) return failure("No se encontro el club seleccionado.");
     if (team == career.myTeam) return failure("Ya diriges ese club.");

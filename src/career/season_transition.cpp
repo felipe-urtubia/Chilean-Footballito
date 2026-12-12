@@ -50,16 +50,17 @@ void recordSeasonHistory(Career& career,
                          const vector<Team*>& promoted,
                          const vector<Team*>& relegated,
                          const string& note) {
-    if (!career.myTeam) return;
     SeasonHistoryEntry entry;
     entry.season = career.currentSeason;
     entry.division = career.activeDivision;
-    entry.club = career.myTeam->name;
-    entry.finish = career.currentCompetitiveRank();
+    entry.club = career.myTeam ? career.myTeam->name : "Sin club";
+    entry.finish = career.myTeam ? career.currentCompetitiveRank() : 0;
     entry.champion = champion;
     entry.promoted = joinTeamNames(promoted);
     entry.relegated = joinTeamNames(relegated);
-    entry.note = note;
+    entry.note = career.myTeam || note.empty()
+                     ? note
+                     : note + " | Entrenador sin club";
     career.history.push_back(entry);
     if (career.history.size() > 30) {
         career.history.erase(career.history.begin(),
@@ -75,14 +76,16 @@ void recordSeasonHistory(Career& career,
             note.empty() ? "Campeon de temporada" : note
         });
     }
-    career.historicalRecords.push_back({
-        "Tabla historica " + divisionDisplay(career.activeDivision) + " T" + to_string(career.currentSeason),
-        career.myTeam->name,
-        career.myTeam->name,
-        career.currentSeason,
-        entry.finish,
-        "Puesto final del club controlado"
-    });
+    if (career.myTeam) {
+        career.historicalRecords.push_back({
+            "Tabla historica " + divisionDisplay(career.activeDivision) + " T" + to_string(career.currentSeason),
+            career.myTeam->name,
+            career.myTeam->name,
+            career.currentSeason,
+            entry.finish,
+            "Puesto final del club controlado"
+        });
+    }
     if (career.historicalRecords.size() > 60) {
         career.historicalRecords.erase(career.historicalRecords.begin(),
                                        career.historicalRecords.begin() +
@@ -425,7 +428,9 @@ TerceraBSeasonOutcome inferTerceraBSeasonFromStandings(Career& career, SeasonTra
 
     LeagueTable northTable = buildRankedTable(north, competitionGroupTitle("tercera division b", true), "tercera division b");
     LeagueTable southTable = buildRankedTable(south, competitionGroupTitle("tercera division b", false), "tercera division b");
-    return resolveTerceraBSeason(northTable.teams, southTable.teams, true, summary);
+    // FOOTBALLITO_TERCERA_B_WINNERS_1451H
+    // False: avanzan los ganadores de los cruces, no los perdedores.
+    return resolveTerceraBSeason(northTable.teams, southTable.teams, false, summary);
 }
 
 TerceraARelegationOutcome getInactiveTerceraARelegationByStandings(Career& career) {
@@ -639,55 +644,33 @@ SegundaSeasonOutcome resolveSegundaSeason(Career& career,
     return out;
 }
 
+SegundaSeasonOutcome resolveSegundaSingleTable1427D(Career& career) {
+    // FOOTBALLITO_SEGUNDA_UNICA_1427D
+    SegundaSeasonOutcome outcome;
+
+    const vector<Team*> ranked =
+        rankedDivisionTeams(career, "segunda division");
+
+    if (ranked.empty()) {
+        return outcome;
+    }
+
+    outcome.champion = ranked.front();
+
+    const size_t relegatedCount =
+        ranked.size() > 2 ? 2 : ranked.size() - 1;
+
+    for (size_t i = 0; i < relegatedCount; ++i) {
+        outcome.relegated.push_back(
+            ranked[ranked.size() - 1 - i]
+        );
+    }
+
+    return outcome;
+}
+
 SegundaSeasonOutcome inferSegundaSeasonFromStandings(Career& career) {
-    vector<Team*> teams =
-        career.getDivisionTeams("segunda division");
-
-    vector<Team*> northTeams;
-    vector<Team*> southTeams;
-
-    int groupSize =
-        getCompetitionConfig(
-            "segunda division").groups.groupSize;
-
-    if (groupSize <= 0) {
-        groupSize =
-            max(
-                1,
-                static_cast<int>(teams.size()) / 2);
-    }
-
-    for (size_t i = 0; i < teams.size(); ++i) {
-        if (static_cast<int>(i) < groupSize) {
-            northTeams.push_back(teams[i]);
-        } else {
-            southTeams.push_back(teams[i]);
-        }
-    }
-
-    LeagueTable north =
-        buildRankedTable(
-            northTeams,
-            competitionGroupTitle(
-                "segunda division",
-                true),
-            "segunda division");
-
-    LeagueTable south =
-        buildRankedTable(
-            southTeams,
-            competitionGroupTitle(
-                "segunda division",
-                false),
-            "segunda division");
-
-    SeasonTransitionSummary ignoredSummary;
-
-    return resolveSegundaSeason(
-        career,
-        north,
-        south,
-        ignoredSummary);
+    return resolveSegundaSingleTable1427D(career);
 }
 Team* liguillaAscensoPrimeraB(const vector<Team*>& table, SeasonTransitionSummary& summary) {
     if (table.size() < 2) return table.empty() ? nullptr : table.front();
@@ -851,28 +834,15 @@ SeasonTransitionSummary endSeasonSegundaDivision(Career& career) {
         higherPrimeraBOutcome = resolvePrimeraBSeason(higherTable, summary);
     }
 
-    if (career.groupNorthIdx.empty() || career.groupSouthIdx.empty()) {
-        career.buildSegundaGroups();
-    }
-
-    LeagueTable north =
-        buildCompetitionGroupTable(career, true);
-
-    LeagueTable south =
-        buildCompetitionGroupTable(career, false);
-
+    // FOOTBALLITO_SEGUNDA_UNICA_1427D
     SegundaSeasonOutcome segundaOutcome =
-        resolveSegundaSeason(
-            career,
-            north,
-            south,
-            summary);
+        resolveSegundaSingleTable1427D(career);
 
     Team* champion = segundaOutcome.champion;
 
     if (champion) {
         summary.champion = champion->name;
-        addLine(summary, "Campeon playoff: " + champion->name);
+        addLine(summary, "Campeon Segunda Division: " + champion->name);
     }
 
     vector<Team*> relegate =
@@ -946,7 +916,9 @@ SeasonTransitionSummary endSeasonSegundaDivision(Career& career) {
     }
 
     addMovementLines(summary, "Ascensos", promote, "Descensos", relegate);
-    summary.note = "Temporada con playoff de ascenso y grupo de descenso.";
+    // FOOTBALLITO_SEGUNDA_SUMMARY_1443
+    summary.note =
+        "Liga unica: campeon por tabla general y descenso de los dos ultimos.";
     awardSeasonPrizeMoney(career, buildRelevantCompetitionTable(career), summary);
     updateWorldDivisionRecords(career, summary);
     recordSeasonHistory(career, summary.champion, promote, relegate, summary.note);
@@ -1099,19 +1071,17 @@ SeasonTransitionSummary endSeasonTerceraA(Career& career) {
 
     vector<Team*> promotionTeamsA;
     vector<Team*> directRelegated;
+    // FOOTBALLITO_TERCERA_A_14_RELEGATION_1451F
+    // 14 clubes: puestos 11/12 promocion, 13/14 descenso directo.
+    // 16 clubes historicos: 13/14 promocion, 15/16 descenso directo.
     if (table.size() >= 14) {
-        promotionTeamsA.push_back(table[12]);
-        promotionTeamsA.push_back(table[13]);
+        promotionTeamsA.push_back(table[table.size() - 4]);
+        promotionTeamsA.push_back(table[table.size() - 3]);
+        directRelegated.push_back(table[table.size() - 2]);
+        directRelegated.push_back(table.back());
     } else if (table.size() >= 12) {
         promotionTeamsA.push_back(table[table.size() - 2]);
         promotionTeamsA.push_back(table.back());
-    }
-    if (table.size() >= 16) {
-        directRelegated.push_back(table[14]);
-        directRelegated.push_back(table[15]);
-    } else if (table.size() >= 14) {
-        directRelegated.push_back(table[table.size() - 2]);
-        directRelegated.push_back(table.back());
     }
 
     TerceraBSeasonOutcome lowerOutcome = inferTerceraBSeasonFromStandings(career, summary);
@@ -1226,7 +1196,7 @@ SeasonTransitionSummary endSeasonTerceraB(Career& career) {
     LeagueTable north = buildCompetitionGroupTable(career, true);
     LeagueTable south = buildCompetitionGroupTable(career, false);
 
-    TerceraBSeasonOutcome outcome = resolveTerceraBSeason(north.teams, south.teams, true, summary);
+    TerceraBSeasonOutcome outcome = resolveTerceraBSeason(north.teams, south.teams, false, summary);
     TerceraARelegationOutcome higherOutcome = getInactiveTerceraARelegationByStandings(career);
 
     vector<Team*> promotedByPromotion;

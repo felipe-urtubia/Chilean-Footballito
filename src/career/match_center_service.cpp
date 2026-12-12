@@ -208,6 +208,18 @@ void captureLastMatchCenter(Career& career,
     snapshot.timelineLines = buildTimelineLines(result.timeline);
 
     career.lastMatchCenter = snapshot;
+    // FOOTBALLITO_MATCH_ARCHIVE_1407
+    MatchArchiveEntry archived;
+    archived.managedClub = career.myTeam->name;
+    archived.playedDate =
+        std::to_string(career.currentDate.day) + "/" +
+        std::to_string(career.currentDate.month) + "/" +
+        std::to_string(career.currentDate.year);
+    archived.season = career.currentSeason;
+    archived.playerOfMatch = career.lastMatchPlayerOfTheMatch;
+    archived.report = snapshot;
+    archived.events = career.lastMatchEvents;
+    career.matchArchive.push_back(archived);
 }
 
 MatchCenterView buildLastMatchCenter(const Career& career,

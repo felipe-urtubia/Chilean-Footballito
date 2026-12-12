@@ -308,6 +308,7 @@ void GameController::runCareerLoop() {
     Career& career = engine_.career();
     int careerChoice = 0;
     do {
+        setGameDifficulty(settings_.difficulty);
         cout << "\nTemporada " << career.currentSeason << ", Semana " << career.currentWeek << endl;
         displayCareerMenu();
         careerChoice = readInt("Elige una opcion: ", 1, 20);
@@ -436,6 +437,7 @@ void GameController::runQuickGame() {
             case 3: trainPlayer(myTeam); break;
             case 4: changeTactics(myTeam); break;
             case 5:
+                setGameDifficulty(settings_.difficulty);
                 game_settings::applyQuickMatchDifficulty(myTeam, opponent, settings_);
                 engine_.runQuickMatch(myTeam, opponent, game_settings::isDetailedSimulation(settings_));
                 break;

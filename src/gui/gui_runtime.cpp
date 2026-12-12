@@ -1,3 +1,4 @@
+#include "career/league_fixture_dates.h"
 #include "gui/gui_internal.h"
 
 #include "gui/gui_audio.h"
@@ -186,7 +187,7 @@ std::string friendlyPanelTitle(const std::string& title) {
     if (title == "InjuryListWidget") return "Lesiones";
     if (title == "FixtureListView") return "Calendario";
     if (title == "UpcomingMatchWidget") return "Proximo encuentro";
-    if (title == "LastResultPanel") return "Ultimo partido";
+    if (title == "LastResultPanel") return "Ultimo partido  |  Ver resumen completo >"; // FOOTBALLITO_LAST_MATCH_LINK_1402
     if (title == "TeamStatusPanel") return "Estado del plantel";
     if (title == "ActionCuePanel") return "Proximas acciones";
     if (title == "LeaguePositionWidget") return "Posicion competitiva";
@@ -229,6 +230,7 @@ std::string friendlyPanelTitle(const std::string& title) {
     if (title == "BoardReport") return "Informe de directiva";
     if (title == "NewsFeedPanel") return "Titulares del mundo";
     if (title == "NewsCardList") return "Titulares";
+    if (title == "ActionableInbox") return "Acciones pendientes";
     if (title == "ScoutingInbox") return "Centro del manager";
     if (title == "NewsDetail") return "Detalle";
     if (title == "AlertPanel") return "Alertas";
@@ -273,6 +275,20 @@ void renderFeed(HWND list, const std::vector<std::string>& lines) {
 
 void renderListPanel(AppState& state, HWND label, HWND list, const ListPanelModel& model) {
     updateDynamicStaticText(state, label, friendlyPanelTitle(model.title));
+
+    if (list == state.transferList) {
+        const bool actionPanel =
+            state.currentPage == GuiPage::Dashboard &&
+            model.title == "ActionCuePanel";
+
+        HIMAGELIST desired = actionPanel && state.dashboardActionRowImageList
+            ? state.dashboardActionRowImageList
+            : state.teamLogoImageList;
+
+        if (desired && ListView_GetImageList(list, LVSIL_SMALL) != desired) {
+            ListView_SetImageList(list, desired, LVSIL_SMALL);
+        }
+    }
     resetListViewColumns(list, model.columns);
     clearListView(list);
     for (const auto& row : model.rows) {
@@ -304,8 +320,130 @@ void renderListPanel(AppState& state, HWND label, HWND list, const ListPanelMode
         ListView_EnsureVisible(list, selectedRow, FALSE);
     }
     applyTeamLogosToList(state, list, model);
+    // FOOTBALLITO_1454Q14H63_CALENDAR_ONLY_SWITCH
+    // Tras colocar los indices de escudos, asignar la lista estrecha
+    // solo en Calendario. Las otras paginas recuperan la lista real.
+    if (list == state.tableList) {
+        const bool calendarFixture = state.currentPage == GuiPage::Calendar &&
+                                     model.title == "FixtureListView";
+                // FOOTBALLITO_TRANSFERS_NARROW_IMAGE_304ZR7
+        // Usar lista estrecha en Fichajes solo si conserva altura.
+        const bool transferMarketCandidate =
+            state.currentPage == GuiPage::Transfers &&
+            model.title == "TransferMarketView";
+
+        int narrowWidth = 0;
+        int narrowHeight = 0;
+        int realWidth = 0;
+        int realHeight = 0;
+
+        const bool transferMarketNarrow =
+            transferMarketCandidate &&
+            state.calendarNarrowImageList &&
+            state.teamLogoImageList &&
+            ImageList_GetIconSize(
+                state.calendarNarrowImageList,
+                &narrowWidth, &narrowHeight) &&
+            ImageList_GetIconSize(
+                state.teamLogoImageList,
+                &realWidth, &realHeight) &&
+            narrowWidth < realWidth &&
+            narrowHeight == realHeight;
+
+        HIMAGELIST desired = (calendarFixture || transferMarketNarrow) && state.calendarNarrowImageList
+            ? state.calendarNarrowImageList : state.teamLogoImageList;
+        if (desired && ListView_GetImageList(list, LVSIL_SMALL) != desired) {
+            ListView_SetImageList(list, desired, LVSIL_SMALL);
+        }
+    }
 }
 
+void updateDashboardActionRowHeight(AppState& state) {
+    if (!state.transferList ||
+        state.currentPage != GuiPage::Dashboard ||
+        state.currentModel.footer.title != "ActionCuePanel") {
+        return;
+    }
+
+    HWND list = state.transferList;
+    HWND header = ListView_GetHeader(list);
+    if (!header || Header_GetItemCount(header) < 4) return;
+
+    const int textWidth = std::max(
+        scaleByDpi(state, 65),
+        ListView_GetColumnWidth(list, 3) - scaleByDpi(state, 18));
+
+    HDC hdc = GetDC(list);
+    if (!hdc) return;
+
+    HFONT font = state.font
+        ? state.font
+        : static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+
+    HGDIOBJ oldFont = SelectObject(hdc, font);
+    int requiredHeight = scaleByDpi(state, 48);
+
+    for (const auto& row : state.currentModel.footer.rows) {
+        if (row.size() < 4) continue;
+
+        const std::wstring reason = utf8ToWide(row[3]);
+        RECT measure{0, 0, textWidth, 0};
+
+        DrawTextW(
+            hdc,
+            reason.c_str(),
+            -1,
+            &measure,
+            DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT
+        );
+
+        requiredHeight = std::max(
+            requiredHeight,
+            static_cast<int>(measure.bottom - measure.top) + scaleByDpi(state, 14));
+    }
+
+    SelectObject(hdc, oldFont);
+    ReleaseDC(list, hdc);
+
+    const int height = std::min(
+        scaleByDpi(state, 220),
+        std::max(scaleByDpi(state, 52), requiredHeight));
+
+    int oldWidth = 0;
+    int oldHeight = 0;
+
+    if (state.dashboardActionRowImageList) {
+        ImageList_GetIconSize(
+            state.dashboardActionRowImageList,
+            &oldWidth,
+            &oldHeight);
+    }
+
+    if (state.dashboardActionRowImageList && oldHeight == height) {
+        if (ListView_GetImageList(list, LVSIL_SMALL) !=
+            state.dashboardActionRowImageList) {
+            ListView_SetImageList(
+                list,
+                state.dashboardActionRowImageList,
+                LVSIL_SMALL);
+        }
+        return;
+    }
+
+    HIMAGELIST replacement = ImageList_Create(
+        1, height, ILC_COLOR32 | ILC_MASK, 1, 1);
+
+    if (!replacement) return;
+
+    HIMAGELIST previous = state.dashboardActionRowImageList;
+    state.dashboardActionRowImageList = replacement;
+
+    ListView_SetImageList(list, replacement, LVSIL_SMALL);
+
+    if (previous) {
+        ImageList_Destroy(previous);
+    }
+}
 void autosizeVisibleLists(AppState& state) {
     if (state.tableList && IsWindowVisible(state.tableList)) {
         autosizeListViewColumns(state, state.tableList, state.currentModel.primary.columns);
@@ -315,6 +453,7 @@ void autosizeVisibleLists(AppState& state) {
     }
     if (state.transferList && IsWindowVisible(state.transferList)) {
         autosizeListViewColumns(state, state.transferList, state.currentModel.footer.columns);
+        updateDashboardActionRowHeight(state);
     }
 }
 
@@ -470,7 +609,9 @@ void refreshTacticsEditorControls(AppState& state) {
 }
 
 bool isKnownDivision(const AppState& state, const std::string& divisionId) {
-    for (const auto& division : state.career.divisions) {
+    const Career& catalog = state.currentPage == GuiPage::NewCareer
+        ? state.newCareerCatalog : state.career;
+    for (const auto& division : catalog.divisions) {
         if (division.id == divisionId) return true;
     }
     return false;
@@ -479,7 +620,9 @@ bool isKnownDivision(const AppState& state, const std::string& divisionId) {
 std::string resolveKnownDivisionId(const AppState& state, const std::string& rawValue) {
     const std::string normalized = toLower(trim(rawValue));
     if (normalized.empty()) return std::string();
-    for (const auto& division : state.career.divisions) {
+    const Career& catalog = state.currentPage == GuiPage::NewCareer
+        ? state.newCareerCatalog : state.career;
+    for (const auto& division : catalog.divisions) {
         if (division.id == normalized || toLower(trim(division.display)) == normalized) {
             return division.id;
         }
@@ -512,14 +655,18 @@ std::string inferHeaderDivisionId(const AppState& state) {
 
 bool clubBelongsToDivision(const AppState& state, const std::string& divisionId, const std::string& clubName) {
     if (divisionId.empty() || clubName.empty()) return false;
-    return std::any_of(state.career.allTeams.begin(), state.career.allTeams.end(), [&](const Team& team) {
+    const Career& catalog = state.currentPage == GuiPage::NewCareer
+        ? state.newCareerCatalog : state.career;
+    return std::any_of(catalog.allTeams.begin(), catalog.allTeams.end(), [&](const Team& team) {
         return team.division == divisionId && team.name == clubName;
     });
 }
 
 bool hasAvailableTeams(const AppState& state, const std::string& divisionId) {
     if (divisionId.empty()) return false;
-    return std::any_of(state.career.allTeams.begin(), state.career.allTeams.end(), [&](const Team& team) {
+    const Career& catalog = state.currentPage == GuiPage::NewCareer
+        ? state.newCareerCatalog : state.career;
+    return std::any_of(catalog.allTeams.begin(), catalog.allTeams.end(), [&](const Team& team) {
         return team.division == divisionId;
     });
 }
@@ -941,7 +1088,19 @@ bool isHeavyPage(GuiPage page) {
 namespace {
 
 void syncSetupButtonsAndHints(AppState& state) {
-    const bool hasCareer = state.career.myTeam != nullptr;
+    const Career& career = state.career;
+    const bool unemployedCareer =
+        !career.myTeam &&
+        career.activeHumanManagerIndex >= 0 &&
+        career.activeHumanManagerIndex <
+            static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[
+            static_cast<size_t>(career.activeHumanManagerIndex)
+        ].teamName.empty() &&
+        career.getActiveTeamCount() > 0 &&
+        !career.schedule.empty();
+
+    const bool hasCareer = career.myTeam != nullptr || unemployedCareer;
     const bool newCareerPage = state.currentPage == GuiPage::NewCareer;
     const bool setupBlockedByCareer = hasCareer && !newCareerPage;
     const bool hasSavedCareer = hasPersistedCareer(state);
@@ -953,6 +1112,18 @@ void syncSetupButtonsAndHints(AppState& state) {
     EnableWindow(state.emptyNewButton, !busy && state.gameSetup.ready);
     EnableWindow(state.loadButton, !busy);
     EnableWindow(state.saveButton, !busy && hasCareer);
+    setWindowTextUtf8(
+        state.simulateButton,
+        busy
+            ? "Procesando..."
+            : (hasCareer &&
+               footballito_calendar::canPlayManagedLeagueMatchToday(
+                   state.career)
+                   ? "Jugar partido"
+                   : "Avanzar día")
+    );
+
+    // Una carrera desempleada valida tambien puede avanzar dias.
     EnableWindow(state.simulateButton, !busy && hasCareer);
     EnableWindow(state.validateButton, !busy);
     EnableWindow(state.displayModeButton, !busy);
@@ -1003,17 +1174,21 @@ void syncSetupButtonsAndHints(AppState& state) {
 std::string selectedDivisionId(const AppState& state) {
     if (!state.gameSetup.division.empty()) return state.gameSetup.division;
     int index = comboIndex(state.divisionCombo);
-    if (index < 0 || index >= static_cast<int>(state.career.divisions.size())) return std::string();
-    return state.career.divisions[static_cast<size_t>(index)].id;
+    const auto& divisions = state.currentPage == GuiPage::NewCareer
+        ? state.newCareerCatalog.divisions : state.career.divisions;
+    if (index < 0 || index >= static_cast<int>(divisions.size())) return std::string();
+    return divisions[static_cast<size_t>(index)].id;
 }
 
 void fillDivisionCombo(AppState& state, const std::string& selectedId) {
     state.suppressComboEvents = true;
     SendMessageW(state.divisionCombo, CB_RESETCONTENT, 0, 0);
     int selectedIndex = -1;
-    for (size_t i = 0; i < state.career.divisions.size(); ++i) {
-        addComboItem(state.divisionCombo, state.career.divisions[i].display);
-        if (!selectedId.empty() && state.career.divisions[i].id == selectedId) selectedIndex = static_cast<int>(i);
+    const auto& divisions = state.currentPage == GuiPage::NewCareer
+        ? state.newCareerCatalog.divisions : state.career.divisions;
+    for (size_t i = 0; i < divisions.size(); ++i) {
+        addComboItem(state.divisionCombo, divisions[i].display);
+        if (!selectedId.empty() && divisions[i].id == selectedId) selectedIndex = static_cast<int>(i);
     }
     SendMessageW(state.divisionCombo, CB_SETCURSEL, selectedIndex, 0);
     state.suppressComboEvents = false;
@@ -1022,7 +1197,9 @@ void fillDivisionCombo(AppState& state, const std::string& selectedId) {
 void fillTeamCombo(AppState& state, const std::string& divisionId, const std::string& selectedTeam) {
     state.suppressComboEvents = true;
     SendMessageW(state.teamCombo, CB_RESETCONTENT, 0, 0);
-    std::vector<Team*> teams = state.career.getDivisionTeams(divisionId);
+    Career& catalog = state.currentPage == GuiPage::NewCareer
+        ? state.newCareerCatalog : state.career;
+    std::vector<Team*> teams = catalog.getDivisionTeams(divisionId);
     int selectedIndex = -1;
     for (size_t i = 0; i < teams.size(); ++i) {
         addComboItem(state.teamCombo, teams[i]->name);
@@ -1310,9 +1487,11 @@ void refreshCurrentPage(AppState& state) {
     const long long elapsed = static_cast<long long>(GetTickCount() - refreshStart);
     state.pageTraceMs[static_cast<int>(state.currentPage)] = elapsed;
     state.lastPageTrace = pageTitleFor(state.currentPage) + " render " + std::to_string(elapsed) + " ms";
+#ifndef NDEBUG
     if (isHeavyPage(state.currentPage) && state.infoLabel) {
         setWindowTextUtf8(state.infoLabel, state.currentModel.infoLine + " | " + state.lastPageTrace);
     }
+#endif
 }
 
 void autosizeCurrentLists(AppState& state) {

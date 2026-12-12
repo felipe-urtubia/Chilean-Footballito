@@ -171,6 +171,90 @@ void applyCompetitionOutcome(Team& home, Team& away, const MatchResult& result) 
 
 namespace match_postprocess {
 
+MatchResult resolveInsufficientPlayers(
+    Team& home,
+    Team& away,
+    int homeAvailable,
+    int awayAvailable) {
+
+    MatchResult result{};
+
+    const bool homeCannotPlay = homeAvailable < 7;
+    const bool awayCannotPlay = awayAvailable < 7;
+
+    result.homeGoals = homeCannotPlay ? 0 : 3;
+    result.awayGoals = awayCannotPlay ? 0 : 3;
+    result.homePossession = 50;
+    result.awayPossession = 50;
+    result.weather = "No disputado";
+
+    result.stats.homeGoals = result.homeGoals;
+    result.stats.awayGoals = result.awayGoals;
+    result.stats.homePossession = result.homePossession;
+    result.stats.awayPossession = result.awayPossession;
+
+    std::string explanation;
+
+    if (homeCannotPlay && awayCannotPlay) {
+        result.homeGoals = 0;
+        result.awayGoals = 0;
+        result.stats.homeGoals = 0;
+        result.stats.awayGoals = 0;
+
+        home.losses++;
+        away.losses++;
+
+        home.addHeadToHeadPoints(away.name, 0);
+        away.addHeadToHeadPoints(home.name, 0);
+
+        result.verdict = "Doble incomparecencia";
+        explanation =
+            "Ambos equipos tienen menos de siete jugadores "
+            "disponibles. El encuentro no se disputa y ninguno suma puntos.";
+
+    } else {
+        applyCompetitionOutcome(home, away, result);
+
+        if (homeCannotPlay) {
+            result.verdict = "Victoria visitante por incomparecencia";
+            explanation =
+                home.name +
+                " no puede disputar el encuentro por tener menos "
+                "de siete jugadores disponibles.";
+        } else {
+            result.verdict = "Victoria local por incomparecencia";
+            explanation =
+                away.name +
+                " no puede disputar el encuentro por tener menos "
+                "de siete jugadores disponibles.";
+        }
+    }
+
+    result.warnings.push_back(explanation);
+
+    result.reportLines.push_back("--- Partido no disputado ---");
+    result.reportLines.push_back(home.name + " vs " + away.name);
+    result.reportLines.push_back(
+        "Jugadores disponibles: " +
+        std::to_string(homeAvailable) + " - " +
+        std::to_string(awayAvailable)
+    );
+
+    result.reportLines.push_back(
+        "Resultado administrativo: " +
+        home.name + " " +
+        std::to_string(result.homeGoals) + " - " +
+        std::to_string(result.awayGoals) + " " +
+        away.name
+    );
+
+    result.reportLines.push_back(explanation);
+
+    result.report.explanation.likelyReason = explanation;
+
+    return result;
+}
+
 void applySimulationOutcome(Team& home,
                             Team& away,
                             const match_engine::MatchSimulationData& simulation,

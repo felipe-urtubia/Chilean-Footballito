@@ -17,6 +17,8 @@ bool applyInMatchManagement(Team& team,
                             int goalsAgainst,
                             int opponentAvailablePlayers,
                             int momentumScore,
-                            MatchTimeline& timeline);
+                            MatchTimeline& timeline,
+                            const std::vector<int>* matchBench = nullptr,
+                            bool facingHuman = false);
 
 }  // namespace ai_match_manager

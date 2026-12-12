@@ -49,10 +49,11 @@ vector<CompetitionConfig> builtInCompetitionConfigs() {
             16
         },
         {
+            // FOOTBALLITO_SEGUNDA_UNICA_1427D
             "segunda division",
             CompetitionTableProfile::Default,
             CompetitionSeasonHandler::SegundaGroups,
-            {true, 7, true, "Grupo Norte", "Grupo Sur"},
+            {},
             35000,
             60,
             5,
@@ -68,7 +69,7 @@ vector<CompetitionConfig> builtInCompetitionConfigs() {
             50,
             6,
             30,
-            16
+            14
         },
         {
             "tercera division b",
@@ -249,6 +250,8 @@ const CompetitionConfig& getCompetitionConfig(const string& id) {
 }
 
 bool competitionUsesGroupStage(const string& id, int teamCount) {
+    // FOOTBALLITO_SEGUNDA_UNICA_1427D
+    if (id == "segunda division") return false;
     const CompetitionConfig& config = getCompetitionConfig(id);
     if (!config.groups.enabled) return false;
     return config.expectedTeamCount <= 0 || teamCount == config.expectedTeamCount;

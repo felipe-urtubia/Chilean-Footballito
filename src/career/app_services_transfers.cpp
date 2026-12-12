@@ -10,6 +10,7 @@
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <limits>
 
 using namespace std;
 
@@ -90,6 +91,372 @@ void registerNegotiatedPromise(Career& career, const Player& player, Negotiation
 }
 
 }  // namespace
+
+ServiceResult finalizeInteractiveTransferService(
+    Career& career,
+    ClubTransferNegotiationSession& clubSession,
+    PlayerTransferNegotiationSession& playerSession,
+    NegotiationProfile profile,
+    NegotiationPromise promise) {
+
+    if (!career.myTeam) {
+        return failure("No hay una carrera activa.");
+    }
+
+    if (playerSession.transferCompleted) {
+        return failure("Este fichaje ya fue formalizado.");
+    }
+
+    if (!transfer_market::isTransferWindowOpen(career)) {
+        return transferWindowClosedFailure(
+            career, "fichajes interactivos");
+    }
+
+    // Ambos acuerdos deben estar aceptados y cerrados.
+    if (!clubSession.completed ||
+        !clubSession.accepted ||
+        clubSession.withdrawn ||
+        !playerSession.completed ||
+        !playerSession.accepted ||
+        playerSession.withdrawn ||
+        clubSession.maxRounds <= 0 ||
+        playerSession.maxRounds <= 0 ||
+        clubSession.round <= 0 ||
+        playerSession.round <= 0 ||
+        clubSession.round > clubSession.maxRounds ||
+        playerSession.round > playerSession.maxRounds) {
+
+        return failure(
+            "No existen dos acuerdos de negociacion validos.");
+    }
+
+    Team& buyer = *career.myTeam;
+
+    // Comprobar identidad y vigencia de ambos acuerdos.
+    if (buyer.name != clubSession.buyerClubName ||
+        buyer.name != playerSession.buyerClubName ||
+        clubSession.sellerClubName !=
+            playerSession.sellerClubName ||
+        clubSession.playerName !=
+            playerSession.playerName ||
+        clubSession.startSeason != career.currentSeason ||
+        playerSession.startSeason != career.currentSeason ||
+        clubSession.startWeek != career.currentWeek ||
+        playerSession.startWeek != career.currentWeek) {
+
+        return failure(
+            "Los acuerdos no corresponden a esta operacion.");
+    }
+
+    Team* seller = career.findTeamByName(
+        clubSession.sellerClubName);
+
+    if (!seller || seller == &buyer) {
+        return failure(
+            "No se encontro el club vendedor.");
+    }
+
+    const int sellerIndex = team_mgmt::playerIndexByName(
+        *seller, clubSession.playerName);
+
+    if (sellerIndex < 0) {
+        return failure(
+            "El jugador ya no pertenece al club vendedor.");
+    }
+
+    if (team_mgmt::playerIndexByName(
+            buyer, clubSession.playerName) >= 0) {
+
+        return failure(
+            "El jugador ya existe en la plantilla compradora.");
+    }
+
+    const int maximumSquad = getCompetitionConfig(
+        buyer.division).maxSquadSize;
+
+    if (maximumSquad > 0 &&
+        static_cast<int>(buyer.players.size()) >=
+            maximumSquad) {
+
+        return failure(
+            "La plantilla ya alcanzo el limite permitido.");
+    }
+
+    if (seller->players.size() <= 18) {
+        return failure(
+            "El vendedor no puede liberar mas jugadores.");
+    }
+
+    const Player& sourcePlayer =
+        seller->players[static_cast<size_t>(sellerIndex)];
+
+    if (sourcePlayer.onLoan) {
+        return failure(
+            "El jugador esta cedido y no esta disponible.");
+    }
+
+    // Comprobar que el precio solicitado sigue vigente.
+    const ClubTransferNegotiationSession currentClubTerms =
+        beginClubTransferNegotiation(
+            career, buyer, *seller, sourcePlayer);
+
+    if (currentClubTerms.completed ||
+        currentClubTerms.sellerDemand.transferFee <= 0 ||
+        currentClubTerms.sellerDemand.transferFee !=
+            clubSession.sellerDemand.transferFee) {
+
+        return failure(
+            "Las condiciones del club vendedor han cambiado.");
+    }
+
+    const long long fee =
+        clubSession.agreedTerms.transferFee;
+
+    if (fee <= 0 ||
+        fee != clubSession.lastOffer.transferFee ||
+        fee != playerSession.agreedTransferFee) {
+
+        return failure(
+            "El importe del traspaso no coincide "
+            "con los acuerdos aceptados.");
+    }
+
+    // Verificar nuevamente la aceptacion del vendedor.
+    ClubTransferNegotiationSession clubVerification =
+        clubSession;
+
+    clubVerification.completed = false;
+    clubVerification.accepted = false;
+    clubVerification.round = clubSession.round - 1;
+
+    const ClubTransferNegotiationResponse clubCheck =
+        evaluateClubTransferNegotiationOffer(
+            career,
+            buyer,
+            *seller,
+            sourcePlayer,
+            clubVerification,
+            clubSession.agreedTerms
+        );
+
+    if (clubCheck.decision !=
+        ClubTransferNegotiationDecision::Accepted) {
+
+        return failure(
+            "El acuerdo con el vendedor ya no es valido.");
+    }
+
+    // Recalcular las exigencias contractuales actuales.
+    const PlayerTransferNegotiationSession currentPlayerTerms =
+        beginPlayerTransferNegotiation(
+            career,
+            buyer,
+            *seller,
+            sourcePlayer,
+            clubSession,
+            profile,
+            promise
+        );
+
+    if (currentPlayerTerms.completed) {
+        return failure(
+            "El jugador ya no acepta negociar el fichaje.");
+    }
+
+    const auto sameContract = [](
+        const ContractOffer& a,
+        const ContractOffer& b) {
+
+        return a.wage == b.wage &&
+               a.signingBonus == b.signingBonus &&
+               a.agentFee == b.agentFee &&
+               a.loyaltyBonus == b.loyaltyBonus &&
+               a.releaseClause == b.releaseClause &&
+               a.appearanceBonus == b.appearanceBonus &&
+               a.contractWeeks == b.contractWeeks &&
+               a.promisedRole == b.promisedRole;
+    };
+
+    if (!sameContract(
+            playerSession.requestedTerms,
+            currentPlayerTerms.requestedTerms) ||
+        !sameContract(
+            playerSession.agreedTerms,
+            playerSession.lastOffer)) {
+
+        return failure(
+            "Las condiciones contractuales "
+            "no coinciden con la negociacion.");
+    }
+
+    const ContractOffer& contract =
+        playerSession.agreedTerms;
+
+    if (contract.promisedRole != promiseLabel(promise)) {
+        return failure(
+            "El rol prometido no coincide con el acuerdo.");
+    }
+
+    // Volver a evaluar la oferta contractual aceptada.
+    PlayerTransferNegotiationSession playerVerification =
+        playerSession;
+
+    playerVerification.completed = false;
+    playerVerification.accepted = false;
+    playerVerification.round = playerSession.round - 1;
+
+    const PlayerTransferNegotiationResponse playerCheck =
+        evaluatePlayerTransferNegotiationOffer(
+            career,
+            buyer,
+            *seller,
+            sourcePlayer,
+            playerVerification,
+            contract,
+            promise
+        );
+
+    if (playerCheck.decision !=
+        PlayerTransferNegotiationDecision::Accepted) {
+
+        return failure(
+            "El acuerdo contractual ya no es aceptable.");
+    }
+
+    // Validar los importes antes de calcular los pagos.
+    if (contract.wage <= 0 ||
+        contract.contractWeeks < 26 ||
+        contract.contractWeeks > 260 ||
+        contract.releaseClause <= 0 ||
+        contract.signingBonus < 0 ||
+        contract.agentFee < 0 ||
+        contract.loyaltyBonus < 0 ||
+        contract.appearanceBonus < 0) {
+
+        return failure(
+            "El contrato contiene condiciones invalidas.");
+    }
+
+    const long long limit =
+        numeric_limits<long long>::max();
+
+    long long totalCost = fee;
+
+    const long long additionalCosts[] = {
+        contract.signingBonus,
+        contract.agentFee,
+        contract.loyaltyBonus
+    };
+
+    // Evitar desbordamientos del coste total.
+    for (const long long cost : additionalCosts) {
+        if (cost > limit - totalCost) {
+            return failure(
+                "El coste total del fichaje es demasiado alto.");
+        }
+
+        totalCost += cost;
+    }
+
+    if (contract.wage > limit / 6) {
+        return failure(
+            "El salario solicitado es demasiado alto.");
+    }
+
+    const long long salaryReserve = contract.wage * 6;
+
+    if (salaryReserve > limit - totalCost) {
+        return failure(
+            "El compromiso financiero es demasiado alto.");
+    }
+
+    if (seller->budget > limit - fee) {
+        return failure(
+            "El presupuesto vendedor excederia el limite.");
+    }
+
+    const string restriction = debtRestrictionMessage(
+        career, totalCost, contract.wage);
+
+    if (!restriction.empty()) {
+        return failure(restriction);
+    }
+
+    // La reserva salarial se comprueba, no se descuenta.
+    if (buyer.budget < totalCost + salaryReserve) {
+        return failure(
+            "Presupuesto insuficiente para completar "
+            "el fichaje y cubrir la reserva salarial.");
+    }
+
+    // Todas las validaciones terminaron correctamente.
+    // A partir de aqui se formaliza la transferencia.
+    Player signedPlayer = sourcePlayer;
+
+    signedPlayer.wage = contract.wage;
+    signedPlayer.contractWeeks = contract.contractWeeks;
+    signedPlayer.releaseClause = contract.releaseClause;
+
+    signedPlayer.onLoan = false;
+    signedPlayer.parentClub.clear();
+    signedPlayer.loanWeeksRemaining = 0;
+    signedPlayer.wantsToLeave = false;
+
+    signedPlayer.happiness = clampInt(
+        signedPlayer.happiness + 4, 1, 99);
+
+    applyNegotiatedPromise(signedPlayer, promise);
+
+    signedPlayer.promisedPosition =
+        normalizePosition(signedPlayer.position);
+
+    // Descontar el coste del comprador y pagar al vendedor.
+    buyer.budget -= totalCost;
+    seller->budget += fee;
+
+    buyer.addPlayer(signedPlayer);
+
+    registerNegotiatedPromise(
+        career, signedPlayer, promise);
+
+    team_mgmt::detachPlayerFromSelections(
+        *seller, signedPlayer.name);
+
+    eraseNamedSelection(
+        career.scoutingShortlist,
+        seller->name + "|" + signedPlayer.name
+    );
+
+    seller->players.erase(
+        seller->players.begin() + sellerIndex);
+
+    ensureTeamIdentity(buyer);
+    ensureTeamIdentity(*seller);
+
+    playerSession.transferCompleted = true;
+
+    career.addNews(
+        signedPlayer.name +
+        " llega a " + buyer.name +
+        " desde " + seller->name +
+        " tras completar una negociacion interactiva.");
+
+    ServiceResult result;
+    result.ok = true;
+
+    result.messages.push_back(
+        "Fichaje interactivo completado: " +
+        signedPlayer.name +
+        " | traspaso " + formatMoneyValue(fee) +
+        " | salario " + formatMoneyValue(contract.wage) +
+        " | firma " + formatMoneyValue(contract.signingBonus) +
+        " | agente " + formatMoneyValue(contract.agentFee) +
+        " | fidelidad " + formatMoneyValue(contract.loyaltyBonus) +
+        " | contrato " + to_string(contract.contractWeeks) +
+        " sem | rol " + contract.promisedRole + ".");
+
+    return result;
+}
 
 ServiceResult buyTransferTargetService(Career& career,
                                        const string& sellerTeamName,
@@ -299,6 +666,14 @@ ServiceResult renewPlayerContractService(Career& career,
     int index = team_mgmt::playerIndexByName(team, playerName);
     if (index < 0) return failure("No se encontro el jugador seleccionado.");
     Player& player = team.players[static_cast<size_t>(index)];
+
+    if (player.lastRenewedSeason == career.currentSeason) {
+        return failure(
+            "Este jugador ya ha renovado su contrato esta temporada. "
+            "Podras negociar nuevamente en la proxima temporada."
+        );
+    }
+
     ensureTeamIdentity(team);
 
     NegotiationState negotiation =
@@ -325,6 +700,7 @@ ServiceResult renewPlayerContractService(Career& career,
     player.promisedPosition = normalizePosition(player.position);
     registerNegotiatedPromise(career, player, promise);
     ensureTeamIdentity(team);
+    player.lastRenewedSeason = career.currentSeason;
     career.addNews(player.name + " renueva con " + team.name +
                    " despues de una negociacion con agente, fidelidad y bonus por partido.");
     ServiceResult result;
@@ -335,6 +711,212 @@ ServiceResult renewPlayerContractService(Career& career,
                               " sem | " + describeContractExtras(negotiation) +
                               " | promesa " + negotiation.agreedPromisedRole + ".");
     appendNegotiationMessages(result, negotiation);
+    return result;
+}
+
+ServiceResult finalizeRenewalNegotiationService(
+    Career& career,
+    RenewalNegotiationSession& session,
+    NegotiationPromise promise) {
+
+    if (!career.myTeam) {
+        return failure("No hay una carrera activa.");
+    }
+
+    if (session.contractSigned) {
+        return failure("Este contrato ya fue firmado.");
+    }
+
+    if (!session.completed ||
+        !session.accepted ||
+        session.withdrawn ||
+        session.round <= 0 ||
+        session.round > session.maxRounds) {
+        return failure(
+            "No existe un acuerdo de renovacion aceptado."
+        );
+    }
+
+    Team& team = *career.myTeam;
+
+    if (team.name != session.clubName) {
+        return failure(
+            "La negociacion pertenece a otro club."
+        );
+    }
+
+    const int index = team_mgmt::playerIndexByName(
+        team, session.playerName
+    );
+
+    if (index < 0) {
+        return failure(
+            "El jugador ya no pertenece al club."
+        );
+    }
+
+    Player& player = team.players[static_cast<size_t>(index)];
+
+    if (player.lastRenewedSeason == career.currentSeason) {
+        return failure(
+            "Este jugador ya ha renovado su contrato esta temporada. "
+            "Podras negociar nuevamente en la proxima temporada."
+        );
+    }
+
+    const ContractOffer& offer = session.lastOffer;
+
+    if (offer.promisedRole != promiseLabel(promise) ||
+        offer.promisedRole !=
+            session.requestedTerms.promisedRole) {
+        return failure(
+            "La promesa de rol no coincide con el acuerdo."
+        );
+    }
+
+    // Comprobar nuevamente que la oferta sigue siendo aceptable.
+    RenewalNegotiationSession verification = session;
+    verification.completed = false;
+    verification.accepted = false;
+    verification.round = session.round - 1;
+
+    const RenewalNegotiationResponse check =
+        evaluateRenewalNegotiationOffer(
+            team,
+            player,
+            verification,
+            offer,
+            promise,
+            career.currentWeek
+        );
+
+    if (check.decision !=
+        RenewalNegotiationDecision::Accepted) {
+        return failure(
+            "Las condiciones ya no permiten formalizar "
+            "este acuerdo."
+        );
+    }
+
+    const long long limit =
+        numeric_limits<long long>::max();
+
+    if (offer.wage <= 0 ||
+        offer.contractWeeks < 26 ||
+        offer.contractWeeks > 260 ||
+        offer.releaseClause <= 0 ||
+        offer.signingBonus < 0 ||
+        offer.agentFee < 0 ||
+        offer.loyaltyBonus < 0 ||
+        offer.appearanceBonus < 0) {
+        return failure(
+            "El contrato contiene valores invalidos."
+        );
+    }
+
+    // Evitar desbordamientos en los calculos del presupuesto.
+    if (offer.signingBonus > limit - offer.agentFee) {
+        return failure("El coste contractual es demasiado alto.");
+    }
+
+    const long long partialCost =
+        offer.signingBonus + offer.agentFee;
+
+    if (partialCost > limit - offer.loyaltyBonus) {
+        return failure("El coste contractual es demasiado alto.");
+    }
+
+    const long long upfrontCost =
+        partialCost + offer.loyaltyBonus;
+
+    if (offer.wage > limit / 6) {
+        return failure("El salario solicitado es demasiado alto.");
+    }
+
+    const long long salaryReserve = offer.wage * 6;
+
+    if (upfrontCost > limit - salaryReserve) {
+        return failure("El compromiso financiero es demasiado alto.");
+    }
+
+    const string restriction = debtRestrictionMessage(
+        career,
+        upfrontCost,
+        offer.wage
+    );
+
+    if (!restriction.empty()) {
+        return failure(restriction);
+    }
+
+    if (team.budget < upfrontCost + salaryReserve) {
+        return failure(
+            "Presupuesto insuficiente para firmar "
+            "la renovacion."
+        );
+    }
+
+    // Aplicar los cambios solo despues de validar el acuerdo.
+    team.budget -= upfrontCost;
+
+    player.wage = offer.wage;
+    player.contractWeeks = offer.contractWeeks;
+    player.releaseClause = offer.releaseClause;
+    player.wantsToLeave = false;
+    player.happiness = clampInt(
+        player.happiness + 6, 1, 99
+    );
+
+    applyNegotiatedPromise(player, promise);
+
+    player.promisedPosition =
+        normalizePosition(player.position);
+
+    registerNegotiatedPromise(
+        career,
+        player,
+        promise
+    );
+
+    ensureTeamIdentity(team);
+
+    player.lastRenewedSeason = career.currentSeason;
+    session.contractSigned = true;
+
+    career.addNews(
+        player.name +
+        " renueva contrato con " +
+        team.name +
+        " tras una negociacion interactiva."
+    );
+
+    ServiceResult result;
+    result.ok = true;
+
+    result.messages.push_back(
+        "Renovacion firmada: " + player.name +
+        " | Salario " + formatMoneyValue(offer.wage) +
+        " | Duracion " +
+        to_string(offer.contractWeeks) + " semanas."
+    );
+
+    result.messages.push_back(
+        "Coste inicial: " +
+        formatMoneyValue(upfrontCost) +
+        " | Prima " +
+        formatMoneyValue(offer.signingBonus) +
+        " | Agente " +
+        formatMoneyValue(offer.agentFee) +
+        " | Fidelidad " +
+        formatMoneyValue(offer.loyaltyBonus)
+    );
+
+    result.messages.push_back(
+        "Clausula de salida: " +
+        formatMoneyValue(offer.releaseClause) +
+        " | Rol " + offer.promisedRole
+    );
+
     return result;
 }
 

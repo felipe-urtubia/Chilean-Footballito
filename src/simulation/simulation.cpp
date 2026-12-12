@@ -141,6 +141,13 @@ MatchResult simulateMatch(Team& home, Team& away, bool keyMatch, bool neutralVen
 
     const vector<int> homeStartXI = home.getStartingXIIndices();
     const vector<int> awayStartXI = away.getStartingXIIndices();
+    if (homeStartXI.size() < 7 || awayStartXI.size() < 7) {
+        return match_postprocess::resolveInsufficientPlayers(
+            home,
+            away,
+            static_cast<int>(homeStartXI.size()),
+            static_cast<int>(awayStartXI.size()));
+    }
     for (int idx : homeStartXI) {
         if (idx >= 0 && idx < static_cast<int>(home.players.size())) {
             home.players[static_cast<size_t>(idx)].startsThisSeason++;
@@ -186,6 +193,13 @@ MatchResult simulateMatch(Career* career, Team& home, Team& away, bool keyMatch,
 
     const vector<int> homeStartXI = home.getStartingXIIndices();
     const vector<int> awayStartXI = away.getStartingXIIndices();
+    if (homeStartXI.size() < 7 || awayStartXI.size() < 7) {
+        return match_postprocess::resolveInsufficientPlayers(
+            home,
+            away,
+            static_cast<int>(homeStartXI.size()),
+            static_cast<int>(awayStartXI.size()));
+    }
     for (int idx : homeStartXI) {
         if (idx >= 0 && idx < static_cast<int>(home.players.size())) {
             home.players[static_cast<size_t>(idx)].startsThisSeason++;
@@ -218,6 +232,13 @@ MatchResult simulateInteractiveMatch(
 
     const vector<int> homeStartXI = home.getStartingXIIndices();
     const vector<int> awayStartXI = away.getStartingXIIndices();
+    if (homeStartXI.size() < 7 || awayStartXI.size() < 7) {
+        return match_postprocess::resolveInsufficientPlayers(
+            home,
+            away,
+            static_cast<int>(homeStartXI.size()),
+            static_cast<int>(awayStartXI.size()));
+    }
 
     for (int idx : homeStartXI) {
         if (idx >= 0 && idx < static_cast<int>(home.players.size())) {

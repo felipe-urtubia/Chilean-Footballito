@@ -1,3 +1,4 @@
+#include "career/league_fixture_dates.h"
 #include "career/board_objective.h"
 #include "gui/gui_view_builders.h"
 
@@ -22,6 +23,7 @@
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <fstream>
 #include <initializer_list>
 #include <map>
 #include <sstream>
@@ -165,27 +167,129 @@ std::string findNextMatchLine(const Career& career) {
         if (home != career.myTeam && away != career.myTeam) continue;
         const Team* opponent = home == career.myTeam ? away : home;
         return std::string(home == career.myTeam ? "Local vs " : "Visita vs ") + opponent->name +
-               " | " + divisionDisplay(career.activeDivision);
+               " | " + footballito_calendar::projectedLeagueMatchDateLabel(
+                    career.currentDate, career.currentWeek,
+                    career.currentWeek
+                ) + " | " + divisionDisplay(career.activeDivision);
     }
     return "Tu club no tiene partido visible en la proxima fecha.";
 }
 
+namespace {
+
+std::string stadiumFromRegistry(
+    const std::string& divisionId,
+    const std::string& clubName
+) {
+    static const std::map<std::string, std::string> stadiums = [] {
+        std::map<std::string, std::string> result;
+
+        std::ifstream file(
+            resolveProjectPath("data/configs/stadium_registry.csv")
+        );
+
+        std::string line;
+
+        if (!std::getline(file, line)) {
+            return result;
+        }
+
+        while (std::getline(file, line)) {
+            const std::vector<std::string> fields = splitCsvLine(line);
+
+            if (fields.size() < 5) {
+                continue;
+            }
+
+            const std::string& division = fields[0];
+            const std::string& club = fields[2];
+            const std::string& stadium = fields[4];
+
+            if (division.empty() || club.empty() || stadium.empty()) {
+                continue;
+            }
+
+            const std::string key = division + "|" + club;
+            result.emplace(key, stadium);
+        }
+
+        return result;
+    }();
+
+    // Buscar primero en la division actual.
+    const std::string key = divisionId + "|" + clubName;
+    const auto it = stadiums.find(key);
+
+    if (it != stadiums.end()) {
+        return it->second;
+    }
+
+    // Si hubo ascenso o descenso, buscar el mismo club
+    // en las otras divisiones del catalogo.
+    const std::string suffix = "|" + clubName;
+    std::string candidate;
+    bool found = false;
+
+    for (const auto& entry : stadiums) {
+        const std::string& registeredKey = entry.first;
+
+        if (registeredKey.size() <= suffix.size()) {
+            continue;
+        }
+
+        if (registeredKey.compare(
+                registeredKey.size() - suffix.size(),
+                suffix.size(),
+                suffix) != 0) {
+            continue;
+        }
+
+        // No elegir arbitrariamente entre clubes duplicados.
+        if (found) {
+            return "No registrado";
+        }
+
+        candidate = entry.second;
+        found = true;
+    }
+
+    return found ? candidate : "No registrado";
+}
+
+}  // namespace
 std::vector<std::vector<std::string> > buildFixtureRows(const Career& career, int limit) {
     std::vector<std::vector<std::string> > rows;
-    if (!career.myTeam) return rows;
+    const int profileIndex = career.activeHumanManagerIndex;
+    const bool unemployedCareer =
+        !career.myTeam &&
+        profileIndex >= 0 &&
+        profileIndex < static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[static_cast<size_t>(profileIndex)].teamName.empty() &&
+        career.getActiveTeamCount() > 0 &&
+        !career.schedule.empty();
+
+    if (!career.myTeam && !unemployedCareer) return rows;
     int added = 0;
     for (int week = std::max(1, career.currentWeek); week <= static_cast<int>(career.schedule.size()) && added < limit; ++week) {
         for (const auto& match : career.schedule[static_cast<size_t>(week - 1)]) {
             const Team* home = career.getActiveTeamAt(match.first);
             const Team* away = career.getActiveTeamAt(match.second);
             if (!home || !away) continue;
-            if (home != career.myTeam && away != career.myTeam) continue;
+            if (career.myTeam && home != career.myTeam && away != career.myTeam) continue;
+            if (added >= limit) break;
             rows.push_back({
-                std::to_string(week),
+                "J" + std::to_string(week) + " " +
+                    footballito_calendar::projectedLeagueMatchDateLabel(
+                        career.currentDate, career.currentWeek, week
+                    ),
                 divisionDisplay(career.activeDivision),
-                home == career.myTeam ? away->name : home->name,
-                home == career.myTeam ? "Local" : "Visita",
-                week == career.currentWeek ? "Proximo" : "Pendiente"
+                career.myTeam
+                    ? (home == career.myTeam ? away->name : home->name)
+                    : home->name + " vs " + away->name,
+                stadiumFromRegistry(career.activeDivision, home->name),
+                career.myTeam
+                    ? (week == career.currentWeek ? "Proximo" : "Pendiente")
+                    : (week == career.currentWeek ? "Jornada actual" : "Programado")
             });
             ++added;
         }
@@ -683,7 +787,27 @@ ListPanelModel buildTeamStatusModel(const Career& career) {
     model.title = "TeamStatusPanel";
     model.columns = {{L"Indicador", 160}, {L"Estado", 100}, {L"Detalle", 300}};
     if (!career.myTeam) {
-        model.rows.push_back({"Estado general", "Sin datos", "No hay carrera activa. Crea una nueva partida para comenzar."});
+        const int profileIndex = career.activeHumanManagerIndex;
+        const bool unemployedCareer =
+            profileIndex >= 0 &&
+            profileIndex < static_cast<int>(career.humanManagers.size()) &&
+            career.humanManagers[static_cast<size_t>(profileIndex)].teamName.empty() &&
+            career.getActiveTeamCount() > 0 &&
+            !career.schedule.empty();
+
+        if (unemployedCareer) {
+            model.rows.push_back({
+                "Estado general",
+                "Desempleado",
+                "Carrera activa sin club. Consulta Directiva para buscar oportunidades."
+            });
+        } else {
+            model.rows.push_back({
+                "Estado general",
+                "Sin datos",
+                "No hay carrera activa. Crea una nueva partida para comenzar."
+            });
+        }
         return model;
     }
 
@@ -770,7 +894,11 @@ ListPanelModel buildInjuryModel(const Career& career) {
 ListPanelModel buildFixtureModel(const Career& career, int limit) {
     ListPanelModel model;
     model.title = "FixtureListView";
-    model.columns = {{L"Sem", 48}, {L"Comp", 120}, {L"Rival", 220}, {L"Sede", 70}, {L"Estado", 100}};
+    if (!career.myTeam) {
+        model.columns = {{L"Fecha", 165}, {L"Comp", 120}, {L"Partido", 340}, {L"Estadio", 275}, {L"Estado", 135}};
+    } else {
+        model.columns = {{L"Fecha", 165}, {L"Comp", 120}, {L"Rival", 220}, {L"Estadio", 275}, {L"Estado", 100}};
+    }
     model.rows = buildFixtureRows(career, limit);
     if (model.rows.empty()) {
         model.rows.push_back({"-", "-", "No hay partidos programados", "-", "-"});

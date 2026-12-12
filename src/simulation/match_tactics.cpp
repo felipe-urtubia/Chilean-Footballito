@@ -330,8 +330,10 @@ int bestBenchReplacement(const Team& team,
                          int minute,
                          int goalsFor,
                          int goalsAgainst,
-                         int opponentAvailablePlayers) {
-    const vector<int> bench = team.getBenchIndices(7);
+                         int opponentAvailablePlayers,
+                         const vector<int>* matchBench,
+                         const vector<int>* participants) {
+    const vector<int> bench = matchBench ? *matchBench : team.getBenchIndices(7);
     const int scoreDiff = goalsFor - goalsAgainst;
     const bool losing = scoreDiff < 0;
     const bool winning = scoreDiff > 0;
@@ -347,6 +349,8 @@ int bestBenchReplacement(const Team& team,
     for (int idx : bench) {
         if (idx < 0 || idx >= static_cast<int>(team.players.size())) continue;
         if (find(activeXI.begin(), activeXI.end(), idx) != activeXI.end()) continue;
+        if (participants &&
+            find(participants->begin(), participants->end(), idx) != participants->end()) continue;
 
         const Player& player = team.players[static_cast<size_t>(idx)];
         if (player.injured || player.matchesSuspended > 0) continue;

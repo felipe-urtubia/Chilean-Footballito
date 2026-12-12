@@ -92,7 +92,14 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
                                : nullptr;
 
     const string attackerName = shooter ? shooter->name : attacking.name;
-    const double quality = clampValue(input.chanceQuality, 0.05, input.bigChance ? 0.54 : 0.34);
+    // FOOTBALLITO_XG_BALANCE_1454Q12A
+    // Keep the original exact quality for automatic matches.
+    const double baselineQuality = clampValue(input.chanceQuality, 0.05, input.bigChance ? 0.54 : 0.34);
+    // Empirical calibration from three interactive matches: 35.5 xG in 89 shots.
+    // Preserve relative chance quality, but avoid around 12 xG per match.
+    const double quality = input.calibrateInteractiveGoals
+        ? baselineQuality * 0.25
+        : baselineQuality;
     output.expectedGoals = quality;
 
     const double finishing = shooter ? (shooter->attack * 0.44 + shooter->skill * 0.18 + shooter->currentForm * 0.16 +
@@ -105,10 +112,17 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
     const double onTargetProbability =
         clampProbability(0.20 + quality * 0.52 + finishing / 360.0 + input.finishingSupport * 0.10 -
                          input.defensivePressure * 0.10 - input.goalkeeperQuality * 0.05 - fatiguePenalty);
-    const double goalProbability =
-        clampProbability(0.02 + quality * 0.40 + finishing / 410.0 + input.finishingSupport * 0.08 -
-                         goalkeeper / 255.0 - input.defensivePressure * 0.12 -
-                         input.goalkeeperQuality * 0.05 - fatiguePenalty + (input.bigChance ? 0.06 : 0.0));
+    // FOOTBALLITO_GOAL_SCOPING_1454Q11D
+    // Solo se recalibra el modo interactivo. La rama automatica utiliza
+    // exactamente la expresion de siempre, sin sorteos RNG adicionales.
+    const double goalProbability = input.calibrateInteractiveGoals
+        ? clampProbability(
+            quality * clampValue(
+                1.0 + (finishing - goalkeeper) / 500.0 - fatiguePenalty * 0.30,
+                0.80, 1.20) / max(0.05, onTargetProbability))
+        : clampProbability(0.02 + quality * 0.40 + finishing / 410.0 + input.finishingSupport * 0.08 -
+                           goalkeeper / 255.0 - input.defensivePressure * 0.12 -
+                           input.goalkeeperQuality * 0.05 - fatiguePenalty + (input.bigChance ? 0.06 : 0.0));
 
     output.attemptEvent.minute = input.minute;
     output.attemptEvent.teamName = attacking.name;
@@ -152,8 +166,13 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
     }
     output.outcomeEvents.push_back(resolution);
 
+    // FOOTBALLITO_CORNERS_1454Q12C: normalizar corners solo en Match Center.
+    // Mismo calculo original y mismo consumo RNG en las ligas automaticas.
+    const double baseCornerProbability = (input.bigChance ? 0.28 : 0.18) +
+        max(0.0, input.attackingEdge) * 0.01;
     const bool cornerLikely = !output.scored &&
-                              (rand01() <= (input.bigChance ? 0.28 : 0.18) + max(0.0, input.attackingEdge) * 0.01);
+        (rand01() <= (input.calibrateInteractiveGoals
+            ? baseCornerProbability * 0.50 : baseCornerProbability));
     if (cornerLikely) {
         output.wonCorner = true;
         MatchEvent corner;

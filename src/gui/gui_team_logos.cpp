@@ -3,10 +3,12 @@
 #ifdef _WIN32
 
 #include "utils/utils.h"
+#include <gdiplus.h>
 
 #include <algorithm>
 #include <array>
 #include <cwctype>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -51,11 +53,48 @@ std::string stripLogoNoise(std::string id) {
 }
 
 std::string canonicalTeamLogoId(const std::string& teamName) {
-    std::string id = normalizeTeamId(teamName);
+    // FOOTBALLITO_LOGO_ALIAS_1454K31
+    // Normalizar tildes solo para buscar imagenes.
+    // No alterar nombres ni identificadores guardados.
+    std::string cleanName = teamName;
+    const std::pair<const char*, const char*> accents[] = {
+        {"\xC3\xA1", "a"}, {"\xC3\xA9", "e"},
+        {"\xC3\xAD", "i"}, {"\xC3\xB3", "o"},
+        {"\xC3\xBA", "u"}, {"\xC3\xB1", "n"},
+        {"\xC3\x81", "A"}, {"\xC3\x89", "E"},
+        {"\xC3\x8D", "I"}, {"\xC3\x93", "O"},
+        {"\xC3\x9A", "U"}, {"\xC3\x91", "N"},
+        {"\xC3\xBC", "u"}, {"\xC3\x9C", "U"}
+    };
+
+    for (const auto& accent : accents) {
+        const std::string from = accent.first;
+        const std::string to = accent.second;
+        size_t position = 0;
+        while ((position = cleanName.find(from, position)) != std::string::npos) {
+            cleanName.replace(position, from.size(), to);
+            position += to.size();
+        }
+    }
+
+    std::string id = normalizeTeamId(cleanName);
     if (id.size() > 2 && id.substr(id.size() - 2) == "st") {
         id = id.substr(0, id.size() - 2);
     }
     id = stripLogoNoise(id);
+
+    // Alias de nombres oficiales utilizados en teams.txt.
+    if (id.size() > 4 && id.substr(id.size() - 2) == "fc") {
+        id.resize(id.size() - 2);
+    }
+    if (id.size() > 4 && id.substr(id.size() - 2) == "cd") {
+        id.resize(id.size() - 2);
+    }
+
+    if (id == "iquique") return "deportesiquique";
+    if (id == "rengo") return "deportesrengo";
+    if (id == "trasandinodelosandes") return "trasandino";
+
     if (id == "universidadcatolica" || id == "catolica") return "universidadcatolica";
     if (id == "universidaddechile" || id == "udechile") return "universidaddechile";
     if (id == "colocolo" || id == "colocolo") return "colocolo";
@@ -65,6 +104,290 @@ std::string canonicalTeamLogoId(const std::string& teamName) {
     if (id == "unionsanfelipe") return "unionsanfelipe";
     if (id == "universidaddeconcepcion") return "universidaddeconcepcion";
     return id;
+}
+
+// FOOTBALLITO_REAL_TEAM_LOGO_PATH_1454K8
+// Los PNG son recursos visuales externos; nunca se guardan en la carrera.
+// La busqueda no depende de la division actual del club, para permitir ascensos.
+std::wstring realTeamLogoPngPath(const std::string& teamName) {
+    static const std::map<std::string, std::string> logoFiles = {
+        {"audaxitaliano", "primera division/audax-italiano.png"},
+        {"cobresal", "primera division/cobresal.png"},
+        {"colocolo", "primera division/colo-colo.png"},
+        {"coquimbounido", "primera division/coquimbo-unido.png"},
+        {"deportesconcepcion", "primera division/deportes-concepcion.png"},
+        {"deporteslimache", "primera division/deportes-limache.png"},
+        {"everton", "primera division/everton-de-vina-del-mar.png"},
+        {"evertondevinadelmar", "primera division/everton-de-vina-del-mar.png"},
+        {"huachipato", "primera division/huachipato.png"},
+        {"laserena", "primera division/la-serena.png"},
+        {"deporteslaserena", "primera division/la-serena.png"},
+        {"nublense", "primera division/nublense.png"},
+        {"ohiggins", "primera division/ohiggins.png"},
+        {"palestino", "primera division/palestino.png"},
+        {"unionlacalera", "primera division/union-la-calera.png"},
+        {"universidadcatolica", "primera division/universidad-catolica.png"},
+        {"universidaddechile", "primera division/universidad-de-chile.png"},
+        {"universidaddeconcepcion", "primera division/universidad-de-concepcion.png"},
+
+        {"cobreloa", "primera b/cobreloa.png"},
+        {"curicounido", "primera b/curico-unido.png"},
+        {"deportesantofagasta", "primera b/deportes-antofagasta.png"},
+        {"deportescopiapo", "primera b/deportes-copiapo.png"},
+        {"deportesiquique", "primera b/deportes-iquique.png"},
+        {"deportespuertomontt", "primera b/deportes-puerto-montt.png"},
+        {"puertomontt", "primera b/deportes-puerto-montt.png"},
+        {"deportesrecoleta", "primera b/deportes-recoleta.png"},
+        {"deportessantacruz", "primera b/deportes-santa-cruz.png"},
+        {"deportestemuco", "primera b/deportes-temuco.png"},
+        {"magallanes", "primera b/magallanes.png"},
+        {"rangersdetalca", "primera b/rangers_de_talca.png"},
+        {"rangers", "primera b/rangers_de_talca.png"},
+        {"sanluisdequillota", "primera b/san-luis-de-quillota.png"},
+        {"sanluis", "primera b/san-luis-de-quillota.png"},
+        {"sanmarcosdearica", "primera b/san-marcos-de-arica.png"},
+        {"sanmarcos", "primera b/san-marcos-de-arica.png"},
+        {"santiagowanderers", "primera b/santiago-wanderers.png"},
+        {"unionespanola", "primera b/union-espanola.png"},
+        {"unionsanfelipe", "primera b/union-san-felipe.png"},
+
+        {"atleticocolina", "segunda division/atletico_colina.png"},
+        {"brujasdesalamanca", "segunda division/brujas_de_salamanca.png"},
+        {"colchagua", "segunda division/colchagua.png"},
+        {"conconnational", "segunda division/concon_national.png"},
+        {"concon", "segunda division/concon_national.png"},
+        {"deporteslinares", "segunda division/deportes_linares.png"},
+        {"deportesrengo", "segunda division/deportes_rengo.png"},
+        {"generalvelasquez", "segunda division/general_velasquez.png"},
+        {"lotaschwager", "segunda division/lota_schwager.png"},
+        {"provincialosorno", "segunda division/provincial_osorno.png"},
+        {"provincialovalle", "segunda division/provincial_ovalle.png"},
+        {"realsanjoaquin", "segunda division/real_san_joaquin.png"},
+        {"santiagocity", "segunda division/santiago_city.png"},
+        {"santiagomorning", "segunda division/santiago_morning.png"},
+        {"trasandino", "segunda division/trasandino.png"}
+    };
+
+    const std::string id = canonicalTeamLogoId(teamName);
+    const auto found = logoFiles.find(id);
+    if (found == logoFiles.end()) return std::wstring();
+
+    const std::string path = resolveProjectPath(
+        "assets/gui/team_logos/" + found->second
+    );
+
+    if (path.empty()) return std::wstring();
+
+    const std::wstring widePath = utf8ToWide(path);
+    const DWORD attributes = GetFileAttributesW(widePath.c_str());
+
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return std::wstring();
+    }
+
+    return widePath;
+}
+
+// FOOTBALLITO_REAL_TEAM_LOGO_RENDER_1454K9
+// GDI+ se inicializa una sola vez para dibujar PNG.
+bool ensureRealTeamLogoGraphics() {
+    struct GraphicsLifetime {
+        ULONG_PTR token = 0;
+
+        GraphicsLifetime() {
+            Gdiplus::GdiplusStartupInput input;
+            if (Gdiplus::GdiplusStartup(
+                    &token, &input, nullptr) != Gdiplus::Ok) {
+                token = 0;
+            }
+        }
+
+        ~GraphicsLifetime() {
+            if (token != 0) Gdiplus::GdiplusShutdown(token);
+        }
+    };
+
+    static GraphicsLifetime lifetime;
+    return lifetime.token != 0;
+}
+
+bool drawRealLogoGraphics(
+    Gdiplus::Graphics& graphics,
+    const std::wstring& path,
+    const Gdiplus::Rect& bounds) {
+
+    if (path.empty() || bounds.Width <= 0 || bounds.Height <= 0) {
+        return false;
+    }
+
+    Gdiplus::Bitmap image(path.c_str());
+
+    if (image.GetLastStatus() != Gdiplus::Ok) return false;
+
+    const UINT sourceWidth = image.GetWidth();
+    const UINT sourceHeight = image.GetHeight();
+
+    if (sourceWidth == 0 || sourceHeight == 0) return false;
+
+    const double scale = std::min(
+        static_cast<double>(bounds.Width) / sourceWidth,
+        static_cast<double>(bounds.Height) / sourceHeight
+    );
+
+    const int width = std::max(
+        1,
+        std::min(bounds.Width,
+            static_cast<int>(sourceWidth * scale + 0.5))
+    );
+
+    const int height = std::max(
+        1,
+        std::min(bounds.Height,
+            static_cast<int>(sourceHeight * scale + 0.5))
+    );
+
+    const Gdiplus::Rect destination(
+        bounds.X + (bounds.Width - width) / 2,
+        bounds.Y + (bounds.Height - height) / 2,
+        width,
+        height
+    );
+
+    graphics.SetInterpolationMode(
+        Gdiplus::InterpolationModeHighQualityBicubic
+    );
+    graphics.SetPixelOffsetMode(
+        Gdiplus::PixelOffsetModeHighQuality
+    );
+
+    return graphics.DrawImage(
+        &image,
+        destination,
+        0,
+        0,
+        static_cast<INT>(sourceWidth),
+        static_cast<INT>(sourceHeight),
+        Gdiplus::UnitPixel
+    ) == Gdiplus::Ok;
+}
+
+// Bitmap con canal alfa para las listas de Windows.
+HBITMAP createRealTeamLogoBitmap(
+    const std::string& teamName,
+    int size) {
+
+    if (size <= 0) return nullptr;
+
+    const std::wstring path = realTeamLogoPngPath(teamName);
+
+    if (path.empty() || !ensureRealTeamLogoGraphics()) {
+        return nullptr;
+    }
+
+    Gdiplus::Bitmap canvas(
+        size, size, PixelFormat32bppPARGB
+    );
+
+    if (canvas.GetLastStatus() != Gdiplus::Ok) return nullptr;
+
+    {
+        Gdiplus::Graphics graphics(&canvas);
+
+        if (graphics.GetLastStatus() != Gdiplus::Ok) {
+            return nullptr;
+        }
+
+        if (graphics.Clear(Gdiplus::Color(0, 0, 0, 0)) !=
+            Gdiplus::Ok) {
+            return nullptr;
+        }
+
+        if (!drawRealLogoGraphics(
+                graphics,
+                path,
+                Gdiplus::Rect(0, 0, size, size))) {
+            return nullptr;
+        }
+    }
+
+    Gdiplus::Rect area(0, 0, size, size);
+    Gdiplus::BitmapData data{};
+
+    if (canvas.LockBits(
+            &area,
+            Gdiplus::ImageLockModeRead,
+            PixelFormat32bppPARGB,
+            &data) != Gdiplus::Ok) {
+        return nullptr;
+    }
+
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+
+    void* pixels = nullptr;
+
+    HBITMAP bitmap = CreateDIBSection(
+        nullptr, &info, DIB_RGB_COLORS,
+        &pixels, nullptr, 0
+    );
+
+    if (bitmap && pixels) {
+        BYTE* destination = static_cast<BYTE*>(pixels);
+        const BYTE* source = static_cast<const BYTE*>(data.Scan0);
+
+        for (int y = 0; y < size; ++y) {
+            std::memcpy(
+                destination + static_cast<size_t>(y) * size * 4,
+                source + static_cast<ptrdiff_t>(y) * data.Stride,
+                static_cast<size_t>(size) * 4
+            );
+        }
+    }
+
+    canvas.UnlockBits(&data);
+
+    if (!bitmap || !pixels) {
+        if (bitmap) DeleteObject(bitmap);
+        return nullptr;
+    }
+
+    return bitmap;
+}
+
+// Escudo grande en el panel del club.
+bool drawRealTeamLogo(
+    HDC hdc,
+    const RECT& rect,
+    const std::string& teamName) {
+
+    const std::wstring path = realTeamLogoPngPath(teamName);
+
+    if (path.empty() || !ensureRealTeamLogoGraphics()) {
+        return false;
+    }
+
+    Gdiplus::Graphics graphics(hdc);
+
+    if (graphics.GetLastStatus() != Gdiplus::Ok) {
+        return false;
+    }
+
+    return drawRealLogoGraphics(
+        graphics,
+        path,
+        Gdiplus::Rect(
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top
+        )
+    );
 }
 
 std::wstring cleanDisplayTeamName(const std::string& rawName) {
@@ -443,10 +766,18 @@ int ensureTeamLogoImageIndex(AppState& state,
     auto existing = state.teamLogoImageIndices.find(key);
     if (existing != state.teamLogoImageIndices.end()) return existing->second;
 
-    HBITMAP bitmap = createTeamLogoBitmap(state, teamName, divisionId, iconSize);
+    HBITMAP bitmap = createRealTeamLogoBitmap(teamName, iconSize);
+    const bool isRealLogo = bitmap != nullptr;
+
+    if (!bitmap) {
+        bitmap = createTeamLogoBitmap(state, teamName, divisionId, iconSize);
+    }
+
     if (!bitmap) return -1;
 
-    const int index = ImageList_AddMasked(state.teamLogoImageList, bitmap, RGB(255, 0, 255));
+    const int index = isRealLogo
+        ? ImageList_Add(state.teamLogoImageList, bitmap, nullptr)
+        : ImageList_AddMasked(state.teamLogoImageList, bitmap, RGB(255, 0, 255));
     DeleteObject(bitmap);
     if (index >= 0) {
         state.teamLogoImageIndices[key] = index;
@@ -538,7 +869,9 @@ void drawLogoCard(AppState& state, HDC hdc, const RECT& rect, const Team& team) 
         logoRect.top = rect.top + s(12);
         logoRect.bottom = logoRect.top + size;
     }
-    drawGeneratedTeamLogo(hdc, logoRect, team.name, team.division);
+    if (!drawRealTeamLogo(hdc, logoRect, team.name)) {
+        drawGeneratedTeamLogo(hdc, logoRect, team.name, team.division);
+    }
 
     RECT nameRect{rect.left + s(12), logoRect.bottom + s(8), rect.right - s(12), rect.bottom - s(20)};
     SetBkMode(hdc, TRANSPARENT);
@@ -557,6 +890,16 @@ void drawLogoCard(AppState& state, HDC hdc, const RECT& rect, const Team& team) 
 }  // namespace
 
 void rebuildTeamLogoImageList(AppState& state) {
+    // FOOTBALLITO_1454Q14H63_REBUILD_LIFECYCLE
+    // Desvincular antes de destruir: evita dejar un handle colgante.
+    if (state.calendarNarrowImageList) {
+        if (state.tableList && IsWindow(state.tableList) &&
+            ListView_GetImageList(state.tableList, LVSIL_SMALL) == state.calendarNarrowImageList) {
+            ListView_SetImageList(state.tableList, nullptr, LVSIL_SMALL);
+        }
+        ImageList_Destroy(state.calendarNarrowImageList);
+        state.calendarNarrowImageList = nullptr;
+    }
     if (state.teamLogoImageList) {
         ImageList_Destroy(state.teamLogoImageList);
         state.teamLogoImageList = nullptr;
@@ -565,6 +908,9 @@ void rebuildTeamLogoImageList(AppState& state) {
 
     const int iconSize = scaleByDpi(state, 20);
     state.teamLogoImageList = ImageList_Create(iconSize, iconSize, ILC_COLOR32 | ILC_MASK, 24, 48);
+    // FOOTBALLITO_1454Q14H63_NARROW_IMAGE_LIST
+    // Altura normal para conservar filas; solo 1 px de ancho para Fecha.
+    state.calendarNarrowImageList = ImageList_Create(1, iconSize, ILC_COLOR32 | ILC_MASK, 1, 1);
     if (state.tableList) ListView_SetImageList(state.tableList, state.teamLogoImageList, LVSIL_SMALL);
     if (state.squadList) ListView_SetImageList(state.squadList, state.teamLogoImageList, LVSIL_SMALL);
     if (state.transferList) ListView_SetImageList(state.transferList, state.teamLogoImageList, LVSIL_SMALL);
@@ -592,6 +938,13 @@ void applyTeamLogosToList(AppState& state, HWND list, const ListPanelModel& mode
             }
         }
     }
+}
+
+bool drawDashboardClubCrest(
+    HDC hdc,
+    const RECT& rect,
+    const std::string& teamName) {
+    return drawRealTeamLogo(hdc, rect, teamName);
 }
 
 const Team* currentContextTeam(const AppState& state) {

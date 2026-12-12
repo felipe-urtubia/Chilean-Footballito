@@ -34,7 +34,20 @@ bool mainMenuHasSave(const gui_win32::AppState& state) {
 }
 
 std::string mainMenuSaveStateLabel(const gui_win32::AppState& state) {
-    if (state.career.myTeam) return "Sesion activa";
+    const Career& career = state.career;
+
+    if (career.myTeam) return "Sesion activa";
+
+    const int index = career.activeHumanManagerIndex;
+    const bool unemployedCareer =
+        index >= 0 &&
+        index < static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[static_cast<size_t>(index)].teamName.empty() &&
+        career.getActiveTeamCount() > 0 &&
+        !career.schedule.empty();
+
+    if (unemployedCareer) return "Sesion activa (sin club)";
+
     return mainMenuHasSave(state) ? "Guardado listo" : "Sin guardado";
 }
 
@@ -82,11 +95,21 @@ std::string saveModifiedLabel(const std::string& path) {
 }
 
 bool parseSaveSlot(const std::string& path, SaveBrowserSlot& slot) {
+    // FOOTBALLITO_RECOVERY_BROWSER_1453K
+    // Mostrar tambien partidas posiblemente danadas si tienen respaldo.
+    if (!pathExists(path)) return false;
+
     std::vector<std::string> lines;
-    if (!pathExists(path) || !readTextFileLines(path, lines)) return false;
+    if (!readTextFileLines(path, lines) &&
+        !pathExists(path + ".bak")) {
+        return false;
+    }
 
     bool hasSeason = false;
     bool hasClub = false;
+    bool hasUnemployedSlot = false;
+    bool hasHumanProfile = false;
+    bool hasValidManager = false;
     slot = SaveBrowserSlot{};
     slot.path = path;
     slot.modified = saveModifiedLabel(path);
@@ -107,16 +130,33 @@ bool parseSaveSlot(const std::string& path, SaveBrowserSlot& slot) {
             }
         } else if (startsWith(line, "DIVISION ")) {
             slot.division = divisionDisplay(trim(line.substr(9)));
-        } else if (startsWith(line, "MYTEAM ")) {
-            slot.club = trim(line.substr(7));
-            hasClub = !slot.club.empty();
+        } else if (line == "MYTEAM" || startsWith(line, "MYTEAM ")) {
+            const std::string teamName =
+                line == "MYTEAM" ? std::string() : trim(line.substr(7));
+            hasClub = !teamName.empty();
+            hasUnemployedSlot = teamName.empty();
+            slot.club = hasClub ? teamName : "Sin club";
+        } else if (startsWith(line, "HUMANS ")) {
+            hasHumanProfile = !trim(line.substr(7)).empty();
         } else if (startsWith(line, "MANAGER ")) {
             slot.manager = firstField(line.substr(8), '|');
+            hasValidManager = !slot.manager.empty();
             if (slot.manager.empty()) slot.manager = "Sin manager";
         }
     }
 
-    return hasSeason && hasClub;
+    const bool metadataReadable =
+        hasSeason &&
+        (hasClub ||
+         (hasUnemployedSlot && hasHumanProfile && hasValidManager));
+
+    if (metadataReadable) return true;
+    if (!slot.hasBackup) return false;
+
+    slot.club = "Posible partida danada";
+    slot.division = "Comprobar respaldo";
+    slot.seasonWeek = "Datos no legibles";
+    return true;
 }
 
 void addUniqueCandidate(std::vector<std::string>& candidates, const std::string& path) {
@@ -147,9 +187,11 @@ void addUniqueCandidate(std::vector<std::string>& candidates, const std::string&
 void addSaveFolderCandidates(std::vector<std::string>& candidates) {
 #ifdef _WIN32
     const std::string savesRoot = resolveProjectPath("saves");
-    WIN32_FIND_DATAW findData{};
-    HANDLE handle = FindFirstFileW(gui_win32::utf8ToWide(joinPath(savesRoot, "*.txt")).c_str(), &findData);
-    if (handle == INVALID_HANDLE_VALUE) return;
+    // FOOTBALLITO_SAVE_CONTAINER_V1_1454Q14H79_BROWSER
+    for (const char* mask : {"*.txt", "*.footballito"}) {
+        WIN32_FIND_DATAW findData{};
+        HANDLE handle = FindFirstFileW(gui_win32::utf8ToWide(joinPath(savesRoot, mask)).c_str(), &findData);
+        if (handle == INVALID_HANDLE_VALUE) continue;
     do {
         const std::string name = gui_win32::wideToUtf8(findData.cFileName);
         if (name == "." || name == "..") continue;
@@ -158,7 +200,8 @@ void addSaveFolderCandidates(std::vector<std::string>& candidates) {
         if ((findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
         addUniqueCandidate(candidates, joinPath("saves", name));
     } while (FindNextFileW(handle, &findData));
-    FindClose(handle);
+        FindClose(handle);
+    }
 #else
     (void)candidates;
 #endif
@@ -304,7 +347,7 @@ GuiPageModel buildSavesPageModel(AppState& state) {
 
     } else {
         detail << "No se encontraron archivos de carrera validos.\r\n\r\n";
-        detail << "Crea una carrera nueva y usa Guardar para generar saves/career_save.txt.";
+        detail << "Crea una carrera nueva y usa Guardar para generar un archivo .footballito.";
     }
     model.detail.content = detail.str();
 

@@ -39,6 +39,61 @@ bool playerRejectsMove(const Career& career,
                        std::string& reason);
 bool renewalNeedsStrongerPromise(const Player& player, NegotiationPromise promise, int currentWeek);
 
+ClubTransferNegotiationResponse evaluateClubTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    const ClubTransferNegotiationSession& session,
+    const TransferOffer& offer);
+
+PlayerTransferNegotiationResponse evaluatePlayerTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    const PlayerTransferNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise);
+
+PlayerTransferNegotiationResponse submitPlayerTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    PlayerTransferNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise);
+
+void withdrawPlayerTransferNegotiation(
+    PlayerTransferNegotiationSession& session);
+
+PlayerTransferNegotiationSession beginPlayerTransferNegotiation(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    const ClubTransferNegotiationSession& clubSession,
+    NegotiationProfile profile,
+    NegotiationPromise promise);
+
+ClubTransferNegotiationResponse submitClubTransferNegotiationOffer(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player,
+    ClubTransferNegotiationSession& session,
+    const TransferOffer& offer);
+
+void withdrawClubTransferNegotiation(
+    ClubTransferNegotiationSession& session);
+
+ClubTransferNegotiationSession beginClubTransferNegotiation(
+    const Career& career,
+    const Team& buyer,
+    const Team& seller,
+    const Player& player);
+
 NegotiationState runTransferNegotiation(const Career& career,
                                         const Team& buyer,
                                         const Team& seller,
@@ -57,6 +112,30 @@ NegotiationState runPreContractNegotiation(const Career& career,
                                            const Player& player,
                                            NegotiationProfile profile,
                                            NegotiationPromise promise);
+RenewalNegotiationSession beginRenewalNegotiation(
+    const Team& team,
+    const Player& player,
+    NegotiationPromise promise,
+    int currentWeek);
+
+RenewalNegotiationResponse evaluateRenewalNegotiationOffer(
+    const Team& team,
+    const Player& player,
+    const RenewalNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise,
+    int currentWeek);
+RenewalNegotiationResponse submitRenewalNegotiationOffer(
+    const Team& team,
+    const Player& player,
+    RenewalNegotiationSession& session,
+    const ContractOffer& offer,
+    NegotiationPromise promise,
+    int currentWeek);
+
+void withdrawRenewalNegotiation(
+    RenewalNegotiationSession& session);
+
 NegotiationState runRenewalNegotiation(const Career& career,
                                        const Team& team,
                                        const Player& player,

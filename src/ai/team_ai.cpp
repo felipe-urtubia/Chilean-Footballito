@@ -1,3 +1,4 @@
+#include "career/career_runtime.h"
 #include "ai/team_ai.h"
 
 #include "engine/team_personality.h"
@@ -552,6 +553,62 @@ void adjustCpuTactics(Team& team, const Team& opponent, const Team* myTeam) {
         team.width = clampInt(team.width, 2, 4);
         if (team.matchInstruction == "Equilibrado") team.markingStyle = "Zonal";
     }
+
+    // Dificultad tactica frente al usuario.
+    // No alterar el equilibrio de los enfrentamientos CPU contra CPU.
+    if (myTeam != nullptr && &opponent == myTeam) {
+        switch (currentCareerRuntimeContext().difficulty) {
+            case GameDifficulty::Accessible:
+                // Menor intensidad y ritmo frente al usuario.
+                team.pressingIntensity =
+                    max(1, team.pressingIntensity - 1);
+                team.tempo = max(1, team.tempo - 1);
+                break;
+
+            case GameDifficulty::Normal:
+                // Mantener exactamente la seleccion tactica existente.
+                break;
+
+            case GameDifficulty::Challenging:
+                // Presionar mas solamente si el plantel puede sostenerlo.
+                if (avgFitness >= 68 && unavailable < 4) {
+                    team.pressingIntensity =
+                        min(5, team.pressingIntensity + 1);
+                }
+
+                // Responder a rivales que presionan adelantados.
+                if (opponentAggressive &&
+                    team.tactics != "Defensive") {
+                    team.matchInstruction = "Juego directo";
+                    team.tempo = max(team.tempo, 4);
+                }
+                break;
+
+            case GameDifficulty::Realistic:
+                // Priorizar una administracion fisica sostenible.
+                if (avgFitness < 70 || unavailable >= 3) {
+                    team.pressingIntensity =
+                        max(1, team.pressingIntensity - 1);
+
+                    if (avgFitness < 62 &&
+                        team.tactics != "Defensive") {
+                        team.matchInstruction = "Pausar juego";
+                    }
+                } else if (opponentAggressive &&
+                           team.tactics != "Defensive") {
+                    // Salir de la presion sin exponer tanto la defensa.
+                    team.matchInstruction = "Juego directo";
+                    team.defensiveLine =
+                        min(team.defensiveLine, 3);
+                } else if (opponent.defensiveLine <= 2 &&
+                           team.tactics != "Defensive") {
+                    // Buscar amplitud contra bloques bajos.
+                    team.matchInstruction = "Por bandas";
+                    team.width = max(team.width, 4);
+                }
+                break;
+        }
+    }
 }
 
 bool applyInMatchCpuAdjustment(Team& team,
@@ -563,7 +620,8 @@ bool applyInMatchCpuAdjustment(Team& team,
                                int availablePlayers,
                                int cautionedPlayers,
                                int opponentAvailablePlayers,
-                               int momentumScore) {
+                               int momentumScore,
+                               bool facingHuman) {
     bool changed = false;
     int scoreDiff = goalsFor - goalsAgainst;
     int avgFitness = averageAvailableFitness(team);
@@ -641,6 +699,98 @@ bool applyInMatchCpuAdjustment(Team& team,
                                  avgFitness,
                                  note);
 
+    // Ajustes tacticos segun dificultad, solo frente al usuario.
+    // La politica existente se ejecuta primero y Normal no la altera.
+    if (facingHuman && strategicAdjustmentAllowed) {
+        const int previousPressing = team.pressingIntensity;
+        const int previousTempo = team.tempo;
+        const int previousDefensiveLine = team.defensiveLine;
+        const string previousInstruction = team.matchInstruction;
+
+        string difficultyNote;
+
+        switch (currentCareerRuntimeContext().difficulty) {
+            case GameDifficulty::Accessible:
+                // Menor capacidad de intensificar la remontada.
+                if (scoreDiff < 0 && minute >= 55) {
+                    team.pressingIntensity =
+                        max(1, team.pressingIntensity - 1);
+                    team.tempo =
+                        max(1, team.tempo - 1);
+
+                    difficultyNote =
+                        "el rival administra su presion y reduce el ritmo";
+                }
+                break;
+
+            case GameDifficulty::Normal:
+                // Conservar la respuesta tactica existente.
+                break;
+
+            case GameDifficulty::Challenging:
+                if (scoreDiff < 0 &&
+                    minute >= 50 &&
+                    avgFitness >= 68 &&
+                    availablePlayers >= 11) {
+                    // Reaccion ofensiva con recursos fisicos suficientes.
+                    team.pressingIntensity =
+                        min(5, team.pressingIntensity + 1);
+                    team.tempo =
+                        min(5, team.tempo + 1);
+
+                    difficultyNote =
+                        "el rival intensifica la presion para remontar";
+                } else if (scoreDiff > 0 && minute >= 70) {
+                    // Proteger una ventaja en el tramo final.
+                    team.defensiveLine =
+                        max(1, team.defensiveLine - 1);
+
+                    difficultyNote =
+                        "el rival protege su ventaja retrasando la linea";
+                }
+                break;
+
+            case GameDifficulty::Realistic:
+                if (avgFitness < 62 && minute >= 60) {
+                    // Reducir la exigencia con desgaste acumulado.
+                    team.pressingIntensity =
+                        max(1, team.pressingIntensity - 1);
+                    team.tempo =
+                        max(1, team.tempo - 1);
+
+                    if (team.tactics != "Defensive") {
+                        team.matchInstruction = "Pausar juego";
+                    }
+
+                    difficultyNote =
+                        "el rival adapta su ritmo al desgaste fisico";
+                } else if (scoreDiff > 0 && minute >= 70) {
+                    // Gestionar el resultado con una linea mas prudente.
+                    team.defensiveLine =
+                        max(1, team.defensiveLine - 1);
+
+                    difficultyNote =
+                        "el rival ajusta su bloque para conservar la ventaja";
+                }
+                break;
+        }
+
+        const bool difficultyChanged =
+            team.pressingIntensity != previousPressing ||
+            team.tempo != previousTempo ||
+            team.defensiveLine != previousDefensiveLine ||
+            team.matchInstruction != previousInstruction;
+
+        if (difficultyChanged) {
+            changed = true;
+            team.lastTacticalChangeMinute = minute;
+
+            if (!difficultyNote.empty()) {
+                if (!note.empty()) note += "; ";
+                note += difficultyNote;
+            }
+        }
+    }
     if (team.tactics != initialTactics) {
         team.lastTacticalChangeMinute = minute;
     }

@@ -136,6 +136,10 @@ Career::Career()
     : myTeam(nullptr),
       currentSeason(1),
       currentWeek(1),
+      currentDay(5),
+      currentDate{2026, 1, 30},
+      leagueMatchesPlayedThisWeek(false),
+      leaguePointsDeltaThisWeek(0),
       saveFile("saves/career_save.txt"),
       managerName("Manager"),
       managerReputation(50),
@@ -824,7 +828,7 @@ void Career::syncActiveHumanManager() {
     active.managerName = managerName.empty() ? (active.managerName.empty() ? "Manager" : active.managerName)
                                              : managerName;
     active.reputation = clampInt(managerReputation <= 0 ? active.reputation : managerReputation, 1, 100);
-    if (myTeam) active.teamName = myTeam->name;
+    active.teamName = myTeam ? myTeam->name : "";
 }
 
 void Career::applyActiveHumanManager() {

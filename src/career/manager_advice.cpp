@@ -317,9 +317,15 @@ vector<string> buildCareerStorylines(const Career& career, size_t limit) {
     }
     if (!career.history.empty()) {
         const SeasonHistoryEntry& last = career.history.back();
-        pushUniqueLine(lines,
-                       "Memoria reciente: el club llega desde T" + to_string(last.season) +
-                           " con cierre " + to_string(last.finish) + " y nota \"" + last.note + "\".");
+        if (last.club == "Sin club") {
+            pushUniqueLine(lines,
+                           "Memoria reciente: temporada T" + to_string(last.season) +
+                               " cerrada sin club; nota \"" + last.note + "\".");
+        } else {
+            pushUniqueLine(lines,
+                           "Memoria reciente: el club llega desde T" + to_string(last.season) +
+                               " con cierre " + to_string(last.finish) + " y nota \"" + last.note + "\".");
+        }
     }
     if (!career.activePromises.empty()) {
         pushUniqueLine(lines, "El vestuario sigue midiendo si las promesas del manager se cumplen o se rompen.");

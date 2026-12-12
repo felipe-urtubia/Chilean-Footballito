@@ -329,7 +329,10 @@ void displaySeasonHistory(const Career& career) {
     }
     for (const auto& entry : career.history) {
         cout << "Temporada " << entry.season << " | " << divisionDisplay(entry.division)
-             << " | Club " << entry.club << " | Puesto " << entry.finish << endl;
+             << " | Club " << entry.club;
+        if (entry.finish > 0) cout << " | Puesto " << entry.finish;
+        else cout << " | Sin puesto";
+        cout << endl;
         cout << "  Campeon: " << entry.champion << endl;
         if (!entry.promoted.empty()) cout << "  Ascensos: " << entry.promoted << endl;
         if (!entry.relegated.empty()) cout << "  Descensos: " << entry.relegated << endl;

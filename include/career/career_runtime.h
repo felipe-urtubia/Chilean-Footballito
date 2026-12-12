@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/models.h"
+#include "engine/game_settings.h"
 
 #include <string>
 #include <vector>
@@ -51,6 +52,7 @@ struct CareerRuntimeContext {
     IncomingOfferDecisionCallback incomingOfferDecision = nullptr;
     ContractRenewalDecisionCallback contractRenewalDecision = nullptr;
     WeekSimulationPresentation presentation = WeekSimulationPresentation::Detailed;
+    GameDifficulty difficulty = GameDifficulty::Normal;
 };
 
 class ScopedCareerRuntimeContext {
@@ -75,6 +77,7 @@ void setLiveMatchDecisionCallback(LiveMatchDecisionCallback callback);
 void setIncomingOfferDecisionCallback(IncomingOfferDecisionCallback callback);
 void setContractRenewalDecisionCallback(ContractRenewalDecisionCallback callback);
 void setWeekSimulationPresentation(WeekSimulationPresentation presentation);
+void setGameDifficulty(GameDifficulty difficulty);
 
 CareerRuntimeContext currentCareerRuntimeContext();
 ManagerJobSelectionCallback managerJobSelectionCallback();

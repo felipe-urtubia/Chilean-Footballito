@@ -2,6 +2,7 @@
 #include "gui/gui_audio.h"
 #include "gui/gui_internal.h"
 #include "ui/global_search.h"
+#include <algorithm>
 #include <cstring>
 #include <commctrl.h>
 
@@ -9,7 +10,43 @@
 
 namespace gui_win32 {
 
+constexpr UINT_PTR kWheelTimer = 0x4D33;
+
+void stopWheelScroll(AppState& state) {
+    if (state.wheelScroll.active) {
+        KillTimer(state.window, kWheelTimer);
+        state.wheelScroll.active = false;
+    }
+}
+
 namespace {
+
+void releasePaintBuffer(AppState& state) {
+    if (state.paintDC) DeleteDC(state.paintDC);
+    if (state.paintBitmap) DeleteObject(state.paintBitmap);
+    state.paintDC = nullptr;
+    state.paintBitmap = nullptr;
+    state.paintSize = {};
+}
+
+HDC windowPaintBuffer(AppState& state, HDC target) {
+    RECT client{};
+    GetClientRect(state.window, &client);
+    if (client.right <= 0 || client.bottom <= 0) return nullptr;
+    if (state.paintDC && state.paintSize.cx == client.right &&
+        state.paintSize.cy == client.bottom) return state.paintDC;
+
+    releasePaintBuffer(state);
+    state.paintDC = CreateCompatibleDC(target);
+    state.paintBitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
+    if (!state.paintDC || !state.paintBitmap || !SelectObject(state.paintDC, state.paintBitmap)) {
+        releasePaintBuffer(state);
+        return nullptr;
+    }
+    state.paintSize = {client.right, client.bottom};
+    return state.paintDC;
+}
+
 
 using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
 using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
@@ -136,17 +173,67 @@ void openPageWithFilter(AppState& state, GuiPage page, const std::string& filter
     refreshCurrentPage(state);
 }
 
-bool scrollViewportTo(AppState& state, int target) {
-    const int clamped = std::max(0, std::min(target, std::max(0, state.maxPageScrollY)));
+bool applyScrollPosition(AppState& state, int target) {
+    const int clamped = std::clamp(target, 0, std::max(0, state.maxPageScrollY));
     if (clamped == state.pageScrollY) return false;
     state.pageScrollY = clamped;
-    layoutWindow(state);
-    InvalidateRect(state.window, nullptr, TRUE);
+    const bool viewportOnly = isCareerPage(state.currentPage) &&
+        !state.simulationProgressActive && !IsRectEmpty(&state.layout.scrollViewport);
+    layoutWindow(state, viewportOnly);
+    // Una sola invalidacion por paso. Windows agrupa los eventos consecutivos.
+    RedrawWindow(state.window, viewportOnly ? &state.layout.scrollViewport : nullptr,
+                 nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
     return true;
+}
+
+bool scrollViewportTo(AppState& state, int target) {
+    stopWheelScroll(state);
+    return applyScrollPosition(state, target);
 }
 
 bool scrollViewportBy(AppState& state, int delta) {
     return scrollViewportTo(state, state.pageScrollY + delta);
+}
+
+bool scrollWheelBy(AppState& state, int delta) {
+    if (!isCareerPage(state.currentPage) || state.simulationProgressActive) {
+        return scrollViewportBy(state, delta);
+    }
+    auto& wheel = state.wheelScroll;
+    // Acumular pasos consecutivos y responder al invertir la direccion.
+    const bool continuing = wheel.active && ((wheel.target > state.pageScrollY) == (delta > 0));
+    const int base = continuing ? wheel.target : state.pageScrollY;
+    const int target = std::clamp(base + delta, 0, state.maxPageScrollY);
+    // Varias entradas del panel tactil pueden llegar antes del mismo fotograma.
+    if (continuing && (target == wheel.target || wheel.from == state.pageScrollY)) {
+        wheel.target = target;
+        return true;
+    }
+    if (target == state.pageScrollY) {
+        stopWheelScroll(state);
+        return false;
+    }
+    if (!wheel.active) {
+        BOOL animate = TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+        if (!animate || !SetTimer(state.window, kWheelTimer, 15, nullptr)) {
+            return applyScrollPosition(state, target);
+        }
+    }
+    wheel = {state.pageScrollY, target, GetTickCount(), true};
+    return true;
+}
+
+void advanceWheelScroll(AppState& state) {
+    const auto& wheel = state.wheelScroll;
+    if (!wheel.active) return;
+    constexpr int durationMs = 120;
+    const DWORD elapsed = GetTickCount() - wheel.start;
+    const int remaining = elapsed >= durationMs ? 0 : durationMs - static_cast<int>(elapsed);
+    const int next = wheel.target - MulDiv(wheel.target - wheel.from,
+                                           remaining * remaining, durationMs * durationMs);
+    if (next == wheel.target) stopWheelScroll(state);
+    applyScrollPosition(state, next);
 }
 
 int pageScrollStep(const AppState& state) {
@@ -803,6 +890,39 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             if (reinterpret_cast<LPNMHDR>(lParam)->idFrom == IDC_SQUAD_LIST ||
                 reinterpret_cast<LPNMHDR>(lParam)->idFrom == IDC_TABLE_LIST ||
                 reinterpret_cast<LPNMHDR>(lParam)->idFrom == IDC_TRANSFER_LIST) {
+                if (reinterpret_cast<LPNMHDR>(lParam)->code == LVN_GETINFOTIPW) {
+                    auto* info = reinterpret_cast<NMLVGETINFOTIPW*>(lParam);
+
+                    if (info->iItem >= 0 && info->pszText && info->cchTextMax > 0) {
+                        int subItem = info->iSubItem;
+
+                        LVHITTESTINFO hit{};
+                        if (GetCursorPos(&hit.pt) &&
+                            ScreenToClient(info->hdr.hwndFrom, &hit.pt) &&
+                            ListView_SubItemHitTest(info->hdr.hwndFrom, &hit) >= 0 &&
+                            hit.iItem == info->iItem) {
+                            subItem = hit.iSubItem;
+                        }
+
+                        wchar_t cellText[2048]{};
+                        LVITEMW cell{};
+                        cell.iSubItem = subItem;
+                        cell.pszText = cellText;
+                        cell.cchTextMax =
+                            static_cast<int>(sizeof(cellText) / sizeof(cellText[0]));
+
+                        SendMessageW(
+                            info->hdr.hwndFrom,
+                            LVM_GETITEMTEXTW,
+                            static_cast<WPARAM>(info->iItem),
+                            reinterpret_cast<LPARAM>(&cell)
+                        );
+
+                        lstrcpynW(info->pszText, cellText, info->cchTextMax);
+                    }
+
+                    return 0;
+                }
                 if (reinterpret_cast<LPNMHDR>(lParam)->code == LVN_ITEMCHANGED ||
                     reinterpret_cast<LPNMHDR>(lParam)->code == NM_CLICK) {
                     handleListSelectionChange(*state, static_cast<int>(reinterpret_cast<LPNMHDR>(lParam)->idFrom));
@@ -822,6 +942,741 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             }
             break;
         case WM_DRAWITEM:
+            // FOOTBALLITO_TACTICS_CALLUP_STYLE_269
+            // Estilo visual de las cinco acciones de convocatoria.
+            // No modifica comandos, identificadores ni seleccion.
+
+            if (state && lParam != 0 &&
+                state->currentPage == GuiPage::Tactics) {
+
+                const auto* action =
+                    reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+
+                if (action->CtlType == ODT_BUTTON &&
+                    action->hwndItem &&
+                    IsWindow(action->hwndItem)) {
+
+                    wchar_t caption[128]{};
+
+                    GetWindowTextW(
+                        action->hwndItem,
+                        caption,
+                        128);
+
+                    const std::wstring name(caption);
+
+                    int kind = -1;
+
+                    if (name == L"Titular") {
+                        kind = 0;
+                    } else if (name == L"Suplente") {
+                        kind = 1;
+                    } else if (name == L"Fuera") {
+                        kind = 2;
+                    } else if (name == L"Auto convocatoria") {
+                        kind = 3;
+                    } else if (name == L"Aplicar convocatoria") {
+                        kind = 4;
+                    }
+
+                    if (kind >= 0) {
+
+                        const COLORREF backgrounds[5] = {
+                            RGB(12, 43, 66),
+                            RGB(12, 91, 66),
+                            RGB(53, 35, 43),
+                            RGB(13, 43, 58),
+                            RGB(8, 109, 77)
+                        };
+
+                        const COLORREF outlines[5] = {
+                            RGB(60, 142, 204),
+                            RGB(52, 174, 126),
+                            RGB(171, 83, 91),
+                            RGB(59, 164, 176),
+                            RGB(83, 212, 152)
+                        };
+
+                        const COLORREF accents[5] = {
+                            RGB(94, 195, 239),
+                            RGB(95, 224, 166),
+                            RGB(229, 115, 115),
+                            RGB(85, 206, 208),
+                            RGB(140, 247, 178)
+                        };
+
+                        HDC hdc = action->hDC;
+                        RECT rect = action->rcItem;
+
+                        const bool pressed =
+                            (action->itemState & ODS_SELECTED) != 0;
+
+                        const bool disabled =
+                            (action->itemState & ODS_DISABLED) != 0 ||
+                            !IsWindowEnabled(action->hwndItem);
+
+                        const int saved = SaveDC(hdc);
+
+                        if (saved > 0) {
+
+                            COLORREF background = disabled
+                                ? RGB(26, 39, 48)
+                                : backgrounds[kind];
+
+                            COLORREF outline = disabled
+                                ? RGB(54, 69, 80)
+                                : outlines[kind];
+
+                            COLORREF accent = disabled
+                                ? RGB(87, 101, 113)
+                                : accents[kind];
+
+                            if (pressed && !disabled) {
+                                background = RGB(
+                                    GetRValue(background) / 2,
+                                    GetGValue(background) / 2,
+                                    GetBValue(background) / 2);
+                            }
+
+                            HBRUSH fill = CreateSolidBrush(background);
+
+                            if (fill) {
+                                FillRect(hdc, &rect, fill);
+                                DeleteObject(fill);
+                            }
+
+                            HBRUSH border = CreateSolidBrush(outline);
+
+                            if (border) {
+                                FrameRect(hdc, &rect, border);
+                                DeleteObject(border);
+                            }
+
+                            RECT accentRect{
+                                rect.left + 3,
+                                rect.bottom - 4,
+                                rect.right - 3,
+                                rect.bottom - 2
+                            };
+
+                            HBRUSH accentBrush =
+                                CreateSolidBrush(accent);
+
+                            if (accentBrush) {
+                                FillRect(hdc, &accentRect, accentBrush);
+                                DeleteObject(accentBrush);
+                            }
+
+                            SetBkMode(hdc, TRANSPARENT);
+
+                            SetTextColor(
+                                hdc,
+                                disabled
+                                    ? RGB(145, 158, 167)
+                                    : RGB(244, 249, 251));
+
+                            SelectObject(
+                                hdc,
+                                state->font
+                                    ? state->font
+                                    : static_cast<HFONT>(
+                                        GetStockObject(
+                                            DEFAULT_GUI_FONT)));
+
+                            RECT textRect = rect;
+                            textRect.bottom -= 2;
+
+                            if (pressed) {
+                                OffsetRect(&textRect, 1, 1);
+                            }
+
+                            DrawTextW(
+                                hdc,
+                                caption,
+                                -1,
+                                &textRect,
+                                DT_CENTER |
+                                DT_VCENTER |
+                                DT_SINGLELINE |
+                                DT_END_ELLIPSIS |
+                                DT_NOPREFIX);
+
+                            if ((action->itemState & ODS_FOCUS) != 0) {
+                                RECT focusRect = rect;
+                                InflateRect(&focusRect, -4, -4);
+                                DrawFocusRect(hdc, &focusRect);
+                            }
+
+                            RestoreDC(hdc, saved);
+                            return TRUE;
+                        }
+                    }
+                }
+            }
+            // FOOTBALLITO_TACTICS_ACTION_STYLE_267
+            // Personalizar solo los dos botones tacticos.
+            // No modificar identificadores, comandos ni eventos.
+            if (state && lParam != 0 &&
+                state->currentPage == GuiPage::Tactics) {
+
+                const auto* action =
+                    reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+
+                if (action->CtlType == ODT_BUTTON &&
+                    action->hwndItem &&
+                    IsWindow(action->hwndItem)) {
+
+                    wchar_t caption[128]{};
+
+                    GetWindowTextW(
+                        action->hwndItem,
+                        caption,
+                        128);
+
+                    const std::wstring buttonText(caption);
+
+                    const bool planRival =
+                        buttonText == L"Plan rival";
+
+                    const bool entrenamiento =
+                        buttonText == L"Entreno+";
+
+                    if (planRival || entrenamiento) {
+
+                        HDC hdc = action->hDC;
+                        RECT rect = action->rcItem;
+
+                        const bool pressed =
+                            (action->itemState & ODS_SELECTED) != 0;
+
+                        const bool disabled =
+                            (action->itemState & ODS_DISABLED) != 0;
+
+                        const COLORREF background = disabled
+                            ? RGB(24, 38, 49)
+                            : entrenamiento
+                                ? (pressed
+                                    ? RGB(78, 57, 18)
+                                    : RGB(47, 39, 22))
+                                : (pressed
+                                    ? RGB(16, 63, 78)
+                                    : RGB(11, 38, 56));
+
+                        const COLORREF outline = disabled
+                            ? RGB(55, 70, 82)
+                            : entrenamiento
+                                ? RGB(218, 174, 74)
+                                : RGB(70, 155, 196);
+
+                        const COLORREF accent = disabled
+                            ? RGB(88, 103, 115)
+                            : entrenamiento
+                                ? RGB(235, 187, 83)
+                                : RGB(91, 209, 203);
+
+                        const int saved = SaveDC(hdc);
+
+                        if (saved > 0) {
+
+                            HBRUSH fill =
+                                CreateSolidBrush(background);
+
+                            if (fill) {
+                                FillRect(hdc, &rect, fill);
+                                DeleteObject(fill);
+                            }
+
+                            HBRUSH border =
+                                CreateSolidBrush(outline);
+
+                            if (border) {
+                                FrameRect(hdc, &rect, border);
+                                DeleteObject(border);
+                            }
+
+                            RECT accentRect{
+                                rect.left + 3,
+                                rect.bottom - 4,
+                                rect.right - 3,
+                                rect.bottom - 2
+                            };
+
+                            HBRUSH accentBrush =
+                                CreateSolidBrush(accent);
+
+                            if (accentBrush) {
+                                FillRect(
+                                    hdc,
+                                    &accentRect,
+                                    accentBrush);
+                                DeleteObject(accentBrush);
+                            }
+
+                            SetBkMode(hdc, TRANSPARENT);
+
+                            SetTextColor(
+                                hdc,
+                                disabled
+                                    ? RGB(136, 152, 161)
+                                    : RGB(242, 248, 251));
+
+                            SelectObject(
+                                hdc,
+                                state->font
+                                    ? state->font
+                                    : static_cast<HFONT>(
+                                        GetStockObject(
+                                            DEFAULT_GUI_FONT)));
+
+                            RECT textRect = rect;
+                            textRect.bottom -= 2;
+
+                            if (pressed) {
+                                OffsetRect(&textRect, 1, 1);
+                            }
+
+                            DrawTextW(
+                                hdc,
+                                caption,
+                                -1,
+                                &textRect,
+                                DT_CENTER |
+                                DT_VCENTER |
+                                DT_SINGLELINE |
+                                DT_END_ELLIPSIS |
+                                DT_NOPREFIX);
+
+                            if ((action->itemState & ODS_FOCUS) != 0) {
+                                RECT focusRect = rect;
+                                InflateRect(&focusRect, -4, -4);
+                                DrawFocusRect(hdc, &focusRect);
+                            }
+
+                            RestoreDC(hdc, saved);
+                            return TRUE;
+                        }
+                    }
+                }
+            }
+            // FOOTBALLITO_SQUAD_ACTION_STYLE_244
+            // Presentacion moderna de las acciones de jugadores.
+            // No modifica los comandos ni sus identificadores.
+            if (state && lParam != 0 &&
+                state->currentPage == GuiPage::Squad) {
+
+                const auto* action =
+                    reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+
+                if (action->CtlType == ODT_BUTTON) {
+
+                    const HWND button = action->hwndItem;
+
+                    const bool isSquadAction =
+                        button == state->loanButton ||
+                        button == state->renewButton ||
+                        button == state->sellButton ||
+                        button == state->planButton ||
+                        button == state->instructionButton;
+
+                    if (isSquadAction) {
+
+                        const bool pressed =
+                            (action->itemState & ODS_SELECTED) != 0;
+
+                        const bool disabled =
+                            (action->itemState & ODS_DISABLED) != 0;
+
+                        const bool renew =
+                            button == state->renewButton;
+
+                        const bool sell =
+                            button == state->sellButton;
+
+                        const bool talk =
+                            button == state->instructionButton;
+
+                        const COLORREF background = disabled
+                            ? RGB(23, 36, 46)
+                            : renew
+                                ? (pressed
+                                    ? RGB(5, 85, 64)
+                                    : RGB(6, 104, 77))
+                                : (pressed
+                                    ? RGB(19, 55, 76)
+                                    : RGB(11, 35, 53));
+
+                        const COLORREF borderColor = disabled
+                            ? RGB(51, 66, 77)
+                            : renew
+                                ? RGB(91, 208, 151)
+                                : sell
+                                    ? RGB(194, 155, 72)
+                                    : RGB(66, 120, 154);
+
+                        const COLORREF accent = disabled
+                            ? RGB(68, 82, 93)
+                            : renew
+                                ? RGB(113, 225, 165)
+                                : sell
+                                    ? RGB(224, 179, 79)
+                                    : talk
+                                        ? RGB(97, 196, 214)
+                                        : RGB(87, 151, 205);
+
+                        HDC hdc = action->hDC;
+                        RECT rect = action->rcItem;
+
+                        const int saved = SaveDC(hdc);
+
+                        if (saved > 0) {
+
+                            HBRUSH fill =
+                                CreateSolidBrush(background);
+
+                            if (fill) {
+                                FillRect(hdc, &rect, fill);
+                                DeleteObject(fill);
+                            }
+
+                            HBRUSH border =
+                                CreateSolidBrush(borderColor);
+
+                            if (border) {
+                                FrameRect(hdc, &rect, border);
+                                DeleteObject(border);
+                            }
+
+                            RECT accentRect{
+                                rect.left + 2,
+                                rect.bottom - 4,
+                                rect.right - 2,
+                                rect.bottom - 2
+                            };
+
+                            HBRUSH accentBrush =
+                                CreateSolidBrush(accent);
+
+                            if (accentBrush) {
+                                FillRect(hdc, &accentRect, accentBrush);
+                                DeleteObject(accentBrush);
+                            }
+
+                            SetBkMode(hdc, TRANSPARENT);
+
+                            SetTextColor(
+                                hdc,
+                                disabled
+                                    ? RGB(134, 152, 164)
+                                    : RGB(241, 248, 251));
+
+                            SelectObject(
+                                hdc,
+                                state->font
+                                    ? state->font
+                                    : static_cast<HFONT>(
+                                        GetStockObject(
+                                            DEFAULT_GUI_FONT)));
+
+                            wchar_t caption[128]{};
+                            GetWindowTextW(button, caption, 128);
+
+                            RECT textRect = rect;
+                            textRect.bottom -= 2;
+
+                            if (pressed) {
+                                OffsetRect(&textRect, 1, 1);
+                            }
+
+                            DrawTextW(
+                                hdc,
+                                caption,
+                                -1,
+                                &textRect,
+                                DT_CENTER | DT_VCENTER |
+                                DT_SINGLELINE |
+                                DT_END_ELLIPSIS |
+                                DT_NOPREFIX);
+
+                            if ((action->itemState & ODS_FOCUS) != 0) {
+                                RECT focus = rect;
+                                InflateRect(&focus, -4, -4);
+                                DrawFocusRect(hdc, &focus);
+                            }
+
+                            RestoreDC(hdc, saved);
+                        }
+
+                        return TRUE;
+                    }
+                }
+            }
+
+            if (state && lParam != 0 && usesClubPageStyle(state->currentPage)) {
+                const auto* nav = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+                if (nav->CtlType == ODT_BUTTON) {
+                    const int id = static_cast<int>(nav->CtlID);
+                    if (isPageButtonId(id)) {
+                        const HWND button = nav->hwndItem;
+                        const bool active = pageForControlId(id) == state->currentPage;
+                        const bool pressed =
+                            (nav->itemState & ODS_SELECTED) != 0;
+
+                        const bool disabled =
+                            (nav->itemState & ODS_DISABLED) != 0;
+
+                        const COLORREF background =
+                            active
+                                ? (pressed
+                                    ? RGB(5, 91, 67)
+                                    : RGB(5, 111, 78))
+                                : (pressed
+                                    ? RGB(18, 62, 76)
+                                    : RGB(11, 36, 53));
+
+                        const COLORREF borderColor =
+                            active
+                                ? RGB(88, 207, 156)
+                                : RGB(47, 91, 111);
+
+                        HDC hdc = nav->hDC;
+                        RECT rect = nav->rcItem;
+
+                        const int saved = SaveDC(hdc);
+
+                        if (saved > 0) {
+                            HBRUSH fill =
+                                CreateSolidBrush(background);
+
+                            if (fill) {
+                                FillRect(hdc, &rect, fill);
+                                DeleteObject(fill);
+                            }
+
+                            HBRUSH border =
+                                CreateSolidBrush(borderColor);
+
+                            if (border) {
+                                FrameRect(hdc, &rect, border);
+                                DeleteObject(border);
+                            }
+
+                            RECT accent{
+                                rect.left + 1,
+                                rect.top + 1,
+                                rect.left + 5,
+                                rect.bottom - 1
+                            };
+
+                            HBRUSH accentBrush = CreateSolidBrush(
+                                active
+                                    ? RGB(101, 233, 172)
+                                    : RGB(67, 119, 144));
+
+                            if (accentBrush) {
+                                FillRect(hdc, &accent, accentBrush);
+                                DeleteObject(accentBrush);
+                            }
+
+                            const wchar_t* symbol = L"";
+
+                            if (button == state->dashboardButton)
+                                symbol = L"I";
+                            else if (button == state->squadButton)
+                                symbol = L"P";
+                            else if (button == state->tacticsButton)
+                                symbol = L"T";
+                            else if (button == state->calendarButton)
+                                symbol = L"C";
+                            else if (button == state->leagueButton)
+                                symbol = L"L";
+                            else if (button == state->transfersButton)
+                                symbol = L"F";
+                            else if (button == state->financesButton)
+                                symbol = L"$";
+                            else if (button == state->youthButton)
+                                symbol = L"J";
+                            else if (button == state->boardButton)
+                                symbol = L"D";
+                            else if (button == state->newsButton)
+                                symbol = L"N";
+
+                            const LONG iconInset = std::clamp(
+                                (rect.bottom - rect.top - scaleByDpi(*state, 20)) / 2, 1L, 7L);
+                            RECT symbolRect{
+                                rect.left + 12,
+                                rect.top + iconInset,
+                                rect.left + 34,
+                                rect.bottom - iconInset
+                            };
+
+                            HBRUSH iconBackground = CreateSolidBrush(
+                                active
+                                    ? RGB(13, 128, 94)
+                                    : RGB(16, 49, 68));
+
+                            if (iconBackground) {
+                                FillRect(
+                                    hdc,
+                                    &symbolRect,
+                                    iconBackground);
+                                DeleteObject(iconBackground);
+                            }
+
+                            HBRUSH iconBorder = CreateSolidBrush(
+                                active
+                                    ? RGB(163, 245, 205)
+                                    : RGB(86, 153, 187));
+
+                            if (iconBorder) {
+                                FrameRect(
+                                    hdc,
+                                    &symbolRect,
+                                    iconBorder);
+                                DeleteObject(iconBorder);
+                            }
+
+                            SetBkMode(hdc, TRANSPARENT);
+
+                            SetTextColor(
+                                hdc,
+                                disabled
+                                    ? RGB(125, 145, 155)
+                                    : RGB(235, 245, 250));
+
+                            HFONT font = state->font
+                                ? state->font
+                                : static_cast<HFONT>(
+                                    GetStockObject(
+                                        DEFAULT_GUI_FONT));
+
+                            SelectObject(hdc, font);
+
+                            DrawTextW(
+                                hdc,
+                                symbol,
+                                -1,
+                                &symbolRect,
+                                DT_CENTER | DT_VCENTER |
+                                DT_SINGLELINE | DT_NOPREFIX);
+
+                            wchar_t caption[128]{};
+                            GetWindowTextW(
+                                button,
+                                caption,
+                                128);
+
+                            RECT textRect = rect;
+                            textRect.left += 43;
+                            textRect.right -= 8;
+
+                            DrawTextW(
+                                hdc,
+                                caption,
+                                -1,
+                                &textRect,
+                                DT_LEFT | DT_VCENTER |
+                                DT_SINGLELINE |
+                                DT_END_ELLIPSIS |
+                                DT_NOPREFIX);
+
+                            if ((nav->itemState & ODS_FOCUS) != 0) {
+                                RECT focusRect = rect;
+                                InflateRect(
+                                    &focusRect, -3, -3);
+                                DrawFocusRect(
+                                    hdc, &focusRect);
+                            }
+
+                            RestoreDC(hdc, saved);
+                        }
+
+                        return TRUE;
+                    }
+                }
+            }
+
+            // FOOTBALLITO_DASHBOARD_ARCHIVE_BUTTON_232
+            // Dibujar solamente Historial con el tema oscuro.
+            if (state && lParam != 0) {
+                const auto* item =
+                    reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+
+                if (item->CtlType == ODT_BUTTON &&
+                    item->hwndItem == state->matchArchiveButton) {
+
+                    HDC hdc = item->hDC;
+                    RECT rect = item->rcItem;
+
+                    const bool pressed =
+                        (item->itemState & ODS_SELECTED) != 0;
+
+                    const bool disabled =
+                        (item->itemState & ODS_DISABLED) != 0;
+
+                    const COLORREF background = pressed
+                        ? RGB(25, 67, 88)
+                        : RGB(19, 45, 68);
+
+                    HBRUSH fill = CreateSolidBrush(background);
+
+                    if (fill) {
+                        FillRect(hdc, &rect, fill);
+                        DeleteObject(fill);
+                    }
+
+                    HBRUSH border = CreateSolidBrush(
+                        RGB(65, 116, 147));
+
+                    if (border) {
+                        FrameRect(hdc, &rect, border);
+                        DeleteObject(border);
+                    }
+
+                    const int previousBackground =
+                        SetBkMode(hdc, TRANSPARENT);
+
+                    const COLORREF previousText = SetTextColor(
+                        hdc,
+                        disabled
+                            ? RGB(137, 155, 167)
+                            : RGB(238, 245, 249)
+                    );
+
+                    HFONT font = state->font
+                        ? state->font
+                        : static_cast<HFONT>(
+                            GetStockObject(DEFAULT_GUI_FONT));
+
+                    HGDIOBJ previousFont = SelectObject(hdc, font);
+
+                    RECT textRect = rect;
+
+                    if (pressed) {
+                        OffsetRect(&textRect, 1, 1);
+                    }
+
+                    DrawTextW(
+                        hdc,
+                        L"Historial",
+                        -1,
+                        &textRect,
+                        DT_CENTER | DT_VCENTER |
+                        DT_SINGLELINE | DT_NOPREFIX
+                    );
+
+                    SelectObject(hdc, previousFont);
+                    SetTextColor(hdc, previousText);
+                    SetBkMode(hdc, previousBackground);
+
+                    if ((item->itemState & ODS_FOCUS) != 0) {
+                        RECT focusRect = rect;
+                        InflateRect(&focusRect, -3, -3);
+                        DrawFocusRect(hdc, &focusRect);
+                    }
+
+                    return TRUE;
+                }
+            }
             if (state && wParam == IDC_NEWS_LIST) {
                 const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
                 if (!item) return TRUE;
@@ -1010,8 +1865,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 info.fMask = SIF_ALL;
                 GetScrollInfo(hwnd, SB_VERT, &info);
 
+                const int scrollCommand = LOWORD(wParam);
                 int target = state->pageScrollY;
-                switch (LOWORD(wParam)) {
+                switch (scrollCommand) {
                     case SB_TOP:
                         target = 0;
                         break;
@@ -1043,7 +1899,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         case WM_MOUSEWHEEL:
             if (state && state->maxPageScrollY > 0) {
                 const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-                if (delta != 0 && scrollViewportBy(*state, -MulDiv(pageScrollStep(*state) * 3, delta, WHEEL_DELTA))) {
+                if (delta != 0 && scrollWheelBy(*state, -MulDiv(pageScrollStep(*state) * 3, delta, WHEEL_DELTA))) {
                     return 0;
                 }
             }
@@ -1160,13 +2016,37 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 !commandAllowedDuringAction(static_cast<int>(LOWORD(wParam)), static_cast<int>(HIWORD(wParam)))) {
                 return 0;
             }
+            // FOOTBALLITO_ARCHIVE_UI_1411
+            if (!state->actionInProgress &&
+                state->currentPage == GuiPage::Dashboard &&
+                state->career.myTeam &&
+                state->matchArchiveButton &&
+                reinterpret_cast<HWND>(lParam) == state->matchArchiveButton &&
+                HIWORD(wParam) == BN_CLICKED) {
+                openMatchArchive(*state);
+                return 0;
+            }
+            // FOOTBALLITO_LAST_MATCH_ENTRY_1400
+            if (state &&
+                !state->actionInProgress &&
+                state->currentPage == GuiPage::Dashboard &&
+                state->career.myTeam &&
+                state->detailLabel &&
+                IsWindowVisible(state->detailLabel) &&
+                reinterpret_cast<HWND>(lParam) == state->detailLabel &&
+                HIWORD(wParam) == STN_CLICKED) {
+                openLastSavedMatchSummary(*state);
+                return 0;
+            }
             switch (LOWORD(wParam)) {
                 case IDC_DIVISION_COMBO:
                     if (HIWORD(wParam) == CBN_SELCHANGE && !state->suppressComboEvents) {
                         int selected = comboIndex(state->divisionCombo);
                         std::string divisionId;
-                        if (selected >= 0 && selected < static_cast<int>(state->career.divisions.size())) {
-                            divisionId = state->career.divisions[static_cast<size_t>(selected)].id;
+                        const auto& divisions = state->currentPage == GuiPage::NewCareer
+                            ? state->newCareerCatalog.divisions : state->career.divisions;
+                        if (selected >= 0 && selected < static_cast<int>(divisions.size())) {
+                            divisionId = divisions[static_cast<size_t>(selected)].id;
                         }
                         set_division(*state, divisionId);
                     }
@@ -1308,7 +2188,62 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 case IDC_MENU_CONTINUE_BUTTON:
                     continueCareer(*state);
                     return 0;
-                case IDC_MENU_PLAY_BUTTON:
+                case IDC_MENU_PLAY_BUTTON: {
+                    // FOOTBALLITO_NEW_CAREER_CATALOG_1301
+                    // Preparar los clubes oficiales sin modificar la carrera activa.
+                    state->newCareerCatalog.initializeLeague(true);
+
+                    const std::vector<std::pair<std::string, int>> expected = {
+                        {"primera division", 16},
+                        {"primera b", 16},
+                        {"segunda division", 14},
+                        {"tercera division a", 14},
+                        {"tercera division b", 28}
+                    };
+
+                    std::vector<DivisionInfo> officialDivisions;
+                    bool validCatalog = true;
+
+                    for (const auto& requirement : expected) {
+                        bool divisionFound = false;
+
+                        for (const auto& division : state->newCareerCatalog.divisions) {
+                            if (division.id == requirement.first) {
+                                officialDivisions.push_back(division);
+                                divisionFound = true;
+                                break;
+                            }
+                        }
+
+                        if (!divisionFound) validCatalog = false;
+
+                        const auto teams =
+                            state->newCareerCatalog.getDivisionTeams(requirement.first);
+
+                        if (static_cast<int>(teams.size()) != requirement.second) {
+                            validCatalog = false;
+                        }
+
+                        for (const Team* team : teams) {
+                            if (team && (team->name == "Deportes Melipilla" ||
+                                         team->name == "San Antonio Unido")) {
+                                validCatalog = false;
+                            }
+                        }
+                    }
+
+                    if (!validCatalog) {
+                        MessageBoxW(
+                            state->window,
+                            L"Las ligas de 2026 no coinciden con los equipos esperados. Revisa los archivos de datos.",
+                            L"Footballito",
+                            MB_OK | MB_ICONWARNING
+                        );
+                        return 0;
+                    }
+
+                    // Mostrar solo las cinco ligas oficiales, no la experimental.
+                    state->newCareerCatalog.divisions = officialDivisions;
                     state->gameSetup.division.clear();
                     state->gameSetup.club.clear();
                     state->gameSetup.manager.clear();
@@ -1325,6 +2260,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                     setStatus(*state, "Elige division, club y nombre del manager para comenzar.");
                     if (state->divisionCombo) SetFocus(state->divisionCombo);
                     return 0;
+                }
                 case IDC_MENU_SETTINGS_BUTTON:
                     openSettingsMenu(*state);
                     return 0;
@@ -1467,8 +2403,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             break;
         case kGuiPageTransitionMessage:
             if (state) {
-                state->pageChangeQueued = false;
-                setCurrentPage(*state, static_cast<GuiPage>(static_cast<int>(wParam)));
+                // FOOTBALLITO_1454Q14H9_EVITAR_REFRESCO_DUPLICADO
+                // El cambio de pagina ya se realizo en queuePageTransition().
+                // Consumir solo el aviso vigente, sin repintar ni revertir la navegacion.
+                if (state->pageChangeQueued &&
+                    state->queuedPage == static_cast<GuiPage>(static_cast<int>(wParam))) {
+                    state->pageChangeQueued = false;
+                }
                 return 0;
             }
             break;
@@ -1490,7 +2431,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 return 0;
             }
             break;
-        case kGuiSimulationCompleteMessage:
+        case kGuiManagerJobMessage:
+            if (state) {
+                handleManagerJobDecision(*state, lParam);
+                return 0;
+            }
+            break;        case kGuiSimulationCompleteMessage:
             if (state) {
                 completeSimulationWeek(*state, lParam);
                 return 0;
@@ -1528,20 +2474,76 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 }
             }
             break;
+        // FOOTBALLITO_LIVE2D_1454Q6
+        case WM_TIMER:
+            if (wParam == kWheelTimer && state) {
+                advanceWheelScroll(*state);
+                return 0;
+            }
+            if (wParam == 0x4D32) {
+                if (state && state->simulationProgressActive) {
+                    if (!state->matchCenter.paused &&
+                        state->simulationProgressPhase.rfind("EN VIVO |", 0) == 0) {
+                        const int delta = state->matchCenter.playbackSpeed > 0
+                            ? state->matchCenter.playbackSpeed : 1;
+                        // Detener renderizado tras la llegada al vestuario.
+                        const int start = state->matchCenter.halftimeStartFrame;
+                        if (start < 0 || state->matchCenter.animationFrame - start < 16) {
+                            state->matchCenter.animationFrame += delta;
+                            // FOOTBALLITO_PARTIAL_PAINT_1454Q10B
+                            const RECT& field = state->matchCenter.visualPitchRect;
+                            if (field.right > field.left && field.bottom > field.top)
+                                InvalidateRect(hwnd, &field, FALSE);
+                            else
+                                InvalidateRect(hwnd, nullptr, FALSE);
+                        }
+                    }
+                } else {
+                    KillTimer(hwnd, 0x4D32);
+                }
+                return 0;
+            }
+            break;
+        // FOOTBALLITO_FRAMECACHE_1454Q9
         case WM_PAINT:
             if (state) {
                 PAINTSTRUCT paint{};
                 HDC hdc = BeginPaint(hwnd, &paint);
-                paintWindowChrome(*state, hdc);
-                EndPaint(hwnd, &paint);
+                // Pintar el area afectada en memoria antes de mostrarla, tambien en carrera.
+                const RECT& dirty = paint.rcPaint;
+                HDC buffer = isCareerPage(state->currentPage) || state->simulationProgressActive
+                    ? windowPaintBuffer(*state, hdc) : nullptr;
+                const int saved = buffer ? SaveDC(buffer) : 0;
+                if (saved != 0) {
+                    IntersectClipRect(buffer, dirty.left, dirty.top, dirty.right, dirty.bottom);
+                    paintWindowChrome(*state, buffer);
+                    RestoreDC(buffer, saved);
+                    BitBlt(hdc, dirty.left, dirty.top, dirty.right - dirty.left,
+                           dirty.bottom - dirty.top, buffer, dirty.left, dirty.top, SRCCOPY);
+                } else {
+                    paintWindowChrome(*state, hdc);
+                }
+                EndPaint(hwnd,&paint);
                 return 0;
             }
             break;
         case WM_DESTROY:
             if (state) {
+                stopWheelScroll(*state);
+                releasePaintBuffer(*state);
                 cancelSimulationDecisionBridges(*state);
                 shutdownMenuMusic(*state);
+                // FOOTBALLITO_1454Q14H63_CLEANUP_NARROW_LIST
+                if (state->calendarNarrowImageList) {
+                    if (state->tableList && IsWindow(state->tableList) &&
+                        ListView_GetImageList(state->tableList, LVSIL_SMALL) == state->calendarNarrowImageList) {
+                        ListView_SetImageList(state->tableList, nullptr, LVSIL_SMALL);
+                    }
+                    ImageList_Destroy(state->calendarNarrowImageList);
+                    state->calendarNarrowImageList = nullptr;
+                }
                 if (state->teamLogoImageList) ImageList_Destroy(state->teamLogoImageList);
+                if (state->dashboardActionRowImageList) ImageList_Destroy(state->dashboardActionRowImageList);
                 if (state->font) DeleteObject(state->font);
                 if (state->titleFont) DeleteObject(state->titleFont);
                 if (state->heroFont) DeleteObject(state->heroFont);
@@ -1598,7 +2600,18 @@ int runGuiApp(GameSettings& settings) {
     windowClass.lpfnWndProc = gui_win32::windowProc;
     windowClass.hInstance = state.instance;
     windowClass.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    windowClass.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+    windowClass.hIcon = static_cast<HICON>(LoadImageW(
+        state.instance, MAKEINTRESOURCEW(101), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED));
+    windowClass.hIconSm = static_cast<HICON>(LoadImageW(
+        state.instance, MAKEINTRESOURCEW(101), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+    if (!windowClass.hIcon) {
+        windowClass.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+    }
+    if (!windowClass.hIconSm) {
+        windowClass.hIconSm = windowClass.hIcon;
+    }
     windowClass.hbrBackground = nullptr;
     windowClass.lpszClassName = L"FootballManagerGuiWindow";
     RegisterClassExW(&windowClass);
@@ -1625,6 +2638,35 @@ int runGuiApp(GameSettings& settings) {
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        // FOOTBALLITO_TRANSFERS_DETAIL_WHEEL_303K
+        // Scroll local del informe al situar el raton sobre el control.
+        // No modificar la logica general de scroll ni los recortes.
+        if (msg.message == WM_MOUSEWHEEL &&
+            state.currentPage == gui_win32::GuiPage::Transfers &&
+            state.detailEdit &&
+            IsWindow(state.detailEdit) &&
+            IsWindowVisible(state.detailEdit)) {
+            RECT detailRect{};
+            POINT cursor{};
+            if (GetWindowRect(state.detailEdit, &detailRect) &&
+                GetCursorPos(&cursor) &&
+                PtInRect(&detailRect, cursor)) {
+                const int delta = GET_WHEEL_DELTA_WPARAM(msg.wParam);
+                if (delta != 0) {
+                    const int magnitude = delta > 0 ? delta : -delta;
+                    const int lines = std::max(1, MulDiv(3, magnitude, WHEEL_DELTA));
+                    const LRESULT before =
+                        SendMessageW(state.detailEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
+                    SendMessageW(state.detailEdit, EM_LINESCROLL, 0,
+                                 delta > 0 ? -lines : lines);
+                    const LRESULT after =
+                        SendMessageW(state.detailEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
+                    if (after != before) {
+                        continue;
+                    }
+                }
+            }
+        }
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_F11 && (msg.lParam & (1u << 30)) == 0) {
             gui_win32::cycleDisplayMode(state);
             continue;

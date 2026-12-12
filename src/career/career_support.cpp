@@ -63,13 +63,13 @@ int clubPhilosophyAlignmentScore(const Career& career, const Team& team) {
 
 vector<Team*> buildJobMarket(const Career& career, bool emergency) {
     vector<Team*> jobs;
-    if (!career.myTeam) return jobs;
+    if (career.allTeams.empty()) return jobs;
     for (const auto& team : career.allTeams) {
         if (&team == career.myTeam) continue;
         int strength = team.getAverageSkill();
         if (emergency) {
             if (strength <= career.managerReputation + 15) jobs.push_back(const_cast<Team*>(&team));
-        } else if (strength <= career.managerReputation + 25 || team.division == career.myTeam->division) {
+        } else if (strength <= career.managerReputation + 25 || (career.myTeam && team.division == career.myTeam->division)) {
             jobs.push_back(const_cast<Team*>(&team));
         }
     }

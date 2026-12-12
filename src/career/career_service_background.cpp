@@ -1,3 +1,5 @@
+#include "competition/competition.h"
+#include "career/match_analysis_store.h"
 #include "career/career_service.h"
 #include "career/career_runtime.h"
 #include "career/world_state_service.h"
@@ -60,16 +62,78 @@ vector<vector<pair<int, int>>> buildRoundRobinIndexSchedule(int teamCount, bool 
 
 }  // namespace
 
+static vector<vector<pair<int, int>>> footballitoGroupRounds1423(
+    int teamCount, int split, bool doubleRound
+) {
+    // FOOTBALLITO_GROUP_HISTORY_1423
+    const auto north =
+        buildRoundRobinIndexSchedule(split, doubleRound);
+
+    const auto south =
+        buildRoundRobinIndexSchedule(teamCount - split, doubleRound);
+
+    vector<vector<pair<int, int>>> schedule;
+
+    const size_t rounds = max(north.size(), south.size());
+
+    for (size_t week = 0; week < rounds; ++week) {
+        vector<pair<int, int>> games;
+
+        if (week < north.size()) {
+            games.insert(
+                games.end(),
+                north[week].begin(),
+                north[week].end()
+            );
+        }
+
+        if (week < south.size()) {
+            for (const auto& match : south[week]) {
+                games.push_back({
+                    match.first + split,
+                    match.second + split
+                });
+            }
+        }
+
+        schedule.push_back(games);
+    }
+
+    return schedule;
+}
 void CareerService::simulateBackgroundDivisionWeek(const string& divisionId) {
     Career& career = career_;
     if (divisionId.empty() || divisionId == career.activeDivision) return;
     vector<Team*> teams = career.getDivisionTeams(divisionId);
     if (teams.size() < 2) return;
-    sort(teams.begin(), teams.end(), [](Team* left, Team* right) {
-        if (left->tiebreakerSeed != right->tiebreakerSeed) return left->tiebreakerSeed < right->tiebreakerSeed;
-        return left->name < right->name;
-    });
-    auto schedule = buildRoundRobinIndexSchedule(static_cast<int>(teams.size()), true);
+    const CompetitionConfig& rules = getCompetitionConfig(divisionId);
+    const int split = rules.groups.groupSize;
+
+    const bool groupStage =
+        competitionUsesGroupStage(
+            divisionId, static_cast<int>(teams.size())
+        ) &&
+        split > 0 &&
+        split < static_cast<int>(teams.size());
+
+    if (!groupStage) {
+        sort(teams.begin(), teams.end(), [](Team* left, Team* right) {
+            if (left->tiebreakerSeed != right->tiebreakerSeed)
+                return left->tiebreakerSeed < right->tiebreakerSeed;
+            return left->name < right->name;
+        });
+    }
+
+    // En grupos, conservar el orden oficial usado por Career::buildRegionalGroups.
+    auto schedule = groupStage
+        ? footballitoGroupRounds1423(
+              static_cast<int>(teams.size()),
+              split,
+              rules.groups.doubleRoundRobin
+          )
+        : buildRoundRobinIndexSchedule(
+              static_cast<int>(teams.size()), true
+          );
     int round = career.currentWeek - 1;
     if (round < 0 || round >= static_cast<int>(schedule.size())) return;
 
@@ -80,6 +144,11 @@ void CareerService::simulateBackgroundDivisionWeek(const string& divisionId) {
         Team* home = teams[static_cast<size_t>(match.first)];
         Team* away = teams[static_cast<size_t>(match.second)];
         MatchResult result = playMatch(*home, *away, false, false);
+
+        // FOOTBALLITO_WORLD_CAPTURE_1420
+        career_match_analysis::storeMatchAnalysis(
+            career, *home, *away, result, false
+        );
         int margin = abs(result.homeGoals - result.awayGoals);
         if (margin > headlineMargin) {
             headlineMargin = margin;

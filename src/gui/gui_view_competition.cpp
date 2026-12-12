@@ -1,3 +1,4 @@
+#include <limits>
 #include "gui/gui_view_builders.h"
 
 #ifdef _WIN32
@@ -164,7 +165,11 @@ GuiPageModel buildCalendarModel(AppState& state) {
     model.metrics = buildMetrics(state, alerts);
     model.infoLine = "Calendario competitivo con proximos partidos, copa y contexto de temporada.";
     model.summary.title = "CalendarSummary";
-    model.primary = buildFixtureModel(state.career, state.currentFilter == "Toda la fase" ? 24 : (state.currentFilter == "Proximos 10" ? 10 : 5));
+    const int fixtureLimit =
+        state.currentFilter == "Toda la fase"
+            ? std::numeric_limits<int>::max()
+            : (state.currentFilter == "Proximos 10" ? 10 : 5);
+    model.primary = buildFixtureModel(state.career, fixtureLimit);
     model.secondary.title = "CupAndSeasonNotes";
     model.secondary.columns = {{L"Item", 180}, {L"Estado", 280}, {L"Contexto", 180}};
     model.footer.title = "SeasonHistory";
@@ -174,6 +179,82 @@ GuiPageModel buildCalendarModel(AppState& state) {
     model.feed.lines = buildFeedLines(state.career, "");
 
     if (!state.career.myTeam) {
+        const Career& career = state.career;
+        const int profileIndex = career.activeHumanManagerIndex;
+
+        const bool unemployedCareer =
+            profileIndex >= 0 &&
+            profileIndex < static_cast<int>(career.humanManagers.size()) &&
+            career.humanManagers[static_cast<size_t>(profileIndex)].teamName.empty() &&
+            career.getActiveTeamCount() > 0 &&
+            !career.schedule.empty();
+
+        if (unemployedCareer) {
+            model.infoLine =
+                "Carrera activa | Entrenador sin club | Calendario de la division";
+
+            model.summary.content =
+                "ENTRENADOR SIN CLUB\r\n"
+                "Temporada: " + std::to_string(career.currentSeason) +
+                " | Jornada: " + std::to_string(career.currentWeek) +
+                "\r\nDivision: " + divisionDisplay(career.activeDivision) +
+                "\r\nPuedes consultar los partidos sin dirigir ningun equipo.";
+
+            model.secondary.title = "Situacion competitiva";
+            model.secondary.columns = {
+                {L"Area", 150},
+                {L"Estado", 220},
+                {L"Contexto", 240}
+            };
+
+            model.secondary.rows.push_back({
+                "Entrenador",
+                "Sin club",
+                "No tienes partido propio"
+            });
+
+            model.secondary.rows.push_back({
+                "Division",
+                divisionDisplay(career.activeDivision),
+                "Calendario de la competicion"
+            });
+
+            model.secondary.rows.push_back({
+                "Jornada",
+                std::to_string(career.currentWeek),
+                "La competicion sigue avanzando"
+            });
+
+            for (auto it = career.history.rbegin();
+                 it != career.history.rend() &&
+                 model.footer.rows.size() < 6;
+                 ++it) {
+                model.footer.rows.push_back({
+                    std::to_string(it->season),
+                    it->club,
+                    std::to_string(it->finish),
+                    it->champion,
+                    it->note
+                });
+            }
+
+            if (model.footer.rows.empty()) {
+                model.footer.rows.push_back({
+                    "-", "-", "-", "-", "Sin historial"
+                });
+            }
+
+            model.detail.content =
+                "CALENDARIO INFORMATIVO\r\n\r\n"
+                "Los encuentros pertenecen a la division activa.\r\n"
+                "Actualmente no diriges ninguno de esos clubes.\r\n"
+                "Puedes seguir avanzando dias y consultar ofertas "
+                "laborales en Directiva.\r\n\r\n"
+                "Filtro actual: " + state.currentFilter;
+
+            return model;
+        }
+
         model.summary.content = "No hay calendario cargado.";
         model.detail.content = "Inicia una carrera.";
         return model;
@@ -182,7 +263,9 @@ GuiPageModel buildCalendarModel(AppState& state) {
     const CalendarPreview preview = buildCalendarPreview(state.career);
     model.summary.content = calendarPreviewSummary(state.career, preview) +
                             "\r\nFiltro calendario: " + state.currentFilter;
-    model.secondary.title = "MatchPrepPanel";
+    // FOOTBALLITO_CALENDAR_TITLE_287
+    // Titulo legible para la preparacion del proximo partido.
+    model.secondary.title = "Preparación del partido";
     model.secondary.columns = {{L"Area", 150}, {L"Lectura", 240}, {L"Accion", 260}};
     model.secondary.rows.push_back({"Division activa", divisionDisplay(state.career.activeDivision), "Sem " + std::to_string(state.career.currentWeek)});
     if (preview.opponent) {

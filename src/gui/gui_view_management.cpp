@@ -201,18 +201,19 @@ std::string buildNegotiationRoomText(const Career& career,
     const std::string expectedRole = preview ? preview->expectedRole : expectedRoleLabel(buyer, player);
     const NegotiationPromise promise = suggestedTransferPromise(expectedRole, player);
     std::ostringstream out;
-    out << "Mesa de negociacion\r\n";
-    out << "Rol sugerido " << promiseLabel(promise)
-        << " | perfil jugador " << personalityLabel(player)
-        << " | agente " << agentDifficulty(player) << "/100"
-        << " | competencia en puesto " << squadCompetitionAtRole(buyer, player) << "\r\n";
-    out << "Vendedor " << seller.name
-        << " | interes " << sellerInterestLabel(seller, player)
-        << " | jugador " << playerInterestLabel(career, seller, player) << "\r\n";
+    // Q14H.306FP: informe de negociacion con etiquetas legibles.
+    out << "MESA DE NEGOCIACION\r\n";
+    out << "Rol sugerido: " << promiseLabel(promise)
+        << "\r\nPerfil del jugador: " << personalityLabel(player)
+        << "\r\nDificultad del agente: " << agentDifficulty(player) << "/100"
+        << "\r\nCompetencia en el puesto: " << squadCompetitionAtRole(buyer, player) << "\r\n\r\n";
+    out << "VENDEDOR\r\nClub: " << seller.name
+        << "\r\nInteres del club: " << sellerInterestLabel(seller, player)
+        << "\r\nInteres del jugador: " << playerInterestLabel(career, seller, player) << "\r\n\r\n";
     if (preview) {
-        out << "Radar " << preview->scoutingLabel
-            << " | mercado " << preview->marketLabel
-            << " | accion sugerida " << preview->actionLabel << "\r\n";
+        out << "SEGUIMIENTO\r\nRadar: " << preview->scoutingLabel
+            << "\r\nMercado: " << preview->marketLabel
+            << "\r\nAccion sugerida: " << preview->actionLabel << "\r\n\r\n";
     }
 
     const std::vector<NegotiationProfile> profiles = {
@@ -225,14 +226,16 @@ std::string buildNegotiationRoomText(const Career& career,
         const long long firstSeasonPackage =
             state.agreedFee + state.agreedBonus + state.agreedAgentFee + state.agreedLoyaltyBonus +
             state.agreedAppearanceBonus + state.agreedWage * 52;
-        out << "- Perfil " << negotiationLabel(profile)
-            << ": " << negotiationStateLabel(state)
-            << " | fee " << formatMoneyValue(state.agreedFee > 0 ? state.agreedFee : state.latestCounter)
-            << " | salario " << formatMoneyValue(state.agreedWage > 0 ? state.agreedWage : state.playerDemand)
-            << " | paquete 1a temp " << formatMoneyValue(firstSeasonPackage)
-            << " | estado " << state.status << "\r\n";
+        out << "PERFIL " << negotiationLabel(profile)
+            << "\r\nResultado: " << negotiationStateLabel(state)
+            << "\r\nPrecio estimado: " << formatMoneyValue(state.agreedFee > 0 ? state.agreedFee : state.latestCounter)
+            << "\r\nSalario: " << formatMoneyValue(state.agreedWage > 0 ? state.agreedWage : state.playerDemand)
+            << "\r\nPaquete 1a temporada: " << formatMoneyValue(firstSeasonPackage)
+            << "\r\nEstado: " << state.status << "\r\n\r\n";
     }
-    out << "Lectura: usa perfil seguro si el jugador es prioridad; agresivo solo si puedes perder la operacion.";
+    out << "RECOMENDACION\r\n"
+        << "Usa perfil seguro si el jugador es prioridad.\r\n"
+        << "Agresivo solo si puedes perder la operacion.";
     return out.str();
 }
 
@@ -267,12 +270,12 @@ GuiPageModel buildTransfersModel(AppState& state) {
 
     Team& team = *state.career.myTeam;
     const ClubTransferStrategy strategy = ai_transfer_manager::buildClubTransferStrategy(state.career, team);
-    model.summary.content = "Presupuesto actual " + formatMoneyValue(team.budget) + "\r\n"
-                            "Filtro " + state.currentFilter + "\r\n"
-                            "Pendientes " + std::to_string(state.career.pendingTransfers.size()) + "\r\n"
-                            "Shortlist " + std::to_string(state.career.scoutingShortlist.size()) + "\r\n"
-                            "Red scouting " + (team.scoutingRegions.empty() ? std::string("-") : joinStringValues(team.scoutingRegions, ", ")) +
-                            (actionLines.empty() ? std::string() : "\r\nPlan corto: " + actionLines.front());
+    model.summary.content = "Presupuesto: " + formatMoneyValue(team.budget) + "\r\n"
+                            "Filtro: " + state.currentFilter + "\r\n"
+                            "Pendientes: " + std::to_string(state.career.pendingTransfers.size()) + "\r\n"
+                            "Shortlist: " + std::to_string(state.career.scoutingShortlist.size()) + "\r\n"
+                            "Scouting: " + (team.scoutingRegions.empty() ? std::string("-") : joinStringValues(team.scoutingRegions, ", ")) +
+                            (actionLines.empty() ? std::string() : "\r\nPrioridad: " + actionLines.front());
     model.secondary.rows.push_back({"Necesidad", detectScoutingNeed(team), "Lectura del plantel actual"});
     model.secondary.rows.push_back({"Presupuesto", formatMoneyValue(team.budget), "Define agresividad de mercado"});
     model.secondary.rows.push_back({"Contratos cortos", std::to_string(std::count_if(team.players.begin(), team.players.end(), [](const Player& p) { return p.contractWeeks <= 12; })),
@@ -314,39 +317,40 @@ GuiPageModel buildTransfersModel(AppState& state) {
     if (!myTeam || !seller || !player) {
         model.detail.content = "Selecciona un objetivo para ver detalle.";
     } else {
+        // Q14H.306FL: formato legible solo para Objetivo observado.
         std::ostringstream detail;
-        detail << player->name << " | " << seller->name << " | " << normalizePosition(player->position) << "\r\n";
+        detail << "OBJETIVO DE FICHAJE\r\n" << player->name << "\r\n" << seller->name << "\r\nPosicion: " << normalizePosition(player->position) << "\r\n\r\n";
         if (selectedPreview != targets.end()) {
-            detail << "Media " << selectedPreview->skillLabel
-                   << " | Potencial " << selectedPreview->potentialLabel
-                   << " | Confianza informe " << selectedPreview->scoutingConfidence << "%"
-                   << " | Edad " << player->age << "\r\n";
-            detail << "Costo estimado "
+            detail << "Media: " << selectedPreview->skillLabel
+                   << "\r\nPotencial: " << selectedPreview->potentialLabel
+                   << "\r\nConfianza informe: " << selectedPreview->scoutingConfidence << "%"
+                   << "\r\nEdad: " << player->age << "\r\n";
+            detail << "CONDICIONES\r\nCosto estimado "
                    << (selectedPreview->expectedFeeLabel.empty() ? formatMoneyValue(selectedPreview->expectedFee) : selectedPreview->expectedFeeLabel)
-                   << " | Agente "
+                   << "\r\nAgente "
                    << (selectedPreview->expectedAgentFeeLabel.empty() ? formatMoneyValue(selectedPreview->expectedAgentFee)
                                                                       : selectedPreview->expectedAgentFeeLabel)
-                   << " | Salario esperado "
+                   << "\r\nSalario esperado "
                    << (selectedPreview->expectedWageLabel.empty() ? formatMoneyValue(selectedPreview->expectedWage)
                                                                   : selectedPreview->expectedWageLabel)
                    << "\r\n";
-            detail << "Radar " << selectedPreview->scoutingLabel
-                   << " | Mercado " << selectedPreview->marketLabel << "\r\n";
+            detail << "\r\nSEGUIMIENTO\r\nRadar: " << selectedPreview->scoutingLabel
+                   << "\r\nMercado: " << selectedPreview->marketLabel << "\r\n";
             detail << "Riesgo informe: " << scoutingRiskLabel(selectedPreview->scoutingConfidence) << "\r\n";
             detail << "Siguiente paso: " << scoutingNextStepLabel(*selectedPreview) << "\r\n";
             detail << "Competencia " << selectedPreview->competitionLabel
-                   << " | Recomendacion " << selectedPreview->actionLabel << "\r\n";
+                   << "\r\nRecomendacion " << selectedPreview->actionLabel << "\r\n";
             detail << "Plan economico: " << selectedPreview->packageLabel << "\r\n";
             detail << "Lectura scouting: " << selectedPreview->scoutingNote << "\r\n";
         } else {
-            detail << "Media " << player->skill << " | Potencial " << player->potential << " | Edad " << player->age << "\r\n";
-            detail << "Valor " << formatMoneyValue(player->value) << " | Salario " << formatMoneyValue(player->wage) << "\r\n";
+            detail << "Media: " << player->skill << "\r\nPotencial: " << player->potential << "\r\nEdad: " << player->age << "\r\n";
+            detail << "Valor: " << formatMoneyValue(player->value) << "\r\nSalario: " << formatMoneyValue(player->wage) << "\r\n";
         }
-        detail << "Interes jugador " << playerInterestLabel(state.career, *seller, *player)
-               << " | Interes vendedor " << sellerInterestLabel(*seller, *player) << "\r\n";
+        detail << "\r\nNEGOCIACION\r\nInteres jugador " << playerInterestLabel(state.career, *seller, *player)
+               << "\r\nInteres vendedor " << sellerInterestLabel(*seller, *player) << "\r\n";
         detail << "Rol esperado " << expectedRoleLabel(*myTeam, *player) << "\r\n";
         detail << "Disponibilidad " << (player->contractWeeks <= 12 ? "Contrato corto" : (player->wantsToLeave ? "Abierto a salir" : "Negociacion dura"))
-               << " | Agente " << (agentDifficulty(*player) >= 72 ? "duro" : (agentDifficulty(*player) >= 58 ? "exigente" : "manejable")) << "\r\n";
+               << "\r\nAgente " << (agentDifficulty(*player) >= 72 ? "duro" : (agentDifficulty(*player) >= 58 ? "exigente" : "manejable")) << "\r\n";
         detail << "Rasgos: " << (player->traits.empty() ? "-" : joinStringValues(player->traits, ", ")) << "\r\n\r\n";
         detail << buildNegotiationRoomText(state.career,
                                            *myTeam,
@@ -534,6 +538,155 @@ GuiPageModel buildBoardModel(AppState& state) {
     model.feed.title = "AlertPanel / NewsFeedPanel";
     model.feed.lines = alerts;
 
+    // Un entrenador desempleado conserva la carrera,
+    // pero no tiene objetivos ni presion de una directiva.
+    if (!state.career.myTeam) {
+        const Career& career = state.career;
+        const int profileIndex = career.activeHumanManagerIndex;
+
+        const bool unemployed =
+            profileIndex >= 0 &&
+            profileIndex < static_cast<int>(career.humanManagers.size()) &&
+            career.humanManagers[
+                static_cast<size_t>(profileIndex)
+            ].teamName.empty() &&
+            career.getActiveTeamCount() > 0 &&
+            !career.schedule.empty();
+
+        if (unemployed) {
+            model.infoLine =
+                "Carrera activa | Entrenador sin club";
+
+            model.summary.title =
+                "Situacion profesional";
+
+            model.summary.content =
+                buildBoardSummaryService(career);
+
+            model.primary.title =
+                "Mercado laboral";
+
+            model.primary.columns = {
+                {L"Club", 190},
+                {L"Division", 150},
+                {L"Situacion", 230}
+            };
+
+            const std::vector<Team*> candidates =
+                buildJobMarket(career, false);
+
+            for (Team* candidate : candidates) {
+                if (!candidate) continue;
+
+                model.primary.rows.push_back({
+                    candidate->name,
+                    candidate->division,
+                    "Destino posible, sin oferta confirmada"
+                });
+            }
+
+            if (model.primary.rows.empty()) {
+                model.primary.rows.push_back({
+                    "Sin candidatos",
+                    "-",
+                    "Esperar nuevas oportunidades"
+                });
+            }
+
+            model.secondary.title =
+                "Perfil profesional";
+
+            model.secondary.columns = {
+                {L"Dato", 160},
+                {L"Valor", 140},
+                {L"Descripcion", 240}
+            };
+
+            model.secondary.rows.push_back({
+                "Entrenador",
+                career.managerName.empty()
+                    ? std::string("Sin nombre")
+                    : career.managerName,
+                "Perfil profesional activo"
+            });
+
+            model.secondary.rows.push_back({
+                "Estado",
+                "Sin club",
+                "Disponible para nuevas contrataciones"
+            });
+
+            model.secondary.rows.push_back({
+                "Reputacion",
+                std::to_string(career.managerReputation) + "/100",
+                "Influye en posibles destinos laborales"
+            });
+
+            model.secondary.rows.push_back({
+                "Temporada",
+                std::to_string(career.currentSeason),
+                "Se conserva durante el desempleo"
+            });
+
+            model.secondary.rows.push_back({
+                "Semana",
+                std::to_string(career.currentWeek),
+                "El calendario pertenece a la misma carrera"
+            });
+
+            model.footer.title =
+                "Trayectoria del entrenador";
+
+            model.footer.columns = {
+                {L"Temp", 60},
+                {L"Club", 170},
+                {L"Puesto", 60},
+                {L"Campeon", 180},
+                {L"Nota", 240}
+            };
+
+            for (auto it = career.history.rbegin();
+                 it != career.history.rend() &&
+                 model.footer.rows.size() < 8;
+                 ++it) {
+
+                model.footer.rows.push_back({
+                    std::to_string(it->season),
+                    it->club,
+                    std::to_string(it->finish),
+                    it->champion,
+                    it->note
+                });
+            }
+
+            if (model.footer.rows.empty()) {
+                model.footer.rows.push_back({
+                    "-",
+                    "Sin historial previo",
+                    "-",
+                    "-",
+                    "La carrera conserva su progreso actual"
+                });
+            }
+
+            model.detail.title =
+                "Busqueda de empleo";
+
+            model.detail.content =
+                "Actualmente no diriges ningun club.\r\n\r\n"
+                "En Situacion profesional puedes consultar "
+                "los clubes que aparecen como posibles destinos.\r\n\r\n"
+                "Esos clubes son candidatos, no ofertas "
+                "de trabajo confirmadas.\r\n\r\n"
+                "Al avanzar semanas podras recibir propuestas "
+                "laborales, elegir un club o rechazarlas todas.\r\n\r\n"
+                "Si rechazas todas las propuestas, tu carrera "
+                "continuara sin equipo.";
+
+            return model;
+        }
+    }
+
     const BoardPressureSnapshot boardPressure = buildBoardPressureSnapshot(state.career);
     model.summary.content = buildBoardSummaryService(state.career);
     model.summary.content += "\r\nMandato: " + boardPressure.mandate +
@@ -597,8 +750,10 @@ GuiPageModel buildBoardModel(AppState& state) {
         selectFeedLines(alerts, {"directiva", "objetivo", "promesa"}, 8, alerts);
     std::vector<std::string> historyFeed;
     for (auto it = state.career.history.rbegin(); it != state.career.history.rend() && historyFeed.size() < 8; ++it) {
-        historyFeed.push_back("T" + std::to_string(it->season) + " | " + it->club + " | puesto " +
-                              std::to_string(it->finish) + " | campeon " + it->champion);
+        historyFeed.push_back("T" + std::to_string(it->season) + " | " + it->club +
+                              (it->finish > 0 ? " | puesto " + std::to_string(it->finish)
+                                              : " | sin puesto") +
+                              " | campeon " + it->champion);
     }
     if (historyFeed.empty()) historyFeed = alerts;
 
@@ -734,4 +889,3 @@ GuiPageModel buildNewsModel(AppState& state) {
 }  // namespace gui_win32
 
 #endif
-

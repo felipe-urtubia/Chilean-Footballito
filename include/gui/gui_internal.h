@@ -28,6 +28,7 @@ namespace gui_win32 {
 
 struct LiveMatchDecisionBridge;
 struct IncomingOfferDecisionBridge;
+struct ManagerJobDecisionBridge;
 
 enum ControlId {
     IDC_DIVISION_COMBO = 1001,
@@ -258,12 +259,28 @@ struct PlayerContextMenuState {
     int hoveredIndex = -1;
     std::vector<PlayerContextMenuEntry> entries;
 };
+// FOOTBALLITO_EVENT2D_1454Q10B: informacion de la cronologia real para el visor.
+struct VisualMatchAction2D {
+    int minute = 0;
+    int type = 0;
+    int zone = 0;
+    bool away = false;
+};
+
 struct MatchCenterUiState {
     bool live = false;
     bool awaitingDecision = false;
     bool paused = false;
     int playbackSpeed = 1;
     int minute = 0;
+    int animationFrame = 0;
+    int halftimeStartFrame = -1; // FOOTBALLITO_HALFTIME_1454Q9
+    // FOOTBALLITO_EVENT2D_1454Q10B: solo estado temporal de presentacion.
+    std::vector<VisualMatchAction2D> visualActions;
+    int visualClockMinute = -1;
+    int visualStartFrame = 0;
+    RECT visualPitchRect{};
+
     bool userIsHome = true;
     int substitutionsUsed = 0;
 
@@ -291,6 +308,13 @@ struct MatchCenterUiState {
     RECT tacticsRect{};
     RECT instructionRect{};
 };
+struct WheelScroll {
+    int from = 0;
+    int target = 0;
+    DWORD start = 0;
+    bool active = false;
+};
+
 struct AppState {
     HINSTANCE instance = nullptr;
     HWND window = nullptr;
@@ -311,8 +335,12 @@ struct AppState {
     HBRUSH shellBrush = nullptr;
     HBRUSH inputBrush = nullptr;
     HBITMAP mainMenuBackground = nullptr;
+    HDC paintDC = nullptr;
+    HBITMAP paintBitmap = nullptr;
+    SIZE paintSize{};
 
     Career career;
+    Career newCareerCatalog;
     GameSettings settings;
     GameSettings savedSettings;
     bool settingsDirty = false;
@@ -332,6 +360,7 @@ struct AppState {
     int pageScrollY = 0;
     int maxPageScrollY = 0;
     int pageContentHeight = 0;
+    WheelScroll wheelScroll;
     std::wstring menuMusicPath;
     GuiPage queuedPage = GuiPage::MainMenu;
     GuiPage currentPage = GuiPage::Dashboard;
@@ -350,6 +379,7 @@ struct AppState {
     MatchCenterUiState matchCenter;
     std::shared_ptr<LiveMatchDecisionBridge> liveMatchDecisionBridge;
     std::shared_ptr<IncomingOfferDecisionBridge> incomingOfferDecisionBridge;
+    std::shared_ptr<ManagerJobDecisionBridge> managerJobDecisionBridge;
     std::vector<std::string> saveSlotPaths;
     GuiPageModel currentModel;
     std::vector<InsightHotspot> insightHotspots;
@@ -360,6 +390,8 @@ struct AppState {
     std::map<int, long long> pageTraceMs;
     std::string lastPageTrace;
     HIMAGELIST teamLogoImageList = nullptr;
+    HIMAGELIST calendarNarrowImageList = nullptr;  // FOOTBALLITO_1454Q14H63_STATE
+    HIMAGELIST dashboardActionRowImageList = nullptr;
     LayoutSnapshot layout;
 
     HWND divisionCombo = nullptr;
@@ -464,6 +496,7 @@ struct AppState {
     HWND transferLabel = nullptr;
     HWND transferList = nullptr;
     HWND detailLabel = nullptr;
+    HWND matchArchiveButton = nullptr; // FOOTBALLITO_ARCHIVE_UI_1411
     HWND detailEdit = nullptr;
     HWND newsLabel = nullptr;
     HWND newsList = nullptr;
@@ -490,6 +523,7 @@ static const UINT kGuiSimulationProgressMessage = WM_APP + 18;
 static const UINT kGuiSimulationCompleteMessage = WM_APP + 19;
 static const UINT kGuiLiveMatchStateMessage = WM_APP + 20;
 static const UINT kGuiIncomingOfferMessage = WM_APP + 21;
+static const UINT kGuiManagerJobMessage = WM_APP + 22;
 
 RECT childRectOnParent(HWND child, HWND parent);
 RECT expandedRect(RECT rect, int dx, int dy);
@@ -503,7 +537,7 @@ void hideControlAndInvalidate(AppState& state, HWND hwnd, int padX = 8, int padY
 void showControlAndInvalidate(AppState& state, HWND hwnd, int padX = 8, int padY = 6);
 void setControlVisibility(AppState& state, HWND hwnd, bool visible, int padX = 8, int padY = 6);
 void moveControlAndInvalidate(AppState& state, HWND hwnd, int x, int y, int width, int height, int padX = 10, int padY = 8);
-void applyControlViewportClip(AppState& state, HWND hwnd, const RECT* clipRect);
+void applyControlViewportClip(AppState& state, HWND hwnd, const RECT* clipRect, bool deferPaint = false);
 void applyEditInteriorPadding(AppState& state, HWND hwnd, int horizontalPadding, int verticalPadding);
 HWND createControl(AppState& state,
                    DWORD exStyle,
@@ -546,12 +580,22 @@ bool isHeavyPage(GuiPage page);
 void initializeInterface(AppState& state);
 void rebuildFonts(AppState& state);
 void applyInterfaceFonts(AppState& state);
-void layoutWindow(AppState& state);
+void stopWheelScroll(AppState& state);
+void layoutWindow(AppState& state, bool scrolling = false);
 void paintWindowChrome(AppState& state, HDC hdc);
 void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem);
 LRESULT handleListCustomDraw(AppState& state, LPNMHDR header);
 void cycleDisplayMode(AppState& state);
 bool isFrontMenuPage(GuiPage page);
+
+inline bool isCareerPage(GuiPage page) {
+    return !isFrontMenuPage(page) && page != GuiPage::NewCareer;
+}
+
+// Inicio usa su propia cabecera y navegacion, pero comparte las tablas.
+inline bool usesClubPageStyle(GuiPage page) {
+    return isCareerPage(page) && page != GuiPage::Dashboard;
+}
 
 std::string selectedDivisionId(const AppState& state);
 void fillDivisionCombo(AppState& state, const std::string& selectedId = std::string());
@@ -591,9 +635,18 @@ void deleteCareerSave(AppState& state);
 void simulateWeek(AppState& state);
 void handleSimulationProgress(AppState& state, LPARAM payload);
 void handleLiveMatchState(AppState& state, LPARAM payload);
+void handleManagerJobDecision(AppState& state, LPARAM rawPayload);
 void handleIncomingOfferDecision(AppState& state, LPARAM payload);
+// FOOTBALLITO_TACTIC_FEEDBACK_BRIDGE_1454Q13D
+// Copia atomica de ordenes pendientes; no permite acceso al bridge desde layout.
+void matchCenterReadPendingTactics(
+    const AppState& state,
+    std::string& tactic,
+    std::string& instruction);
 bool handleMatchCenterClick(AppState& state, POINT point);
 void cancelSimulationDecisionBridges(AppState& state);
+void openMatchArchive(AppState& state);
+void openLastSavedMatchSummary(AppState& state); // FOOTBALLITO_LAST_MATCH_ENTRY_1400
 void completeSimulationWeek(AppState& state, LPARAM payload);
 void validateSystem(AppState& state);
 void runScoutingAction(AppState& state);

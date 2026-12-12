@@ -58,12 +58,7 @@ ClubTransferStrategy buildClubTransferStrategy(const Career& career, const Team&
     if (team.youthIdentity.find("Cantera") != string::npos) {
         strategy.youthFocus = true;
     }
-    if (team.clubStyle == "Bloque ordenado" || team.clubStyle == "Control de posesion") {
-        strategy.maxWageBudget += strategy.maxWageBudget / 12;
-    }
-    if (team.clubStyle == "Presion vertical" && profile.riskAppetite >= 60) {
-        strategy.maxTargets = max(strategy.maxTargets, 6);
-    }
+
     strategy.promotionPush = teamPrestigeScore(team) >= 58 || career.currentSeason <= 2 ||
                              profile.riskAppetite >= 72 || profile.starterBias >= 70;
     strategy.needsStarter = squad.rotationRisk >= 5 || !squad.thinPositions.empty() || profile.starterBias >= 78;
@@ -72,12 +67,18 @@ ClubTransferStrategy buildClubTransferStrategy(const Career& career, const Team&
     strategy.rotationRisk = squad.rotationRisk;
     strategy.salePressure = squad.salePressure;
     strategy.maxTargets = strategy.promotionPush ? 6 : 4;
+        if (team.clubStyle == "Presion vertical" && profile.riskAppetite >= 60) {
+        strategy.maxTargets = max(strategy.maxTargets, 6);
+    }
     if (profile.riskAppetite >= 76 || profile.starterBias >= 76) {
         strategy.maxTargets = max(strategy.maxTargets, 7);
     }
     if (profile.saleBias >= 72) strategy.maxTargets = min(strategy.maxTargets, 3);
     strategy.maxTransferBudget = finance_system::calculateTransferBuffer(team);
     strategy.maxWageBudget = max(20000LL, finance_system::calculateWeeklyPayroll(team) / 4);
+        if (team.clubStyle == "Bloque ordenado" || team.clubStyle == "Control de posesion") {
+        strategy.maxWageBudget += strategy.maxWageBudget / 12;
+    }
     if (profile.saleBias >= 72) {
         strategy.maxTransferBudget = strategy.maxTransferBudget * 7 / 10;
         strategy.maxWageBudget = strategy.maxWageBudget * 3 / 4;

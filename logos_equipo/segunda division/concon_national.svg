@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="512"
+   height="512"
+   viewBox="0 0 512 512"
+   role="img"
+   aria-label="Escudo vectorial ilustrado de Concón National"
+   version="1.1"
+   id="svg6"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs6" />
+  <title
+     id="title1">Concón National</title>
+  <desc
+     id="desc1">Recreación vectorial ilustrada basada en el escudo mostrado en ANFP. No es un archivo SVG oficial ni un calco exacto.</desc>
+  <path
+     d="M 76 31 Q 161 43 255 16 Q 341 42 430 28 L 469 115 Q 430 181 452 253 Q 483 364 402 441 Q 331 495 255 509 Q 161 479 108 427 Q 30 353 59 253 Q 87 164 45 111 Z"
+     fill="#e8be42"
+     stroke="#5b4420"
+     stroke-width="4"
+     id="path1" />
+  <path
+     d="M 84 46 Q 174 55 255 34 Q 336 51 422 43 L 449 116 Q 421 180 435 262 Q 447 352 384 427 Q 313 480 255 490 Q 162 461 116 410 Q 58 339 75 260 Q 104 167 66 118 Z"
+     fill="black"
+     stroke="none"
+     stroke-width="1"
+     id="path2" />
+  <path
+     d="M 107 67 L 168 68 L 168 409 Q 135 377 119 333 Q 98 278 114 198 Q 126 130 107 67 Z"
+     fill="#fed624"
+     stroke="none"
+     stroke-width="1"
+     id="path3" />
+  <path
+     d="M 205 67 L 244 64 L 244 467 Q 228 461 205 443 Z"
+     fill="#fed624"
+     stroke="none"
+     stroke-width="1"
+     id="path4" />
+  <path
+     d="M 271 63 L 310 69 L 310 447 Q 292 462 271 470 Z"
+     fill="#fed624"
+     stroke="none"
+     stroke-width="1"
+     id="path5" />
+  <path
+     d="M 350 68 L 404 68 Q 390 117 402 168 Q 431 292 383 368 Q 370 395 350 412 Z"
+     fill="#fed624"
+     stroke="none"
+     stroke-width="1"
+     id="path6" />
+  <path
+     d="m 249.95581,126.55762 q -3.15723,1.63818 -6.58252,2.47217 -3.42529,0.83398 -7.14844,0.83398 -11.10986,0 -17.60302,-6.19531 -6.49317,-6.2251 -6.49317,-16.8584 0,-10.663087 6.49317,-16.8584 6.49316,-6.225098 17.60302,-6.225098 3.72315,0 7.14844,0.833985 3.42529,0.833984 6.58252,2.472168 v 9.203613 q -3.18701,-2.174316 -6.28467,-3.187012 -3.09765,-1.012695 -6.52295,-1.012695 -6.13574,0 -9.65039,3.931641 -3.51465,3.93164 -3.51465,10.841798 0,6.88037 3.51465,10.81201 3.51465,3.93164 9.65039,3.93164 3.4253,0 6.52295,-1.01269 3.09766,-1.0127 6.28467,-3.18702 z m 9.50147,-42.026858 h 12.80761 l 16.17334,30.499998 V 84.530762 h 10.87158 V 129 H 286.5022 L 270.32886,98.5 V 129 h -10.87158 z"
+     id="text6"
+     style="font-weight:bold;font-size:61px;font-family:'DejaVu Sans', Arial, sans-serif;text-anchor:middle;fill:#fed624"
+     aria-label="CN" />
+</svg>

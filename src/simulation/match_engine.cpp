@@ -207,7 +207,17 @@ MatchSimulationData simulateCore(
     MatchStats stats;
     MatchTimeline timeline;
     timeline.events.reserve(96);
-    timeline.phases.reserve(kPhases.size());
+    // FOOTBALLITO_LATE_PHASES_1454Q13A
+    // Opt-in exclusivamente con GUI de Match Center; sin cambiar simulaciones automaticas.
+    const bool progressiveMatchCenter =
+        interactive && decisionCallback && *decisionCallback &&
+        weekSimulationPresentation() == WeekSimulationPresentation::MatchCenter &&
+        liveMatchStateCallback() != nullptr;
+    const vector<pair<int, int>> matchPhases = progressiveMatchCenter
+        ? vector<pair<int, int>>{{1,15}, {16,30}, {31,45}, {46,60}, {61,75},
+                                 {76,80}, {81,85}, {86,87}, {88,89}, {90,90}}
+        : kPhases;
+    timeline.phases.reserve(matchPhases.size());
     homeState.participants.reserve(16);
     awayState.participants.reserve(16);
     homeState.goals.reserve(6);
@@ -217,10 +227,12 @@ MatchSimulationData simulateCore(
     momentum.reset();
     size_t interactiveEventCursor = 0;
 
-    for (size_t phaseIndex = 0; phaseIndex < kPhases.size(); ++phaseIndex) {
-        momentum.decay();
-        const int minuteStart = kPhases[phaseIndex].first;
-        const int minuteEnd = kPhases[phaseIndex].second;
+    for (size_t phaseIndex = 0; phaseIndex < matchPhases.size(); ++phaseIndex) {
+        const int minuteStart = matchPhases[phaseIndex].first;
+        const int minuteEnd = matchPhases[phaseIndex].second;
+        const size_t basePhaseIndex = std::min(phaseIndex, kPhases.size()-1);
+        if (!progressiveMatchCenter || phaseIndex < 5 || minuteEnd == 90)
+            momentum.decay();
 
         MatchPhaseReport phase;
         phase.minuteStart = minuteStart;
@@ -251,7 +263,9 @@ MatchSimulationData simulateCore(
                       stats.awayGoals,
                       static_cast<int>(awayState.xi.size()),
                       homeMomentumScore,
-                      timeline);
+                      timeline,
+                      interactive ? &homeState.bench : nullptr,
+                       humanControlsAway);
 
         const bool awayTacticalChange =
             humanControlsAway
@@ -267,22 +281,56 @@ MatchSimulationData simulateCore(
                       stats.homeGoals,
                       static_cast<int>(homeState.xi.size()),
                       awayMomentumScore,
-                      timeline);
+                      timeline,
+                      interactive ? &awayState.bench : nullptr,
+                       humanControlsHome);
 
         const TeamMatchSnapshot homeSnapshot = match_context::rebuildSnapshot(homeState.team, awayState.team, homeState.xi, keyMatch);
         const TeamMatchSnapshot awaySnapshot = match_context::rebuildSnapshot(awayState.team, homeState.team, awayState.xi, keyMatch);
-        const MatchPhaseEvaluation phaseEval = match_phase::evaluatePhase(setup,
+        MatchPhaseEvaluation phaseEval = match_phase::evaluatePhase(setup,
                                                                           homeState.team,
                                                                           awayState.team,
                                                                           homeSnapshot,
                                                                           awaySnapshot,
-                                                                          static_cast<int>(phaseIndex),
+                                                                          static_cast<int>(basePhaseIndex),
                                                                           minuteStart,
                                                                           minuteEnd,
                                                                           stats.homeGoals,
                                                                           stats.awayGoals,
                                                                           static_cast<int>(homeState.xi.size()),
                                                                           static_cast<int>(awayState.xi.size()));
+        // FOOTBALLITO_LATE_RATE_1454Q13A
+        if (progressiveMatchCenter && minuteStart > 75) {
+            const double share = static_cast<double>(minuteEnd-minuteStart+1)/15.0;
+            auto scaleVolume = [&](int original) {
+                if (original <= 0) return 0;
+                const double expected = original * share;
+                const int whole = static_cast<int>(expected);
+                return whole + (rand01() < expected-whole ? 1 : 0);
+            };
+            // Evitar mas cadenas/ataques en un bloque corto que en uno largo.
+            phaseEval.homePossessionChains = scaleVolume(phaseEval.homePossessionChains);
+            phaseEval.awayPossessionChains = scaleVolume(phaseEval.awayPossessionChains);
+            phaseEval.homeProgressions = std::min(phaseEval.homePossessionChains,
+                scaleVolume(phaseEval.homeProgressions));
+            phaseEval.awayProgressions = std::min(phaseEval.awayPossessionChains,
+                scaleVolume(phaseEval.awayProgressions));
+            phaseEval.homeAttacks = std::min(phaseEval.homeProgressions,
+                scaleVolume(phaseEval.homeAttacks));
+            phaseEval.awayAttacks = std::min(phaseEval.awayProgressions,
+                scaleVolume(phaseEval.awayAttacks));
+            phaseEval.homeChanceCount = std::min(phaseEval.homeAttacks,
+                scaleVolume(phaseEval.homeChanceCount));
+            phaseEval.awayChanceCount = std::min(phaseEval.awayAttacks,
+                scaleVolume(phaseEval.awayChanceCount));
+            phaseEval.report.homePossessionChains = phaseEval.homePossessionChains;
+            phaseEval.report.awayPossessionChains = phaseEval.awayPossessionChains;
+            phaseEval.report.homeProgressions = phaseEval.homeProgressions;
+            phaseEval.report.awayProgressions = phaseEval.awayProgressions;
+            phaseEval.report.homeAttacks = phaseEval.homeAttacks;
+            phaseEval.report.awayAttacks = phaseEval.awayAttacks;
+            phaseEval.report.injuryRisk *= share;
+        }
         phase = phaseEval.report;
         phase.homeTacticalChange = homeTacticalChange;
         phase.awayTacticalChange = awayTacticalChange;
@@ -300,7 +348,10 @@ MatchSimulationData simulateCore(
         controlEvent.description = phase.dominantTeam + " domina el tramo " + to_string(minuteStart) + "-" + to_string(minuteEnd);
         match_stats::pushEvent(timeline, stats, controlEvent);
 
-        homePossAccumulator += phase.homePossessionShare;
+        homePossAccumulator += progressiveMatchCenter && minuteStart > 75
+            ? static_cast<int>(std::round(phase.homePossessionShare *
+                (minuteEnd-minuteStart+1) / 15.0))
+            : phase.homePossessionShare;
 
         const int homeShotsBefore = stats.homeShots;
         const int awayShotsBefore = stats.awayShots;
@@ -323,7 +374,8 @@ MatchSimulationData simulateCore(
                                                   phase.awayDefensiveRisk,
                                                   timeline,
                                                   stats,
-                                                  homeState.goals);
+                                                  homeState.goals,
+                                                  interactive); // FOOTBALLITO_GOAL_SCOPING_1454Q11D
         match_event_generator::playPhaseSequences(awayState.team,
                                                   homeState.team,
                                                   awayState.xi,
@@ -341,7 +393,8 @@ MatchSimulationData simulateCore(
                                                   phase.homeDefensiveRisk,
                                                   timeline,
                                                   stats,
-                                                  awayState.goals);
+                                                  awayState.goals,
+                                                  interactive); // FOOTBALLITO_GOAL_SCOPING_1454Q11D
         timeline.phases.back().homeShotsGenerated = stats.homeShots - homeShotsBefore;
         timeline.phases.back().awayShotsGenerated = stats.awayShots - awayShotsBefore;
         const int homeShotsGenerated = stats.homeShots - homeShotsBefore;
@@ -400,8 +453,10 @@ if (stats.awayGoals > awayGoalsBefore) {
                                            minuteEnd,
                                            timeline,
                                            data.awayInjuredPlayers);
-        fatigue_engine::applyPhaseFatigue(homeState.team, homeState.xi, static_cast<int>(phaseIndex));
-        fatigue_engine::applyPhaseFatigue(awayState.team, awayState.xi, static_cast<int>(phaseIndex));
+        if (!progressiveMatchCenter || minuteStart <= 75 || minuteEnd == 90) {
+            fatigue_engine::applyPhaseFatigue(homeState.team, homeState.xi, static_cast<int>(basePhaseIndex));
+            fatigue_engine::applyPhaseFatigue(awayState.team, awayState.xi, static_cast<int>(basePhaseIndex));
+        }
 
         if (interactive &&
             decisionCallback &&

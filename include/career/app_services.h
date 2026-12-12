@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+struct RenewalNegotiationSession;
+
 struct ServiceResult {
     bool ok = false;
     std::vector<std::string> messages;
@@ -99,6 +101,8 @@ ServiceResult loadCareerService(Career& career);
 ServiceResult saveCareerService(Career& career);
 SeasonStepResult simulateSeasonStepService(Career& career, IdleCallback idleCallback = nullptr);
 ServiceResult simulateCareerWeekService(Career& career, IdleCallback idleCallback = nullptr);
+ServiceResult playScheduledCareerMatchService(Career& career);
+ServiceResult simulateCareerDayService(Career& career, IdleCallback idleCallback = nullptr);
 bool consumeLatestWeeklyDigestService(Career& career);
 ScoutingSessionResult runScoutingSessionService(Career& career,
                                                 const std::string& region = "Todas",
@@ -111,6 +115,16 @@ ServiceResult changeYouthRegionService(Career& career, const std::string& region
 ServiceResult takeManagerJobService(Career& career,
                                     const std::string& teamName,
                                     const std::string& reason = "Cambio de club voluntario.");
+struct ClubTransferNegotiationSession;
+struct PlayerTransferNegotiationSession;
+
+ServiceResult finalizeInteractiveTransferService(
+    Career& career,
+    ClubTransferNegotiationSession& clubSession,
+    PlayerTransferNegotiationSession& playerSession,
+    NegotiationProfile profile,
+    NegotiationPromise promise);
+
 ServiceResult buyTransferTargetService(Career& career,
                                        const std::string& sellerTeamName,
                                        const std::string& playerName,
@@ -130,6 +144,11 @@ ServiceResult renewPlayerContractService(Career& career,
                                          const std::string& playerName,
                                          NegotiationProfile profile = NegotiationProfile::Balanced,
                                          NegotiationPromise promise = NegotiationPromise::None);
+ServiceResult finalizeRenewalNegotiationService(
+    Career& career,
+    RenewalNegotiationSession& session,
+    NegotiationPromise promise);
+
 ServiceResult sellPlayerService(Career& career, const std::string& playerName);
 ServiceResult loanInPlayerService(Career& career,
                                   const std::string& sellerTeamName,

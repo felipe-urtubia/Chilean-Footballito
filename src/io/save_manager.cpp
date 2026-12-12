@@ -1,11 +1,15 @@
 ﻿#include "io/save_manager.h"
 
 #include "io/save_serialization.h"
+#include "io/footballito_save_container.h"
 #include "utils/utils.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <sstream>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 
 #ifdef _WIN32
@@ -49,38 +53,18 @@ wstring utf8ToWidePath(const string& text) {
 #endif
 
 bool replaceFileAtomically(const string& sourcePath, const string& targetPath) {
+    // FOOTBALLITO_SAFE_SAVE_1453D
+    // Nunca borrar ni truncar el destino como alternativa a un fallo.
 #ifdef _WIN32
     const wstring wideSource = utf8ToWidePath(sourcePath);
     const wstring wideTarget = utf8ToWidePath(targetPath);
     if (wideSource.empty() || wideTarget.empty()) return false;
 
-    const DWORD targetAttributes = GetFileAttributesW(wideTarget.c_str());
-    if (targetAttributes != INVALID_FILE_ATTRIBUTES) {
-        if ((targetAttributes & FILE_ATTRIBUTE_READONLY) != 0) {
-            SetFileAttributesW(wideTarget.c_str(), targetAttributes & ~FILE_ATTRIBUTE_READONLY);
-        }
-
-        if (ReplaceFileW(wideTarget.c_str(),
-                         wideSource.c_str(),
-                         nullptr,
-                         REPLACEFILE_IGNORE_MERGE_ERRORS,
-                         nullptr,
-                         nullptr) != 0) {
-            return true;
-        }
-
-        DeleteFileW(wideTarget.c_str());
-        if (MoveFileExW(wideSource.c_str(), wideTarget.c_str(), MOVEFILE_WRITE_THROUGH) != 0) {
-            return true;
-        }
-    } else if (MoveFileExW(wideSource.c_str(), wideTarget.c_str(), MOVEFILE_WRITE_THROUGH) != 0) {
-        return true;
-    }
-
-    std::remove(targetPath.c_str());
-    return std::rename(sourcePath.c_str(), targetPath.c_str()) == 0;
+    return MoveFileExW(
+               wideSource.c_str(),
+               wideTarget.c_str(),
+               MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-    std::remove(targetPath.c_str());
     return std::rename(sourcePath.c_str(), targetPath.c_str()) == 0;
 #endif
 }
@@ -106,14 +90,21 @@ bool overwriteFromTempFile(const string& sourcePath, const string& targetPath) {
 
 bool copyExistingFile(const string& sourcePath, const string& targetPath) {
     if (!pathExists(sourcePath)) return true;
-#ifdef _WIN32
-    const wstring wideSource = utf8ToWidePath(sourcePath);
-    const wstring wideTarget = utf8ToWidePath(targetPath);
-    if (!wideSource.empty() && !wideTarget.empty()) {
-        if (CopyFileW(wideSource.c_str(), wideTarget.c_str(), FALSE) != 0) return true;
+
+    // Preparar el nuevo respaldo sin tocar el respaldo anterior.
+    const string stagedBackupPath = targetPath + ".tmp";
+
+    if (!overwriteFromTempFile(sourcePath, stagedBackupPath)) {
+        std::remove(stagedBackupPath.c_str());
+        return false;
     }
-#endif
-    return overwriteFromTempFile(sourcePath, targetPath);
+
+    if (!replaceFileAtomically(stagedBackupPath, targetPath)) {
+        std::remove(stagedBackupPath.c_str());
+        return false;
+    }
+
+    return true;
 }
 
 bool saveCareer(Career& career) {
@@ -125,33 +116,41 @@ bool saveCareer(Career& career) {
 
     const string tempPath = savePath + ".tmp";
     const string backupPath = savePath + ".bak";
-    const bool backupReady = copyExistingFile(savePath, backupPath);
 
     ofstream file(tempPath, ios::binary | ios::trunc);
     if (!file.is_open()) return false;
 
-    const bool serialized = save_serialization::serializeCareer(file, career);
+    // FOOTBALLITO_SAVE_CONTAINER_V1_1454Q14H79_WRITE
+    bool serialized = false;
+    if (footballito_save_container::isContainerPath(career.saveFile)) {
+        std::ostringstream payload;
+        serialized = save_serialization::serializeCareer(payload, career);
+        if (serialized) serialized = footballito_save_container::write(file, payload.str());
+    } else {
+        serialized = save_serialization::serializeCareer(file, career);
+    }
     file.flush();
-    const bool fileOk = file.good();
+    const bool flushed = file.good();
     file.close();
+    const bool closed = file.good();
 
-    if (!serialized || !fileOk) {
+    if (!serialized || !flushed || !closed) {
         std::remove(tempPath.c_str());
         return false;
     }
 
-    if (overwriteFromTempFile(tempPath, savePath)) {
+    // Si existe un save, el backup debe estar listo ANTES del reemplazo.
+    if (pathExists(savePath) &&
+        !copyExistingFile(savePath, backupPath)) {
         std::remove(tempPath.c_str());
-        return true;
+        return false;
     }
 
     if (!replaceFileAtomically(tempPath, savePath)) {
         std::remove(tempPath.c_str());
-        if (backupReady && pathExists(backupPath)) {
-            overwriteFromTempFile(backupPath, savePath);
-        }
         return false;
     }
+
     return true;
 }
 
@@ -167,7 +166,22 @@ bool loadCareer(Career& career) {
 
     Career loadedCareer;
     loadedCareer.saveFile = requestedSave;
-    if (!save_serialization::deserializeCareer(file, loadedCareer)) return false;
+    // FOOTBALLITO_SAVE_CONTAINER_V1_1454Q14H79_READ
+    // Detectar por cabecera, incluido un posible archivo .bak.
+    std::string firstLine;
+    if (!std::getline(file, firstLine)) return false;
+    file.clear();
+    file.seekg(0, std::ios::beg);
+    if (firstLine.rfind("FOOTBALLITO", 0) == 0) {
+        std::string payload;
+        if (!footballito_save_container::read(file, payload)) return false;
+        std::istringstream decoded(payload);
+        if (!save_serialization::deserializeCareer(decoded, loadedCareer)) return false;
+    } else {
+        // Una extension nueva sin cabecera real nunca se acepta como .txt.
+        if (footballito_save_container::isContainerPath(requestedSave)) return false;
+        if (!save_serialization::deserializeCareer(file, loadedCareer)) return false;
+    }
 
     const string controlledTeam = loadedCareer.myTeam ? loadedCareer.myTeam->name : "";
     career = std::move(loadedCareer);
@@ -183,6 +197,94 @@ bool loadCareer(Career& career) {
     career.myTeam = controlledTeam.empty() ? nullptr : career.findTeamByName(controlledTeam);
     career.syncActiveHumanManager();
     return true;
+}
+
+bool recoverBackupCopy(const string& primaryPath,
+                       const string& destinationDirectory,
+                       string& recoveredPath) {
+    // FOOTBALLITO_RECOVERY_COPY_1453I
+    // Validar el respaldo y crear una copia nueva sin reemplazar archivos.
+    recoveredPath.clear();
+    if (trim(primaryPath).empty() || trim(destinationDirectory).empty()) {
+        return false;
+    }
+
+    const string original = normalizeSavePath(primaryPath);
+    const string backupPath = resolveSavePath(original) + ".bak";
+    if (!pathExists(backupPath)) return false;
+
+    Career verifiedBackup;
+    verifiedBackup.saveFile = original + ".bak";
+    if (!loadCareer(verifiedBackup)) return false;
+
+    const string destinationRoot = resolveProjectPath(destinationDirectory);
+    if (!ensureDirectory(destinationRoot)) return false;
+
+    string stem = pathFilename(original);
+    const size_t extension = stem.find_last_of('.');
+    if (extension != string::npos) stem.resize(extension);
+
+    string safeStem;
+    for (unsigned char ch : stem) {
+        if ((ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') ||
+            ch == '_' || ch == '-') {
+            safeStem.push_back(static_cast<char>(ch));
+        } else {
+            safeStem.push_back('_');
+        }
+    }
+
+    if (safeStem.empty()) safeStem = "career";
+    if (safeStem.size() > 55) safeStem.resize(55);
+
+#ifdef _WIN32
+    const wstring sourceWide = utf8ToWidePath(backupPath);
+    if (sourceWide.empty()) return false;
+#endif
+
+    for (int index = 1; index <= 1000; ++index) {
+        const string candidate = joinPath(
+            destinationDirectory,
+            safeStem + "_recuperada_" + to_string(index) +
+            (footballito_save_container::isContainerPath(original) ? ".footballito" : ".txt"));
+        const string target = resolveProjectPath(candidate);
+
+        if (pathExists(target) ||
+            pathExists(target + ".bak") ||
+            pathExists(target + ".tmp")) {
+            continue;
+        }
+
+#ifdef _WIN32
+        const wstring targetWide = utf8ToWidePath(target);
+        if (targetWide.empty()) return false;
+
+        if (CopyFileW(sourceWide.c_str(), targetWide.c_str(), TRUE) != 0) {
+            recoveredPath = candidate;
+            return true;
+        }
+
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) {
+            continue;
+        }
+        return false;
+#else
+        std::error_code error;
+        if (std::filesystem::copy_file(
+                backupPath, target,
+                std::filesystem::copy_options::none, error)) {
+            recoveredPath = candidate;
+            return true;
+        }
+        if (error == std::errc::file_exists) continue;
+        return false;
+#endif
+    }
+
+    return false;
 }
 
 }  // namespace save_manager

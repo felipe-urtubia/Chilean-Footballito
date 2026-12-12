@@ -15,9 +15,9 @@ namespace {
 
 constexpr int kHiddenControlOrigin = -32000;
 
-void clearWindowRegion(HWND hwnd) {
+void clearWindowRegion(HWND hwnd, bool redraw = true) {
     if (!hwnd || !IsWindow(hwnd)) return;
-    SetWindowRgn(hwnd, nullptr, TRUE);
+    SetWindowRgn(hwnd, nullptr, redraw ? TRUE : FALSE);
 }
 
 bool isComboBoxControl(HWND hwnd) {
@@ -168,52 +168,52 @@ void moveControlAndInvalidate(AppState& state, HWND hwnd, int x, int y, int widt
         oldRect.bottom - oldRect.top == height) {
         return;
     }
-    MoveWindow(hwnd, x, y, width, height, TRUE);
+    // Q14H.306FT: redibujar inmediatamente solo el detalle de Fichajes.
+    const bool redrawImmediately =
+        state.currentPage != GuiPage::Transfers || hwnd == state.detailEdit;
+    MoveWindow(hwnd, x, y, width, height, redrawImmediately ? TRUE : FALSE);
     RECT newRect = childRectOnParent(hwnd, state.window);
 
     if (state.window && IsWindow(state.window)) {
         InflateRect(&oldRect, scaleByDpi(state, padX), scaleByDpi(state, padY));
         InflateRect(&newRect, scaleByDpi(state, padX), scaleByDpi(state, padY));
-        InvalidateRect(state.window, &oldRect, TRUE);
-        InvalidateRect(state.window, &newRect, TRUE);
+        InvalidateRect(state.window, &oldRect, redrawImmediately ? TRUE : FALSE);
+        InvalidateRect(state.window, &newRect, redrawImmediately ? TRUE : FALSE);
     }
-    InvalidateRect(hwnd, nullptr, TRUE);
+    InvalidateRect(hwnd, nullptr, redrawImmediately ? TRUE : FALSE);
 }
 
-void applyControlViewportClip(AppState& state, HWND hwnd, const RECT* clipRect) {
+void applyControlViewportClip(AppState& state, HWND hwnd, const RECT* clipRect, bool deferPaint) {
     if (!hwnd || !IsWindow(hwnd)) return;
     if (!clipRect || !state.window || !IsWindow(state.window)) {
         clearWindowRegion(hwnd);
         return;
     }
 
-    RECT windowRect = childRectOnParent(hwnd, state.window);
-    RECT visibleRect{};
-    if (!IntersectRect(&visibleRect, &windowRect, clipRect)) {
-        HRGN emptyRegion = CreateRectRgn(0, 0, 0, 0);
-        if (SetWindowRgn(hwnd, emptyRegion, TRUE) == 0) {
-            DeleteObject(emptyRegion);
-        }
+    const RECT bounds = childRectOnParent(hwnd, state.window);
+    RECT visible{};
+    IntersectRect(&visible, &bounds, clipRect);
+    const bool full = EqualRect(&bounds, &visible) != FALSE;
+    if (!IsRectEmpty(&visible)) OffsetRect(&visible, -bounds.left, -bounds.top);
+
+    // Una region sin cambios no debe volver a provocar WM_WINDOWPOSCHANGED.
+    RECT current{};
+    const int kind = GetWindowRgnBox(hwnd, &current);
+    if ((full && kind == ERROR) ||
+        (!full && kind == SIMPLEREGION && EqualRect(&current, &visible)) ||
+        (!full && kind == NULLREGION && IsRectEmpty(&visible))) {
         return;
     }
 
-    const int left = static_cast<int>(std::max<LONG>(0, visibleRect.left - windowRect.left));
-    const int top = static_cast<int>(std::max<LONG>(0, visibleRect.top - windowRect.top));
-    const int right = std::max(left, static_cast<int>(visibleRect.right - windowRect.left));
-    const int bottom = std::max(top, static_cast<int>(visibleRect.bottom - windowRect.top));
-    const bool fullWindowVisible = left == 0 &&
-                                   top == 0 &&
-                                   right >= (windowRect.right - windowRect.left) &&
-                                   bottom >= (windowRect.bottom - windowRect.top);
-    if (fullWindowVisible) {
-        clearWindowRegion(hwnd);
+    const bool redraw = !deferPaint &&
+        (state.currentPage != GuiPage::Transfers || hwnd == state.detailEdit);
+    HRGN region = full ? nullptr : CreateRectRgnIndirect(&visible);
+    if (!full && !region) return;
+    if (!SetWindowRgn(hwnd, region, redraw ? TRUE : FALSE)) {
+        if (region) DeleteObject(region);
         return;
     }
-
-    HRGN clipRegion = CreateRectRgn(left, top, right, bottom);
-    if (SetWindowRgn(hwnd, clipRegion, TRUE) == 0) {
-        DeleteObject(clipRegion);
-    }
+    if (!redraw && !deferPaint) InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 void applyEditInteriorPadding(AppState& state, HWND hwnd, int horizontalPadding, int verticalPadding) {
@@ -239,6 +239,24 @@ void applyEditInteriorPadding(AppState& state, HWND hwnd, int horizontalPadding,
                      MAKELPARAM(hPad, hPad));
     }
 }
+
+    // FOOTBALLITO_FIXED_BUTTON_ERASE_306K
+    // Experimento: evitar el borrado previo de botones owner-draw fijos.
+static LRESULT CALLBACK footballitoFixedButtonProc306K(
+        HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR) {
+
+        if (message == WM_ERASEBKGND) {
+            return 1;
+        }
+
+        if (message == WM_NCDESTROY) {
+            RemoveWindowSubclass(
+                hwnd, footballitoFixedButtonProc306K, subclassId);
+        }
+
+        return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
 
 HWND createControl(AppState& state,
                    DWORD exStyle,
@@ -266,6 +284,27 @@ HWND createControl(AppState& state,
     if (hwnd && state.font) {
         SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(state.font), TRUE);
     }
+
+    // Q14H.306P: 17 botones anteriores y 8 acciones de fichajes.
+    if (hwnd && className &&
+        lstrcmpiW(className, L"BUTTON") == 0 &&
+        (style & BS_TYPEMASK) == BS_OWNERDRAW &&
+        ((id >= 1004 && id <= 1010) ||
+         (id >= 1041 && id <= 1050) ||
+         id == IDC_SCOUT_BUTTON ||
+         id == IDC_SHORTLIST_BUTTON ||
+         id == IDC_FOLLOW_SHORTLIST_BUTTON ||
+         id == IDC_BUY_BUTTON ||
+         id == IDC_PRECONTRACT_BUTTON ||
+         id == IDC_LOAN_BUTTON ||
+         id == IDC_SELL_BUTTON ||
+         id == IDC_SCOUTING_UPGRADE_BUTTON)) {
+
+        SetWindowSubclass(
+            hwnd, footballitoFixedButtonProc306K,
+            static_cast<UINT_PTR>(0x306B), 0);
+    }
+
     return hwnd;
 }
 
@@ -329,6 +368,9 @@ void addListViewRow(HWND list, const std::vector<std::string>& values) {
     item.mask = LVIF_TEXT;
     item.iItem = ListView_GetItemCount(list);
     item.pszText = const_cast<LPWSTR>(wideValues[0].c_str());
+    // FOOTBALLITO_NO_FIRST_COLUMN_ICON_1454K19
+    item.mask |= LVIF_IMAGE;
+    item.iImage = I_IMAGENONE;
     SendMessageW(list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
 
     for (size_t i = 1; i < wideValues.size(); ++i) {
@@ -603,6 +645,29 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
     for (size_t i = 0; i < columns.size(); ++i) {
         profiles[i] = buildColumnSizingProfile(state, list, i, columns[i].first);
         if (i < densities.size()) mergeDensityIntoProfile(profiles[i], densities[i]);
+
+        // Conservar la fecha completa en el calendario.
+        const bool fixtureList =
+            panelTitleForList(state, list) == "FixtureListView";
+        const bool protectFixtureDate =
+            fixtureList && i == 0 && columns[i].first == L"Fecha";
+        // Evitar recortar nombres y estados del calendario.
+        // Cuando falte espacio, conservar el ancho para desplazamiento horizontal.
+        const bool protectFixtureDetail =
+            fixtureList &&
+            ((i == 2 && (columns[i].first == L"Partido" ||
+                          columns[i].first == L"Rival")) ||
+             (i == 3 && columns[i].first == L"Estadio") ||
+              (i == 4 && columns[i].first == L"Estado"));
+        const bool protectFixtureColumn =
+            protectFixtureDate || protectFixtureDetail;
+
+        // FOOTBALLITO_PROTECT_TEAM_WIDTH_1454K31
+        // Evitar nombres truncados en la clasificacion.
+        // Permitir desplazamiento horizontal si falta espacio.
+        const bool protectLeagueTeam =
+            panelTitleForList(state, list) == "LeagueTableView" &&
+            i == 1 && columns[i].first == L"Equipo";
         SendMessageW(list, LVM_SETCOLUMNWIDTH, static_cast<WPARAM>(i), LVSCW_AUTOSIZE);
         int contentWidth = ListView_GetColumnWidth(list, static_cast<int>(i));
         SendMessageW(list, LVM_SETCOLUMNWIDTH, static_cast<WPARAM>(i), LVSCW_AUTOSIZE_USEHEADER);
@@ -619,6 +684,27 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
             width = std::max(scaleByDpi(state, profiles[i].compact ? 44 : 76),
                              (width * 7 + remembered->second[i] * 5) / 12);
         }
+        if (protectFixtureColumn) {
+            const int textPadding =
+                protectFixtureDetail && i == 2 ? 28 : 12;
+            width = std::max(
+                width,
+                std::max(
+                    preferredWidth,
+                    contentWidth + scaleByDpi(state, textPadding)
+                )
+            );
+        }
+        if (protectLeagueTeam) {
+            width = std::max(
+                width,
+                std::max(
+                    preferredWidth,
+                    contentWidth + scaleByDpi(state, 36)
+                )
+            );
+        }
+
         int minWidth = clampValue(preferredWidth * profiles[i].minPercent / 100,
                                   scaleByDpi(state, profiles[i].compact ? 54 : 92),
                                   width);
@@ -627,9 +713,11 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
                                     minWidth);
         int hardFloor = scaleByDpi(state, profiles[i].compact ? 36 : 68);
         widths[i] = width;
-        minWidths[i] = minWidth;
-        floorWidths[i] = floorWidth;
-        hardFloorWidths[i] = std::min(floorWidth, hardFloor);
+        minWidths[i] = (protectFixtureColumn || protectLeagueTeam) ? width : minWidth;
+        floorWidths[i] = (protectFixtureColumn || protectLeagueTeam) ? width : floorWidth;
+        hardFloorWidths[i] = (protectFixtureColumn || protectLeagueTeam)
+            ? width
+            : std::min(floorWidth, hardFloor);
         totalWidth += width;
     }
 
@@ -709,6 +797,180 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
         }
     }
 
+    // FOOTBALLITO_COLUMN_READABILITY_1454Q14H162
+    // Conservar nombres y acciones legibles incluso al reducir la ventana.
+    // Si no caben todas las columnas, ListView puede desplazarse horizontalmente.
+    const std::string readabilityPanel = panelTitleForList(state, list);
+
+    if ((readabilityPanel == "PlayerTableView" ||
+         readabilityPanel == "YouthPlayerTableView") &&
+        !widths.empty()) {
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, LVSCW_AUTOSIZE);
+        const int measuredNameWidth = ListView_GetColumnWidth(list, 0);
+        widths[0] = std::max(
+            widths[0],
+            std::max(
+                scaleByDpi(state, 208),
+                measuredNameWidth + scaleByDpi(state, 28)
+            )
+        );
+    }
+
+    if (readabilityPanel == "ActionCuePanel" &&
+        widths.size() == 4) {
+        const int readabilityMinimums[] = {80, 105, 220, 360};
+
+        for (size_t i = 0; i < widths.size(); ++i) {
+            widths[i] = std::max(
+                widths[i],
+                scaleByDpi(state, readabilityMinimums[i])
+            );
+        }
+
+        // FOOTBALLITO_DASHBOARD_ACTION_WIDTHS_227B
+        // Distribuir columnas segun el espacio visible en Inicio.
+        if (state.currentPage == GuiPage::Dashboard) {
+            RECT viewport{};
+
+            if (GetClientRect(list, &viewport)) {
+                const int usableWidth = std::max(
+                    0,
+                    static_cast<int>(
+                        viewport.right - viewport.left
+                    ) -
+                    GetSystemMetrics(SM_CXVSCROLL) -
+                    scaleByDpi(state, 4)
+                );
+
+                const int priorityWidth = scaleByDpi(state, 82);
+                const int destinationWidth = scaleByDpi(state, 100);
+                const int actionWidth = scaleByDpi(state, 174);
+
+                const int fixedWidth =
+                    priorityWidth +
+                    destinationWidth +
+                    actionWidth;
+
+                if (usableWidth >=
+                    fixedWidth + scaleByDpi(state, 270)) {
+
+                    widths[0] = priorityWidth;
+                    widths[1] = destinationWidth;
+                    widths[2] = actionWidth;
+                    widths[3] = usableWidth - fixedWidth;
+                }
+            }
+        }
+    }
+
+
+    // FOOTBALLITO_DASHBOARD_STATUS_WIDTHS_232
+    // Aprovechar mejor el ancho del panel Estado del plantel.
+    if (state.currentPage == GuiPage::Dashboard &&
+        readabilityPanel == "TeamStatusPanel" &&
+        widths.size() == 3) {
+
+        RECT viewport{};
+
+        if (GetClientRect(list, &viewport)) {
+
+            const int available = std::max(
+                0,
+                static_cast<int>(viewport.right - viewport.left) -
+                    GetSystemMetrics(SM_CXVSCROLL) -
+                    scaleByDpi(state, 4)
+            );
+
+            const int indicatorWidth = scaleByDpi(state, 128);
+            const int statusWidth = scaleByDpi(state, 94);
+
+            if (available >=
+                indicatorWidth +
+                statusWidth +
+                scaleByDpi(state, 150)) {
+
+                widths[0] = indicatorWidth;
+                widths[1] = statusWidth;
+                widths[2] = available - indicatorWidth - statusWidth;
+            }
+        }
+    }
+
+    // FOOTBALLITO_DASHBOARD_POSITION_WIDTH_227B
+    if (state.currentPage == GuiPage::Dashboard &&
+        readabilityPanel == "LeagueTableView" &&
+        !widths.empty()) {
+
+        widths[0] = std::max(
+            widths[0],
+            scaleByDpi(state, 48)
+        );
+    }
+
+    // FOOTBALLITO_REMAINING_COLUMN_READABILITY_1454Q14H169
+    // Mostrar "Gestionar rol" completo en Plantilla y Cantera.
+    if ((readabilityPanel == "PlayerTableView" ||
+         readabilityPanel == "YouthPlayerTableView") &&
+        widths.size() > 10 &&
+        columns[10].first == L"Decision") {
+        widths[10] = std::max(
+            widths[10],
+            scaleByDpi(state, 150)
+        );
+    }
+
+    // FOOTBALLITO_TACTICS_ROLE_WIDTH_273
+    // Mostrar mejor el texto de Rol en Convocatoria.
+    // No alterar las columnas de Plantilla ni otras pantallas.
+    if (state.currentPage == GuiPage::Tactics &&
+        readabilityPanel == "LineupSelectionPanel" &&
+        list == state.squadList &&
+        columns.size() > 5 &&
+        widths.size() > 5 &&
+        columns[5].first == L"Rol") {
+
+        widths[5] = std::max(
+            widths[5],
+            scaleByDpi(state, 175)
+        );
+    }
+
+    // Conservar nombres de clubes completos en Contexto de la tabla.
+    if (readabilityPanel == "RaceContext" &&
+        widths.size() > 1 &&
+        columns[1].first == L"Club") {
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, LVSCW_AUTOSIZE);
+        const int measuredClubWidth = ListView_GetColumnWidth(list, 1);
+        widths[1] = std::max(
+            widths[1],
+            std::max(
+                scaleByDpi(state, 180),
+                measuredClubWidth + scaleByDpi(state, 36)
+            )
+        );
+    }
+
+    // FOOTBALLITO_TRANSFERS_MARKET_COLUMNS_303Z
+    // Anchuras minimas exclusivas del mercado de Fichajes.
+    // Conservar el desplazamiento horizontal de la tabla.
+    if (panelTitleForList(state, list) == "TransferMarketView" &&
+        columns.size() == 11 &&
+        widths.size() == columns.size() &&
+        columns[0].first == L"Jugador" &&
+        columns[10].first == L"Club") {
+        const int minimumWidths[11] = {
+            210, 62, 64, 72, 72, 210, 170, 130, 145, 155, 210
+        };
+        // Q14H.306EW: respetar anchos legibles en el mercado.
+        // Mantener desplazamiento horizontal cuando no caben.
+        std::vector<int> readableWidths(widths.size());
+        for (size_t i = 0; i < widths.size(); ++i) {
+            readableWidths[i] = std::max(
+                widths[i],
+                scaleByDpi(state, minimumWidths[i]));
+        }
+        widths.swap(readableWidths);
+    }
     for (size_t i = 0; i < widths.size(); ++i) {
         ListView_SetColumnWidth(list, static_cast<int>(i), widths[i]);
     }
@@ -867,14 +1129,45 @@ static LRESULT drawTeamLogoSubItem(AppState& state, NMLVCUSTOMDRAW* draw, HWND l
     item.mask = LVIF_IMAGE;
     item.iItem = static_cast<int>(draw->nmcd.dwItemSpec);
     item.iSubItem = draw->iSubItem;
-    item.iImage = -1;
+    item.iImage = I_IMAGENONE;
     ListView_GetItem(list, &item);
     if (item.iImage < 0) return CDRF_DODEFAULT;
 
     RECT rect{};
     if (!ListView_GetSubItemRect(list, item.iItem, item.iSubItem, LVIR_BOUNDS, &rect)) return CDRF_DODEFAULT;
+    // FOOTBALLITO_1454Q14H16_CLIP_CUSTOMDRAW_LOGOS
+    const int savedLogoDcQ14H16 = SaveDC(draw->nmcd.hdc);
+    if (savedLogoDcQ14H16 > 0) {
+        RECT viewportQ14H16{};
+        GetClientRect(list, &viewportQ14H16);
+        IntersectClipRect(
+            draw->nmcd.hdc,
+            std::max(rect.left, viewportQ14H16.left),
+            std::max(rect.top, viewportQ14H16.top),
+            std::min(rect.right, viewportQ14H16.right),
+            std::min(rect.bottom, viewportQ14H16.bottom));
+    }
+    RECT backgroundQ14H16 = rect;
+    backgroundQ14H16.right = std::max(backgroundQ14H16.left, backgroundQ14H16.right - 1);
+    backgroundQ14H16.bottom = std::max(backgroundQ14H16.top, backgroundQ14H16.bottom - 1);
+    HBRUSH backgroundBrushQ14H16 = CreateSolidBrush(draw->clrTextBk);
+    if (backgroundBrushQ14H16) {
+        FillRect(draw->nmcd.hdc, &backgroundQ14H16, backgroundBrushQ14H16);
+        DeleteObject(backgroundBrushQ14H16);
+    }
 
-    HIMAGELIST images = ListView_GetImageList(list, LVSIL_SMALL);
+    // FOOTBALLITO_1454Q14H63_REAL_LOGO_SOURCE
+    // La lista estrecha controla solo el espacio nativo de Fecha.
+    // La columna Rival se sigue dibujando desde los escudos reales.
+    // FOOTBALLITO_TRANSFERS_REAL_LOGO_304ZR7
+    // Los escudos de Club se dibujan desde la lista real.
+    HIMAGELIST images = (list == state.tableList &&
+                            ((state.currentPage == GuiPage::Calendar &&
+                              state.currentModel.primary.title == "FixtureListView") ||
+                             (state.currentPage == GuiPage::Transfers &&
+                              state.currentModel.primary.title == "TransferMarketView")))
+        ? state.teamLogoImageList
+        : ListView_GetImageList(list, LVSIL_SMALL);
     int iconWidth = 0;
     int iconHeight = 0;
     if (images) {
@@ -895,6 +1188,7 @@ static LRESULT drawTeamLogoSubItem(AppState& state, NMLVCUSTOMDRAW* draw, HWND l
                                    state.font ? state.font : static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)));
     DrawTextW(draw->nmcd.hdc, text.c_str(), -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     SelectObject(draw->nmcd.hdc, oldFont);
+    if (savedLogoDcQ14H16 > 0) RestoreDC(draw->nmcd.hdc, savedLogoDcQ14H16);
     return CDRF_SKIPDEFAULT;
 }
 
@@ -1093,9 +1387,28 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
     } else if (id == IDC_SAVE_BUTTON || id == IDC_LOAD_BUTTON) {
         fill = RGB(28, 40, 53);
     }
+    if (state.currentPage == GuiPage::Dashboard) {
+        if (id == IDC_SIMULATE_BUTTON) {
+            fill = RGB(7, 117, 75);
+            border = RGB(47, 222, 148);
+        } else if (id == IDC_SAVE_BUTTON) {
+            fill = RGB(22, 47, 76);
+            border = RGB(72, 136, 213);
+        } else if (isPageButtonId(id)) {
+            fill = RGB(11, 35, 53);
+            border = RGB(42, 78, 108);
+        }
+    }
+
     if (activePage) {
-        fill = RGB(68, 54, 20);
-        border = kThemeAccent;
+        if (state.currentPage == GuiPage::Dashboard &&
+            id == IDC_PAGE_DASHBOARD_BUTTON) {
+            fill = RGB(8, 107, 73);
+            border = RGB(45, 224, 149);
+        } else {
+            fill = RGB(68, 54, 20);
+            border = kThemeAccent;
+        }
     }
     if (pressed) {
         fill = RGB(std::max(0, static_cast<int>(GetRValue(fill)) - 12),
@@ -1116,6 +1429,11 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
     RECT accentRect = rect;
     accentRect.right = accentRect.left + (isFrontMenuButtonId(id) ? 6 : 4);
     COLORREF accentColor = activePage ? kThemeAccent : (isPrimaryButtonId(id) ? kThemeAccentGreen : border);
+
+    if (state.currentPage == GuiPage::Dashboard &&
+        id == IDC_PAGE_DASHBOARD_BUTTON) {
+        accentColor = RGB(45, 224, 149);
+    }
     if (id == IDC_MENU_CONTINUE_BUTTON) accentColor = RGB(87, 196, 204);
     if (id == IDC_FRONT_MENU_BUTTON) accentColor = RGB(105, 156, 219);
     if (id == IDC_MENU_SETTINGS_BUTTON) accentColor = kThemeAccentBlue;
@@ -1151,6 +1469,221 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
 
     wchar_t textBuffer[128]{};
     GetWindowTextW(drawItem->hwndItem, textBuffer, static_cast<int>(sizeof(textBuffer) / sizeof(textBuffer[0])));
+
+    // FOOTBALLITO_DASHBOARD_VECTOR_ICONS_203
+    if (state.currentPage == GuiPage::Dashboard &&
+        (isPageButtonId(id) || id == IDC_FRONT_MENU_BUTTON ||
+         id == IDC_SIMULATE_BUTTON || id == IDC_SAVE_BUTTON)) {
+
+        const bool navigation = isPageButtonId(id) ||
+                                id == IDC_FRONT_MENU_BUTTON;
+        const bool advance = id == IDC_SIMULATE_BUTTON;
+        const bool save = id == IDC_SAVE_BUTTON;
+
+        const int buttonWidth = rect.right - rect.left;
+        const int buttonHeight = rect.bottom - rect.top;
+
+        const bool customNavigation = navigation && buttonHeight >= 28;
+        const bool customAction = !navigation && buttonHeight >= 44 &&
+            (advance ? buttonWidth >= 220 : buttonWidth >= 140);
+
+        if (customNavigation || customAction) {
+            const std::wstring caption(textBuffer);
+            const bool home = id == IDC_PAGE_DASHBOARD_BUTTON;
+
+            const COLORREF iconColor = disabled ? RGB(112, 125, 132) :
+                home ? RGB(242, 255, 248) :
+                advance ? RGB(247, 255, 250) :
+                RGB(177, 212, 240);
+
+            const int cx = advance
+                ? rect.left + buttonWidth / 2 - 105
+                : rect.left + 23;
+
+            const int cy = rect.top + buttonHeight / 2;
+
+            HPEN iconPen = CreatePen(PS_SOLID, 2, iconColor);
+            HGDIOBJ previousPen = SelectObject(hdc, iconPen);
+            HGDIOBJ previousBrush = SelectObject(
+                hdc, GetStockObject(HOLLOW_BRUSH));
+
+            auto line = [&](int x1, int y1, int x2, int y2) {
+                MoveToEx(hdc, cx + x1, cy + y1, nullptr);
+                LineTo(hdc, cx + x2, cy + y2);
+            };
+
+            if (advance) {
+                HBRUSH playBrush = CreateSolidBrush(iconColor);
+                HGDIOBJ oldPlayBrush = SelectObject(hdc, playBrush);
+
+                POINT triangle[3] = {
+                    {cx - 5, cy - 9},
+                    {cx + 8, cy},
+                    {cx - 5, cy + 9}
+                };
+
+                Polygon(hdc, triangle, 3);
+                SelectObject(hdc, oldPlayBrush);
+                DeleteObject(playBrush);
+
+                const int arrowX = rect.right - 28;
+                MoveToEx(hdc, arrowX - 5, cy - 6, nullptr);
+                LineTo(hdc, arrowX + 1, cy);
+                LineTo(hdc, arrowX - 5, cy + 6);
+            }
+            else if (save) {
+                Rectangle(hdc, cx - 9, cy - 9, cx + 9, cy + 9);
+                Rectangle(hdc, cx - 5, cy - 9, cx + 5, cy - 2);
+                Rectangle(hdc, cx - 5, cy + 2, cx + 5, cy + 9);
+            }
+            else if (home) {
+                line(-9, -1, 0, -9);
+                line(0, -9, 9, -1);
+                line(-7, -2, -7, 9);
+                line(-7, 9, 7, 9);
+                line(7, 9, 7, -2);
+                Rectangle(hdc, cx - 2, cy + 2, cx + 3, cy + 9);
+            }
+            else if (caption == L"Plantilla") {
+                Ellipse(hdc, cx - 9, cy - 8, cx - 2, cy - 1);
+                Ellipse(hdc, cx + 2, cy - 8, cx + 9, cy - 1);
+                line(-10, 8, -10, 3);
+                line(-10, 3, -2, 1);
+                line(-2, 1, 0, 8);
+                line(0, 8, 2, 1);
+                line(2, 1, 10, 3);
+                line(10, 3, 10, 8);
+            }
+            else if (caption == L"Tacticas" ||
+                     caption == L"Tácticas") {
+                Ellipse(hdc, cx - 9, cy - 9, cx - 3, cy - 3);
+                Ellipse(hdc, cx + 4, cy + 3, cx + 10, cy + 9);
+                line(-5, 7, 6, -6);
+                line(1, -6, 6, -6);
+                line(6, -6, 6, -1);
+                line(-9, 3, -3, 9);
+                line(-3, 3, -9, 9);
+            }
+            else if (caption == L"Calendario") {
+                Rectangle(hdc, cx - 9, cy - 8, cx + 9, cy + 9);
+                line(-9, -3, 9, -3);
+                line(-5, -10, -5, -5);
+                line(5, -10, 5, -5);
+                line(-5, 2, -2, 2);
+                line(2, 2, 5, 2);
+                line(-5, 6, -2, 6);
+                line(2, 6, 5, 6);
+            }
+            else if (caption == L"Liga") {
+                Rectangle(hdc, cx - 6, cy - 9, cx + 6, cy + 1);
+                line(-6, -6, -10, -6);
+                line(-10, -6, -9, -1);
+                line(-9, -1, -5, 2);
+                line(6, -6, 10, -6);
+                line(10, -6, 9, -1);
+                line(9, -1, 5, 2);
+                line(0, 1, 0, 7);
+                line(-6, 8, 6, 8);
+            }
+            else if (caption == L"Fichajes") {
+                line(-10, -5, 9, -5);
+                line(9, -5, 4, -9);
+                line(9, -5, 4, -1);
+                line(10, 5, -9, 5);
+                line(-9, 5, -4, 1);
+                line(-9, 5, -4, 9);
+            }
+            else if (caption == L"Finanzas") {
+                Ellipse(hdc, cx - 9, cy - 9, cx + 9, cy - 3);
+                Ellipse(hdc, cx - 9, cy - 3, cx + 9, cy + 3);
+                Ellipse(hdc, cx - 9, cy + 3, cx + 9, cy + 9);
+                line(-9, -6, -9, 6);
+                line(9, -6, 9, 6);
+            }
+            else if (caption == L"Cantera") {
+                POINT cap[4] = {
+                    {cx - 10, cy - 3},
+                    {cx, cy - 9},
+                    {cx + 10, cy - 3},
+                    {cx, cy + 3}
+                };
+                Polygon(hdc, cap, 4);
+                line(-6, 1, -6, 7);
+                line(-6, 7, 0, 10);
+                line(0, 10, 6, 7);
+                line(6, 7, 6, 1);
+                line(10, -3, 10, 8);
+            }
+            else if (caption == L"Directiva") {
+                Ellipse(hdc, cx - 4, cy - 9, cx + 4, cy - 1);
+                line(-8, 9, -7, 3);
+                line(-7, 3, -3, 1);
+                line(-3, 1, 3, 1);
+                line(3, 1, 7, 3);
+                line(7, 3, 8, 9);
+                line(-8, 9, 8, 9);
+            }
+            else if (caption == L"Noticias") {
+                Rectangle(hdc, cx - 8, cy - 9, cx + 8, cy + 9);
+                line(-4, -4, 4, -4);
+                line(-4, 0, 4, 0);
+                line(-4, 4, 4, 4);
+            }
+            else {
+                Rectangle(hdc, cx - 9, cy - 9, cx + 9, cy + 9);
+                line(-5, -4, 5, -4);
+                line(-5, 0, 5, 0);
+                line(-5, 4, 5, 4);
+            }
+
+            SelectObject(hdc, previousPen);
+            SelectObject(hdc, previousBrush);
+            DeleteObject(iconPen);
+
+            RECT textRect = rect;
+
+            if (navigation) {
+                textRect.left += 46;
+                textRect.right -= 7;
+            } else if (save) {
+                textRect.left += 35;
+                textRect.right -= 8;
+            } else {
+                textRect.left += 15;
+                textRect.right -= 15;
+            }
+
+            const int oldBkMode = SetBkMode(hdc, TRANSPARENT);
+            COLORREF oldTextColor = SetTextColor(
+                hdc,
+                disabled ? RGB(125, 136, 143) :
+                RGB(244, 249, 252)
+            );
+
+            HFONT buttonFont = (navigation ? state.font : state.sectionFont);
+            if (!buttonFont) buttonFont = state.font;
+            if (!buttonFont) {
+                buttonFont = static_cast<HFONT>(
+                    GetStockObject(DEFAULT_GUI_FONT));
+            }
+
+            HGDIOBJ previousFont = SelectObject(hdc, buttonFont);
+
+            DrawTextW(
+                hdc,
+                textBuffer,
+                -1,
+                &textRect,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS |
+                    (navigation ? DT_LEFT : DT_CENTER)
+            );
+
+            SelectObject(hdc, previousFont);
+            SetTextColor(hdc, oldTextColor);
+            SetBkMode(hdc, oldBkMode);
+            return;
+        }
+    }
 
     if (isMainMenuHeroButton(state, id)) {
         const int height = std::max(1L, rect.bottom - rect.top);
@@ -1288,6 +1821,142 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
     SelectObject(hdc, oldFont);
 }
 
+// FOOTBALLITO_DASHBOARD_DARK_HEADERS_221
+LRESULT handleListCustomDraw(AppState& state, LPNMHDR header);
+
+namespace {
+
+constexpr wchar_t kDashboardPreviousProc221[] =
+    L"Footballito.Dashboard.PreviousListProc.221";
+
+constexpr wchar_t kDashboardState221[] =
+    L"Footballito.Dashboard.AppState.221";
+constexpr DWORD kScrollbarStateInvisible = 0x00008000u;
+
+void drawDarkMarketScrollbar(HWND list) {
+    SCROLLBARINFO scrollbar{};
+    scrollbar.cbSize = sizeof(scrollbar);
+    if (!GetScrollBarInfo(list, OBJID_VSCROLL, &scrollbar) ||
+        (scrollbar.rgstate[0] & kScrollbarStateInvisible) != 0) {
+        return;
+    }
+
+    RECT windowRect{};
+    if (!GetWindowRect(list, &windowRect)) return;
+
+    RECT barRect{
+        scrollbar.rcScrollBar.left - windowRect.left,
+        scrollbar.rcScrollBar.top - windowRect.top,
+        scrollbar.rcScrollBar.right - windowRect.left,
+        scrollbar.rcScrollBar.bottom - windowRect.top
+    };
+    if (barRect.right <= barRect.left || barRect.bottom <= barRect.top) return;
+
+    HDC dc = GetWindowDC(list);
+    if (!dc) return;
+
+    HBRUSH trackBrush = CreateSolidBrush(RGB(15, 26, 36));
+    if (trackBrush) {
+        FillRect(dc, &barRect, trackBrush);
+        DeleteObject(trackBrush);
+    }
+
+    const LONG thumbTop = barRect.top + scrollbar.xyThumbTop;
+    const LONG thumbBottom = barRect.top + scrollbar.xyThumbBottom;
+    RECT thumbRect{
+        barRect.left + 3,
+        std::max(barRect.top, thumbTop),
+        barRect.right - 3,
+        std::min(barRect.bottom, thumbBottom)
+    };
+    if (thumbRect.right > thumbRect.left && thumbRect.bottom > thumbRect.top) {
+        HBRUSH thumbBrush = CreateSolidBrush(RGB(66, 89, 106));
+        HBRUSH borderBrush = CreateSolidBrush(RGB(89, 113, 129));
+        if (thumbBrush) {
+            FillRect(dc, &thumbRect, thumbBrush);
+            DeleteObject(thumbBrush);
+        }
+        if (borderBrush) {
+            FrameRect(dc, &thumbRect, borderBrush);
+            DeleteObject(borderBrush);
+        }
+    }
+
+    const LONG buttonHeight = std::min<LONG>(
+        static_cast<LONG>(scrollbar.dxyLineButton),
+        (barRect.bottom - barRect.top) / 2);
+    if (buttonHeight > 0) {
+        HBRUSH arrowBrush = CreateSolidBrush(RGB(164, 181, 193));
+        HPEN arrowPen = CreatePen(PS_SOLID, 1, RGB(164, 181, 193));
+        if (arrowBrush && arrowPen) {
+            HGDIOBJ oldBrush = SelectObject(dc, arrowBrush);
+            HGDIOBJ oldPen = SelectObject(dc, arrowPen);
+            const int centerX = (barRect.left + barRect.right) / 2;
+            if ((scrollbar.rgstate[1] & kScrollbarStateInvisible) == 0) {
+                const int centerY = barRect.top + buttonHeight / 2;
+                POINT arrow[] = {
+                    {centerX, centerY - 3},
+                    {centerX - 4, centerY + 2},
+                    {centerX + 4, centerY + 2}
+                };
+                Polygon(dc, arrow, 3);
+            }
+            if ((scrollbar.rgstate[2] & kScrollbarStateInvisible) == 0) {
+                const int centerY = barRect.bottom - buttonHeight / 2;
+                POINT arrow[] = {
+                    {centerX - 4, centerY - 2},
+                    {centerX + 4, centerY - 2},
+                    {centerX, centerY + 3}
+                };
+                Polygon(dc, arrow, 3);
+            }
+            SelectObject(dc, oldPen);
+            SelectObject(dc, oldBrush);
+        }
+        if (arrowPen) DeleteObject(arrowPen);
+        if (arrowBrush) DeleteObject(arrowBrush);
+    }
+
+    ReleaseDC(list, dc);
+}
+
+LRESULT CALLBACK dashboardListWindowProc221(
+    HWND list,
+    UINT message,
+    WPARAM wParam,
+    LPARAM lParam) {
+
+    const WNDPROC previous = reinterpret_cast<WNDPROC>(
+        GetPropW(list, kDashboardPreviousProc221));
+
+    auto* state = reinterpret_cast<AppState*>(
+        GetPropW(list, kDashboardState221));
+
+    if (message == WM_NOTIFY && lParam != 0 && state &&
+        isCareerPage(state->currentPage)) {
+        auto* notification = reinterpret_cast<LPNMHDR>(lParam);
+
+        if (notification->code == NM_CUSTOMDRAW &&
+            notification->hwndFrom == ListView_GetHeader(list)) {
+
+            return handleListCustomDraw(*state, notification);
+        }
+    }
+
+    const LRESULT result = previous
+        ? CallWindowProcW(previous, list, message, wParam, lParam)
+        : DefWindowProcW(list, message, wParam, lParam);
+
+    if (message == WM_NCDESTROY) {
+        RemovePropW(list, kDashboardPreviousProc221);
+        RemovePropW(list, kDashboardState221);
+    }
+
+    return result;
+}
+
+} // namespace
+
 LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
     if (header->code != NM_CUSTOMDRAW)
 {
@@ -1300,38 +1969,87 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
     if (header->hwndFrom == tableHeader || header->hwndFrom == squadHeader || header->hwndFrom == transferHeader) {
         NMCUSTOMDRAW* draw = reinterpret_cast<NMCUSTOMDRAW*>(header);
         if (draw->dwDrawStage == CDDS_PREPAINT) {
+            RECT client{};
+            if (!GetClientRect(header->hwndFrom, &client)) {
+                return CDRF_DODEFAULT;
+            }
+            HBRUSH backgroundBrush = CreateSolidBrush(RGB(21, 35, 46));
+            if (!backgroundBrush) {
+                return CDRF_DODEFAULT;
+            }
+            FillRect(draw->hdc, &client, backgroundBrush);
+            DeleteObject(backgroundBrush);
             return CDRF_NOTIFYITEMDRAW;
         }
         if (draw->dwDrawStage == CDDS_ITEMPREPAINT) {
             int item = static_cast<int>(draw->dwItemSpec);
             RECT rect{};
-            Header_GetItemRect(header->hwndFrom, item, &rect);
+            if (!Header_GetItemRect(header->hwndFrom, item, &rect)) {
+                return CDRF_DODEFAULT;
+            }
+            const int saved = SaveDC(draw->hdc);
+            if (saved == 0) {
+                return CDRF_DODEFAULT;
+            }
             HBRUSH fillBrush = CreateSolidBrush(RGB(21, 35, 46));
+            if (!fillBrush) {
+                RestoreDC(draw->hdc, saved);
+                return CDRF_DODEFAULT;
+            }
             FillRect(draw->hdc, &rect, fillBrush);
             DeleteObject(fillBrush);
 
-            HPEN pen = CreatePen(PS_SOLID, 1, RGB(56, 79, 96));
-            HGDIOBJ oldPen = SelectObject(draw->hdc, pen);
-            MoveToEx(draw->hdc, rect.left, rect.bottom - 1, nullptr);
-            LineTo(draw->hdc, rect.right, rect.bottom - 1);
-            SelectObject(draw->hdc, oldPen);
-            DeleteObject(pen);
+            RECT separatorRect{rect.left, rect.bottom - 1, rect.right, rect.bottom};
+            HBRUSH separatorBrush = CreateSolidBrush(RGB(56, 79, 96));
+            if (separatorBrush) {
+                FillRect(draw->hdc, &separatorRect, separatorBrush);
+                DeleteObject(separatorBrush);
+            }
 
             wchar_t buffer[160]{};
             HDITEMW itemData{};
             itemData.mask = HDI_TEXT;
             itemData.pszText = buffer;
             itemData.cchTextMax = static_cast<int>(sizeof(buffer) / sizeof(buffer[0]));
-            SendMessageW(header->hwndFrom, HDM_GETITEMW, static_cast<WPARAM>(item), reinterpret_cast<LPARAM>(&itemData));
+            if (!SendMessageW(header->hwndFrom,
+                              HDM_GETITEMW,
+                              static_cast<WPARAM>(item),
+                              reinterpret_cast<LPARAM>(&itemData))) {
+                RestoreDC(draw->hdc, saved);
+                return CDRF_SKIPDEFAULT;
+            }
 
             RECT textRect = rect;
-            textRect.left += 10;
-            textRect.right -= 8;
+
+            // FOOTBALLITO_DASHBOARD_TEXT_SPACING_223
+            const bool compactPositionHeader =
+                state.currentPage == GuiPage::Dashboard &&
+                header->hwndFrom == ListView_GetHeader(state.tableList) &&
+                item == 0;
+
+            // FOOTBALLITO_TACTICS_COMPACT_HEADERS_275
+            // Reducir margenes solo en Hab y Fisico de Convocatoria.
+            // Mantener intactos los anchos y los datos de la tabla.
+            const bool compactTacticsHeader =
+                state.currentPage == GuiPage::Tactics &&
+                state.squadList &&
+                header->hwndFrom == ListView_GetHeader(state.squadList) &&
+                (item == 4 || item == 7);
+
+            textRect.left += compactPositionHeader
+                ? 2
+                : (compactTacticsHeader ? 2 : 10);
+
+            textRect.right -= compactPositionHeader
+                ? 2
+                : (compactTacticsHeader ? 2 : 8);
+
             SetBkMode(draw->hdc, TRANSPARENT);
             SetTextColor(draw->hdc, RGB(232, 238, 242));
             HGDIOBJ oldFont = SelectObject(draw->hdc, state.font ? state.font : static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)));
             DrawTextW(draw->hdc, buffer, -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             SelectObject(draw->hdc, oldFont);
+            RestoreDC(draw->hdc, saved);
             return CDRF_SKIPDEFAULT;
         }
         return CDRF_DODEFAULT;
@@ -1341,11 +2059,441 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
         return CDRF_DODEFAULT;
     }
 
+    // Las tres listas comparten encabezados oscuros en toda la carrera.
+    if (isCareerPage(state.currentPage) &&
+        (header->hwndFrom == state.tableList ||
+         header->hwndFrom == state.transferList ||
+         header->hwndFrom == state.squadList)) {
+
+        HWND dashboardList = header->hwndFrom;
+
+        if (!GetPropW(dashboardList, kDashboardPreviousProc221)) {
+
+            const WNDPROC previous = reinterpret_cast<WNDPROC>(
+                GetWindowLongPtrW(dashboardList, GWLP_WNDPROC));
+
+            if (previous &&
+                SetPropW(
+                    dashboardList,
+                    kDashboardPreviousProc221,
+                    reinterpret_cast<HANDLE>(previous))) {
+
+                if (SetPropW(
+                        dashboardList,
+                        kDashboardState221,
+                        reinterpret_cast<HANDLE>(&state))) {
+
+                    SetLastError(0);
+
+                    const LONG_PTR installed = SetWindowLongPtrW(
+                        dashboardList,
+                        GWLP_WNDPROC,
+                        reinterpret_cast<LONG_PTR>(
+                            dashboardListWindowProc221));
+
+                    if (installed != 0) {
+                        HWND heading = ListView_GetHeader(dashboardList);
+
+                        if (heading) {
+                            InvalidateRect(heading, nullptr, TRUE);
+                        }
+                    } else {
+                        RemovePropW(
+                            dashboardList,
+                            kDashboardPreviousProc221);
+                        RemovePropW(
+                            dashboardList,
+                            kDashboardState221);
+                    }
+
+                } else {
+                    RemovePropW(
+                        dashboardList,
+                        kDashboardPreviousProc221);
+                }
+            }
+        }
+    }
+
     auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(header);
+    const bool darkTransferMarketScrollbar =
+        header->hwndFrom == state.tableList &&
+        state.currentPage == GuiPage::Transfers &&
+        state.currentModel.primary.title == "TransferMarketView";
     if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-        return CDRF_NOTIFYITEMDRAW;
+        return CDRF_NOTIFYITEMDRAW |
+            (darkTransferMarketScrollbar ? CDRF_NOTIFYPOSTPAINT : 0);
+    }
+    if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT &&
+        darkTransferMarketScrollbar) {
+        drawDarkMarketScrollbar(state.tableList);
+        return CDRF_DODEFAULT;
+    }
+    // FOOTBALLITO_DASHBOARD_POSITION_FINAL_PAINT_229
+    // Cubrir la franja nativa de iconos y centrar la posicion.
+    // Solo se aplica a la clasificacion de Inicio.
+    if (draw->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT &&
+        state.currentPage == GuiPage::Dashboard &&
+        header->hwndFrom == state.tableList &&
+        titleMatches(state.currentModel.primary.title, "LeagueTableView")) {
+
+        const int row = static_cast<int>(draw->nmcd.dwItemSpec);
+
+        RECT rowRect{};
+        RECT columnRect{};
+        RECT viewport{};
+
+        HWND heading = ListView_GetHeader(state.tableList);
+
+        if (heading &&
+            ListView_GetItemRect(
+                state.tableList, row, &rowRect, LVIR_BOUNDS) &&
+            Header_GetItemRect(heading, 0, &columnRect) &&
+            GetClientRect(state.tableList, &viewport)) {
+
+            RECT cell{
+                columnRect.left,
+                rowRect.top,
+                columnRect.right,
+                rowRect.bottom
+            };
+
+            RECT clipped{};
+
+            if (IntersectRect(&clipped, &cell, &viewport)) {
+
+                HDC hdc = draw->nmcd.hdc;
+                const int saved = SaveDC(hdc);
+
+                if (saved > 0) {
+                    IntersectClipRect(
+                        hdc,
+                        clipped.left,
+                        clipped.top,
+                        clipped.right,
+                        clipped.bottom
+                    );
+
+                    RECT paint = cell;
+                    paint.right -= 1;
+                    paint.bottom -= 1;
+
+                    const bool selected =
+                        (ListView_GetItemState(
+                            state.tableList, row, LVIS_SELECTED) &
+                         LVIS_SELECTED) != 0;
+
+                    const COLORREF background = selected
+                        ? kThemeSelection
+                        : draw->clrTextBk;
+
+                    HBRUSH brush = CreateSolidBrush(background);
+
+                    if (brush) {
+                        FillRect(hdc, &paint, brush);
+                        DeleteObject(brush);
+                    }
+
+                    const std::wstring position = utf8ToWide(
+                        listViewText(state.tableList, row, 0)
+                    );
+
+                    RECT textRect = paint;
+                    textRect.left += scaleByDpi(state, 2);
+                    textRect.right -= scaleByDpi(state, 2);
+
+                    const int oldBk = SetBkMode(hdc, TRANSPARENT);
+
+                    const COLORREF oldText = SetTextColor(
+                        hdc,
+                        selected
+                            ? RGB(255, 255, 255)
+                            : draw->clrText
+                    );
+
+                    HGDIOBJ oldFont = SelectObject(
+                        hdc,
+                        state.font
+                            ? state.font
+                            : static_cast<HFONT>(
+                                GetStockObject(DEFAULT_GUI_FONT))
+                    );
+
+                    DrawTextW(
+                        hdc,
+                        position.c_str(),
+                        -1,
+                        &textRect,
+                        DT_CENTER |
+                        DT_VCENTER |
+                        DT_SINGLELINE |
+                        DT_NOPREFIX
+                    );
+
+                    SelectObject(hdc, oldFont);
+                    SetTextColor(hdc, oldText);
+                    SetBkMode(hdc, oldBk);
+
+                    RestoreDC(hdc, saved);
+                }
+            }
+        }
+
+        return CDRF_DODEFAULT;
+    }
+
+    // FOOTBALLITO_1454Q14H24_FILL_CALENDAR_GUTTER
+    // La columna Fecha sigue con dibujo nativo. Se colorea solo la franja reservada.
+    if (draw->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT &&
+        header->hwndFrom == state.tableList &&
+        state.currentPage == GuiPage::Calendar &&
+        state.currentModel.primary.title == "FixtureListView") {
+        const int rowIndexQ14H24 = static_cast<int>(draw->nmcd.dwItemSpec);
+        RECT rowRectQ14H24{};
+        RECT headingQ14H24{};
+        RECT viewportQ14H24{};
+        HWND headingControlQ14H24 = ListView_GetHeader(header->hwndFrom);
+        if (headingControlQ14H24 &&
+            ListView_GetItemRect(header->hwndFrom, rowIndexQ14H24, &rowRectQ14H24, LVIR_BOUNDS) &&
+            Header_GetItemRect(headingControlQ14H24, 0, &headingQ14H24) &&
+            GetClientRect(header->hwndFrom, &viewportQ14H24)) {
+            int iconWidthQ14H24 = 0;
+            int iconHeightQ14H24 = 0;
+            HIMAGELIST imagesQ14H24 = ListView_GetImageList(header->hwndFrom, LVSIL_SMALL);
+            if (imagesQ14H24) {
+                ImageList_GetIconSize(imagesQ14H24, &iconWidthQ14H24, &iconHeightQ14H24);
+            }
+            const int gutterWidthQ14H24 = std::max(
+                scaleByDpi(state, 24), iconWidthQ14H24 + scaleByDpi(state, 8));
+            // FOOTBALLITO_1454Q14H29B_LIMIT_GUTTER_TO_NATIVE_LABEL
+            // No pintar despues del texto nativo: LVIR_LABEL marca el inicio de su zona.
+            RECT labelRectQ14H29{};
+            const bool hasLabelQ14H29 = ListView_GetItemRect(
+                header->hwndFrom, rowIndexQ14H24, &labelRectQ14H29, LVIR_LABEL) != FALSE;
+            const int gutterRightQ14H29 = hasLabelQ14H29
+                ? std::min(headingQ14H24.right,
+                    std::min(headingQ14H24.left + gutterWidthQ14H24,
+                             labelRectQ14H29.left - scaleByDpi(state, 2)))
+                : headingQ14H24.left;
+            RECT gutterQ14H24{
+                headingQ14H24.left + 1, rowRectQ14H24.top + 1,
+                std::max(headingQ14H24.left, static_cast<LONG>(gutterRightQ14H29)),
+                rowRectQ14H24.bottom - 1};
+            RECT clippedQ14H24{};
+            if (IntersectRect(&clippedQ14H24, &gutterQ14H24, &viewportQ14H24)) {
+                // FOOTBALLITO_1454Q14H41_SELECTED_NATIVE_GUTTER_COLOR
+                // Windows pinta la fila seleccionada con COLOR_HIGHLIGHT,
+                // pero clrTextBk en POSTPAINT puede conservar el fondo normal.
+                const bool selectedGutterQ14H41 =
+                    (ListView_GetItemState(header->hwndFrom, rowIndexQ14H24, LVIS_SELECTED)
+                     & LVIS_SELECTED) != 0;
+                const COLORREF rowColorQ14H24 = selectedGutterQ14H41
+                    ? GetSysColor(COLOR_HIGHLIGHT)
+                    : draw->clrTextBk;
+                HBRUSH gutterBrushQ14H24 = CreateSolidBrush(rowColorQ14H24);
+                if (gutterBrushQ14H24) {
+                    const int savedDcQ14H24 = SaveDC(draw->nmcd.hdc);
+                    if (savedDcQ14H24 > 0) {
+                        IntersectClipRect(draw->nmcd.hdc,
+                            viewportQ14H24.left, viewportQ14H24.top,
+                            viewportQ14H24.right, viewportQ14H24.bottom);
+                        FillRect(draw->nmcd.hdc, &clippedQ14H24, gutterBrushQ14H24);
+                        RestoreDC(draw->nmcd.hdc, savedDcQ14H24);
+                    }
+                    DeleteObject(gutterBrushQ14H24);
+                }
+            }
+        }
+        return CDRF_DODEFAULT;
     }
     if (draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
+        // FOOTBALLITO_COMPACT_FIRST_COLUMN_1454K23
+        // Quitar el hueco del icono solo en columnas sin escudos.
+        const bool compactPosition =
+            header->hwndFrom == state.tableList &&
+            state.currentModel.primary.title == "LeagueTableView" &&
+            draw->iSubItem == 0;
+
+        // FOOTBALLITO_COMPACT_ALL_FIRST_COLUMNS_1454K25
+        // FOOTBALLITO_1454Q14H20_AB_DEFAULT_CALENDAR
+        // PRUEBA A/B: Win32 dibuja Fecha solo en FixtureListView.
+        // Reversible; no cambiar la logica de otras tablas.
+        const bool calendarNativeDateQ14H20 =
+            draw->iSubItem == 0 &&
+            header->hwndFrom == state.tableList &&
+            state.currentPage == GuiPage::Calendar &&
+            state.currentModel.primary.title == "FixtureListView";
+        // FOOTBALLITO_DASHBOARD_POSITION_NATIVE_227B
+        // En Inicio, la posicion la dibuja Windows una sola vez.
+        // Se mantiene el dibujo personalizado en las demas vistas.
+        const bool nativeDashboardPosition =
+            state.currentPage == GuiPage::Dashboard &&
+            header->hwndFrom == state.tableList &&
+            state.currentModel.primary.title == "LeagueTableView" &&
+            draw->iSubItem == 0;
+
+        const bool compactFirstColumn =
+            draw->iSubItem == 0 &&
+            !calendarNativeDateQ14H20 &&
+            !nativeDashboardPosition;
+
+        if (compactFirstColumn) {
+            const int rowIndex =
+                static_cast<int>(draw->nmcd.dwItemSpec);
+
+            RECT rowRect{};
+            RECT headerRect{};
+            HWND columnHeader =
+                ListView_GetHeader(header->hwndFrom);
+
+            if (ListView_GetItemRect(
+                    header->hwndFrom,
+                    rowIndex,
+                    &rowRect,
+                    LVIR_BOUNDS) &&
+                columnHeader &&
+                Header_GetItemRect(columnHeader, 0, &headerRect)) {
+
+                RECT cellRect{
+                    headerRect.left,
+                    rowRect.top,
+                    headerRect.right,
+                    rowRect.bottom
+                };
+
+                if (cellRect.right > cellRect.left + 3 &&
+                    cellRect.bottom > cellRect.top + 3) {
+
+                    // Conservar los bordes de la cuadricula.
+                    RECT paintRect = cellRect;
+                    paintRect.right -= 1;
+                    paintRect.bottom -= 1;
+
+                    HDC hdc = draw->nmcd.hdc;
+                    // FOOTBALLITO_1454Q14H16_CLIP_CUSTOMDRAW_FIRST
+                    const int savedDcQ14H16 = SaveDC(hdc);
+                    if (savedDcQ14H16 > 0) {
+                        RECT viewportQ14H16{};
+                        GetClientRect(header->hwndFrom, &viewportQ14H16);
+                        IntersectClipRect(
+                            hdc,
+                            std::max(paintRect.left, viewportQ14H16.left),
+                            std::max(paintRect.top, viewportQ14H16.top),
+                            std::min(paintRect.right, viewportQ14H16.right),
+                            std::min(paintRect.bottom, viewportQ14H16.bottom));
+                    }
+                    HBRUSH brush =
+                        CreateSolidBrush(draw->clrTextBk);
+
+                    FillRect(hdc, &paintRect, brush);
+                    DeleteObject(brush);
+
+                    RECT textRect = paintRect;
+                    textRect.left += scaleByDpi(
+                        state, compactPosition ? 2 : 6);
+                    textRect.right -= scaleByDpi(state, 2);
+
+                    const std::wstring value = utf8ToWide(
+                        listViewText(
+                            header->hwndFrom, rowIndex, 0));
+
+                    const int oldBkMode =
+                        SetBkMode(hdc, TRANSPARENT);
+
+                    const COLORREF oldTextColor =
+                        SetTextColor(hdc, draw->clrText);
+
+                    HGDIOBJ oldFont = SelectObject(
+                        hdc,
+                        state.font
+                            ? state.font
+                            : static_cast<HFONT>(
+                                  GetStockObject(DEFAULT_GUI_FONT)));
+
+                    const UINT format =
+                        DT_VCENTER |
+                        DT_SINGLELINE |
+                        DT_END_ELLIPSIS |
+                        DT_NOPREFIX |
+                        (compactPosition ? DT_CENTER : DT_LEFT);
+
+                    DrawTextW(
+                        hdc,
+                        value.c_str(),
+                        -1,
+                        &textRect,
+                        format);
+
+                    SelectObject(hdc, oldFont);
+                    SetTextColor(hdc, oldTextColor);
+                    SetBkMode(hdc, oldBkMode);
+                    if (savedDcQ14H16 > 0) RestoreDC(hdc, savedDcQ14H16);
+
+                    return CDRF_SKIPDEFAULT;
+                }
+            }
+        }
+
+        if (header->hwndFrom == state.transferList &&
+            state.currentPage == GuiPage::Dashboard &&
+            state.currentModel.footer.title == "ActionCuePanel" &&
+            draw->iSubItem == 3) {
+
+            const int row = static_cast<int>(draw->nmcd.dwItemSpec);
+            RECT cellRect{};
+
+            if (ListView_GetSubItemRect(
+                    state.transferList, row, 3, LVIR_BOUNDS, &cellRect)) {
+
+                HDC hdc = draw->nmcd.hdc;
+
+                const bool selected =
+                    (ListView_GetItemState(
+                        state.transferList, row, LVIS_SELECTED) &
+                     LVIS_SELECTED) != 0;
+
+                const COLORREF bg = selected
+                    ? kThemeSelection
+                    : RGB(64, 91, 109);
+
+                HBRUSH brush = CreateSolidBrush(bg);
+                FillRect(hdc, &cellRect, brush);
+                DeleteObject(brush);
+
+                RECT textRect = cellRect;
+                textRect.left += scaleByDpi(state, 6);
+                textRect.right -= scaleByDpi(state, 5);
+                textRect.top += scaleByDpi(state, 1);
+                textRect.bottom -= scaleByDpi(state, 1);
+
+                const std::wstring reason = utf8ToWide(
+                    listViewText(state.transferList, row, 3));
+
+                HGDIOBJ oldFont = SelectObject(
+                    hdc,
+                    state.font
+                        ? state.font
+                        : static_cast<HFONT>(
+                              GetStockObject(DEFAULT_GUI_FONT)));
+
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(
+                    hdc,
+                    selected ? RGB(255, 255, 255) : kThemeText);
+
+                DrawTextW(
+                    hdc,
+                    reason.c_str(),
+                    -1,
+                    &textRect,
+                    DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX
+                );
+
+                SelectObject(hdc, oldFont);
+                return CDRF_SKIPDEFAULT;
+            }
+        }
+
         return drawTeamLogoSubItem(state, draw, header->hwndFrom);
     }
     if (draw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) {
@@ -1489,7 +2637,16 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
 
     draw->clrText = text;
     draw->clrTextBk = bg;
-    return CDRF_NEWFONT | CDRF_NOTIFYSUBITEMDRAW;
+    const bool calendarGutterPostpaintQ14H24 =
+        header->hwndFrom == state.tableList &&
+        state.currentPage == GuiPage::Calendar &&
+        state.currentModel.primary.title == "FixtureListView";
+    return CDRF_NEWFONT | CDRF_NOTIFYSUBITEMDRAW |
+        ((calendarGutterPostpaintQ14H24 ||
+          (state.currentPage == GuiPage::Dashboard &&
+           header->hwndFrom == state.tableList &&
+           titleMatches(state.currentModel.primary.title, "LeagueTableView")))
+             ? CDRF_NOTIFYPOSTPAINT : 0);
 }
 
 }  // namespace gui_win32

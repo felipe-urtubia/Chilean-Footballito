@@ -1,5 +1,11 @@
 # Changelog
 
+## Mercado de fichajes - 2026-11-03
+
+- Se restauro el dibujo personalizado de la primera columna del mercado para evitar destellos claros en las filas.
+- Se oscurecio el scrollbar del listado del mercado, sin modificar el comportamiento ni el desplazamiento de la tabla.
+- Se verifico el cambio con la compilacion y las pruebas automatizadas del proyecto.
+
 ## v0.1.2.2-alpha - 2026-10-09
 
 ### Tácticas

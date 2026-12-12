@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "career/calendar_date.h"
 
 #include "career/board_objective.h"
 #include "simulation/match_types.h"
@@ -76,6 +77,7 @@ struct Player {
     std::string promisedPosition;
     std::string socialGroup;
     std::vector<std::string> traits;
+    int lastRenewedSeason = -1;
 };
 
 struct HeadToHeadRecord {
@@ -173,6 +175,58 @@ struct MatchCenterSnapshot {
     std::vector<std::string> timelineLines;
 };
 
+struct WorldMatchRecord {
+    // FOOTBALLITO_WORLD_MATCH_HISTORY_1419
+    int season = 0;
+    int week = 0;
+    int round = 0;
+    std::string playedDate;
+    std::string divisionId;
+    std::string groupLabel;
+    std::string competition;
+    std::string homeTeam;
+    std::string awayTeam;
+    int homeGoals = 0;
+    int awayGoals = 0;
+    std::string stadiumName;
+    bool neutralVenue = false;
+    std::string verdict;
+
+    // FOOTBALLITO_WORLD_REPORT_1434
+    // false para resultados historicos sin informe completo.
+    bool hasDetailedReport = false;
+
+    int homeShots = 0;
+    int awayShots = 0;
+    int homePossession = 0;
+    int awayPossession = 0;
+    int homeCorners = 0;
+    int awayCorners = 0;
+    int homeSubstitutions = 0;
+    int awaySubstitutions = 0;
+
+    // FOOTBALLITO_WORLD_ADVANCED_1454N2
+    // Estadisticas opcionales para registros historicos nuevos.
+    bool hasAdvancedStatistics = false;
+    int homeShotsOnTarget = 0;
+    int awayShotsOnTarget = 0;
+    int homeExpectedGoalsTenths = 0;
+    int awayExpectedGoalsTenths = 0;
+
+    std::string weather;
+    std::string playerOfMatch;
+    std::vector<std::string> events;
+    std::vector<std::string> reportLines;
+};
+struct MatchArchiveEntry {
+    // FOOTBALLITO_MATCH_ARCHIVE_1407
+    std::string managedClub;
+    std::string playedDate;
+    int season = 0;
+    std::string playerOfMatch;
+    MatchCenterSnapshot report;
+    std::vector<std::string> events;
+};
 class Team;
 
 void applyPositionStats(Player& p);
@@ -308,6 +362,10 @@ struct Career {
     LeagueTable leagueTable;
     int currentSeason;
     int currentWeek;
+    int currentDay;  // 1 = lunes, 7 = domingo.
+    footballito_calendar::Date currentDate;
+    bool leagueMatchesPlayedThisWeek;
+    int leaguePointsDeltaThisWeek;
     std::deque<Team> allTeams;
     std::vector<Team*> activeTeams;
     std::vector<TeamId> activeTeamIds;
@@ -351,6 +409,8 @@ struct Career {
     std::vector<std::string> lastMatchEvents;
     std::string lastMatchPlayerOfTheMatch;
     MatchCenterSnapshot lastMatchCenter;
+    std::vector<MatchArchiveEntry> matchArchive;
+    std::vector<WorldMatchRecord> worldMatchHistory;
     
     // === NUEVOS SISTEMAS DE GAMEPLAY ===
     // Dinámicas Sociales

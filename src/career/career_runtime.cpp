@@ -69,6 +69,10 @@ void setWeekSimulationPresentation(WeekSimulationPresentation presentation) {
     mutableCurrentContext().presentation = presentation;
 }
 
+void setGameDifficulty(GameDifficulty difficulty) {
+    mutableCurrentContext().difficulty = difficulty;
+}
+
 CareerRuntimeContext currentCareerRuntimeContext() {
     return currentContext();
 }

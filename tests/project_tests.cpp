@@ -1,3 +1,8 @@
+#include "gui/footballito_world_legacy_report_1454n8.h"
+#include <filesystem>
+#include <cstdlib>
+#include "career/league_fixture_dates.h"
+#include "career/calendar_date.h"
 #include "career/board_objective.h"
 #include "ai/ai_match_manager.h"
 #include "ai/ai_squad_planner.h"
@@ -37,7 +42,9 @@
 #ifdef _WIN32
 #include "gui/gui_view_builders.h"
 #endif
+#include "io/footballito_save_container.h"
 #include "io/save_serialization.h"
+#include "io/save_manager.h"
 #include "io/io.h"
 #include "simulation/match_context.h"
 #include "simulation/match_engine_internal.h"
@@ -1358,33 +1365,122 @@ void testStartupValidationSummaryExposesExternalAudit() {
 }
 
 void testCompetitionGroupTableScopesActiveGroup() {
-    Career career;
-    static const vector<string> names = {
-        "Norte Azul", "Norte Rojo", "Norte Blanco", "Norte Negro", "Norte Plata", "Norte Cobre", "Norte Mar",
-        "Sur Verde", "Sur Oro", "Sur Celeste", "Sur Vino", "Sur Gris", "Sur Arena", "Sur Austral"
-    };
-    static const vector<int> points = {24, 18, 15, 14, 12, 11, 10, 30, 16, 13, 12, 10, 9, 8};
-    for (size_t i = 0; i < names.size(); ++i) {
-        career.allTeams.push_back(makeTeam(names[i], "segunda division", 62 - static_cast<int>(i % 4), 3, 3, "Balanced", "Equilibrado"));
-        career.allTeams.back().points = points[i];
+    // FOOTBALLITO_SEGUNDA_TESTS_1443
+    // Tercera B mantiene grupos Norte y Sur.
+    Career grouped;
+
+    for (int i = 0; i < 28; ++i) {
+        const bool north = i < 14;
+        const string name =
+            string(north ? "Norte " : "Sur ") +
+            to_string((i % 14) + 1);
+
+        grouped.allTeams.push_back(
+            makeTeam(
+                name, "tercera division b",
+                62, 3, 3, "Balanced", "Equilibrado"
+            )
+        );
+
+        grouped.allTeams.back().points =
+            north ? (40 - i) : (50 - (i - 14));
     }
 
-    career.setActiveDivision("segunda division");
-    career.myTeam = career.getActiveTeamAt(0);
+    grouped.setActiveDivision("tercera division b");
+    grouped.myTeam = grouped.getActiveTeamAt(0);
 
-    const LeagueTable northTable = buildCompetitionGroupTable(career, true);
-    expect(northTable.title == "Grupo Norte", "La tabla del grupo norte debe usar el titulo correcto.");
-    expect(northTable.teams.size() == 7, "La tabla de grupo debe incluir solo a los equipos del grupo solicitado.");
-    expect(northTable.teams[0]->name == "Norte Azul", "La tabla del grupo debe mantener el orden competitivo.");
+    expect(grouped.myTeam != nullptr,
+           "Tercera B debe conservar el equipo dirigido.");
 
-    const LeagueTable relevant = buildRelevantCompetitionTable(career);
-    expect(relevant.teams.size() == 7 && relevant.teams[0]->name == "Norte Azul",
-           "La tabla relevante debe quedarse con el grupo del club usuario.");
+    expect(grouped.usesGroupFormat(),
+           "Tercera B debe mantener sus grupos regionales.");
 
-    const CareerState snapshot = CareerState::fromCareer(career);
-    expect(snapshot.activeTeamCount == 14, "CareerState debe capturar el numero de equipos activos.");
-    expect(snapshot.usesGroupFormat() == career.usesGroupFormat(),
-           "CareerState debe conservar el formato real de grupos de la carrera activa.");
+    const LeagueTable northTable =
+        buildCompetitionGroupTable(grouped, true);
+
+    // FOOTBALLITO_TERCERA_B_ZONAS_1449
+    const LeagueTable southTable =
+        buildCompetitionGroupTable(grouped, false);
+
+    expect(northTable.title == "Zona Norte" &&
+               southTable.title == "Zona Sur",
+           "Tercera B debe mostrar Zona Norte y Zona Sur.");
+
+    expect(southTable.teams.size() == 14,
+           "Tercera B Sur debe conservar 14 clubes.");
+
+    expect(northTable.teams.size() == 14,
+           "Tercera B Norte debe tener 14 equipos.");
+
+    expect(!northTable.teams.empty() &&
+               northTable.teams.front()->name == "Norte 1",
+           "La tabla Norte debe ordenarse por rendimiento.");
+
+    const LeagueTable relevantGrouped =
+        buildRelevantCompetitionTable(grouped);
+
+    expect(relevantGrouped.teams.size() == 14 &&
+               relevantGrouped.teams.front()->name == "Norte 1",
+           "El club de Tercera B debe consultar su grupo.");
+
+    const CareerState groupedState =
+        CareerState::fromCareer(grouped);
+
+    expect(groupedState.activeTeamCount == 28,
+           "Tercera B debe conservar sus 28 equipos.");
+
+    expect(groupedState.usesGroupFormat(),
+           "CareerState debe reconocer los grupos de Tercera B.");
+
+    // Segunda Division Profesional es una sola liga.
+    Career single;
+
+    for (int i = 0; i < 14; ++i) {
+        const string name = i == 0
+            ? "Segunda Lider"
+            : "Segunda Club " + to_string(i + 1);
+
+        single.allTeams.push_back(
+            makeTeam(
+                name, "segunda division",
+                62, 3, 3, "Balanced", "Equilibrado"
+            )
+        );
+
+        single.allTeams.back().points = 60 - i;
+    }
+
+    single.setActiveDivision("segunda division");
+    single.myTeam = single.getActiveTeamAt(0);
+
+    expect(single.myTeam != nullptr,
+           "Segunda debe conservar el equipo dirigido.");
+
+    expect(!single.usesGroupFormat(),
+           "Segunda Profesional no debe usar Norte ni Sur.");
+
+    expect(single.groupNorthIdx.empty() &&
+               single.groupSouthIdx.empty(),
+           "Segunda no debe construir indices de grupos.");
+
+    const LeagueTable singleTable =
+        buildRelevantCompetitionTable(single);
+
+    expect(singleTable.teams.size() == 14,
+           "La tabla unica de Segunda debe tener 14 equipos.");
+
+    expect(!singleTable.teams.empty() &&
+               singleTable.teams.front()->name == "Segunda Lider",
+           "La tabla unica debe ordenar a los 14 clubes.");
+
+    const CareerState singleState =
+        CareerState::fromCareer(single);
+
+    expect(singleState.activeTeamCount == 14,
+           "CareerState debe reconocer los 14 equipos de Segunda.");
+
+    expect(!singleState.usesGroupFormat(),
+           "CareerState no debe dividir Segunda en grupos.");
 }
 
 void testTeamRepositoryResolvesStableIds() {
@@ -1654,6 +1750,290 @@ void testCareerServiceWrapperProducesGameplayOutputs() {
            "El despido debe registrarse en las noticias.");
     expect(dismissalNews.find("Llega tras un despido reciente.") != string::npos,
            "El nuevo club debe registrar el motivo del cambio.");
+
+    // Regression: a dismissed manager must not retain the old club
+    // when the manager becomes unemployed.
+    dismissalCareer.myTeam = nullptr;
+    dismissalCareer.syncActiveHumanManager();
+
+    expect(dismissalCareer.humanManagers.size() == 1 &&
+               dismissalCareer.humanManagers.front().teamName.empty(),
+           "Un entrenador sin club debe tener el equipo vacio en su perfil.");
+
+    dismissalCareer.applyActiveHumanManager();
+
+    expect(dismissalCareer.myTeam == nullptr,
+           "Recuperar el perfil desempleado no debe reasignar el club anterior.");
+
+    // Regression: rejecting all jobs must not assign the first offer.
+    dismissalCareer.myTeam = originalDismissalClub;
+    dismissalCareer.syncActiveHumanManager();
+    dismissalCareer.boardConfidence = 19;
+
+    dismissalRuntime.managerJobSelection =
+        +[](const Career&, const vector<Team*>&) -> int {
+            return -1;
+        };
+
+    {
+        ScopedCareerRuntimeContext rejectionScope(dismissalRuntime);
+        dismissalService.handleWeeklyManagerStatus();
+    }
+
+    expect(dismissalCareer.myTeam == nullptr,
+           "Rechazar todas las ofertas debe dejar al entrenador sin club.");
+    expect(!dismissalCareer.humanManagers.empty() &&
+               dismissalCareer.humanManagers.front().teamName.empty(),
+           "Rechazar las ofertas debe limpiar el club del perfil.");
+
+    dismissalCareer.applyActiveHumanManager();
+
+    expect(dismissalCareer.myTeam == nullptr,
+           "El perfil desempleado no debe recuperar automaticamente un equipo.");
+
+    // Regression: the job market must work without a managed club.
+    const vector<Team*> unemployedCandidates =
+        buildJobMarket(dismissalCareer);
+
+    expect(!unemployedCandidates.empty(),
+           "Un entrenador desempleado debe tener destinos potenciales.");
+
+    expect(unemployedCandidates.size() <= 8,
+           "El mercado laboral normal debe limitar los destinos disponibles.");
+
+    // Regression: an unemployed manager can accept a new club.
+    const ServiceResult invalidUnemployedJob = takeManagerJobService(
+        dismissalCareer,
+        "__FOOTBALLITO_CLUB_INEXISTENTE__",
+        "Prueba de oferta invalida.");
+
+    expect(!invalidUnemployedJob.ok && dismissalCareer.myTeam == nullptr,
+           "Una oferta de un club inexistente debe rechazarse sin cambiar la carrera.");
+
+    expect(!dismissalCareer.allTeams.empty(),
+           "La prueba de recontratacion necesita clubes disponibles.");
+
+    if (!dismissalCareer.allTeams.empty()) {
+        const string newEmploymentClub = dismissalCareer.allTeams.back().name;
+        const int unemploymentSeason = dismissalCareer.currentSeason;
+        const int unemploymentWeek = dismissalCareer.currentWeek;
+
+        const ServiceResult acceptedUnemployedJob = takeManagerJobService(
+            dismissalCareer,
+            newEmploymentClub,
+            "Contratacion tras periodo sin club.");
+
+        expect(acceptedUnemployedJob.ok &&
+                   dismissalCareer.myTeam != nullptr &&
+                   dismissalCareer.myTeam->name == newEmploymentClub,
+               "Un entrenador desempleado debe poder aceptar un nuevo club.");
+
+        expect(!dismissalCareer.humanManagers.empty() &&
+                   dismissalCareer.humanManagers.front().teamName ==
+                       newEmploymentClub,
+               "La recontratacion debe actualizar el perfil del entrenador.");
+
+        expect(dismissalCareer.currentSeason == unemploymentSeason &&
+                   dismissalCareer.currentWeek == unemploymentWeek,
+               "Aceptar un nuevo club no debe reiniciar el calendario.");
+    }
+
+    // Regression: rejecting and then accepting a later weekly job offer.
+    dismissalCareer.myTeam = nullptr;
+    dismissalCareer.syncActiveHumanManager();
+
+    // The weekly employment service only requires an active calendar.
+    // No real matches or saved careers are used by this test.
+    if (dismissalCareer.schedule.empty()) {
+        dismissalCareer.schedule.resize(1);
+    }
+
+    const int unemployedSeasonBeforeOffers =
+        dismissalCareer.currentSeason;
+    const int unemployedWeekBeforeOffers =
+        dismissalCareer.currentWeek;
+
+    static int unemployedOfferDecisionCalls = 0;
+    static Team* acceptedUnemployedOffer = nullptr;
+
+    unemployedOfferDecisionCalls = 0;
+    acceptedUnemployedOffer = nullptr;
+
+    CareerRuntimeContext unemployedRuntime =
+        currentCareerRuntimeContext();
+
+    unemployedRuntime.managerJobSelection =
+        +[](const Career&, const vector<Team*>& jobs) -> int {
+            ++unemployedOfferDecisionCalls;
+
+            // Reject the first round.
+            if (unemployedOfferDecisionCalls == 1 || jobs.empty()) {
+                return -1;
+            }
+
+            // Accept the second round.
+            acceptedUnemployedOffer = jobs.front();
+            return 0;
+        };
+
+    {
+        ScopedCareerRuntimeContext unemployedScope(
+            unemployedRuntime
+        );
+
+        dismissalService.handleWeeklyManagerStatus();
+
+        expect(unemployedOfferDecisionCalls == 1,
+               "El entrenador desempleado debe recibir nuevas oportunidades.");
+
+        expect(dismissalCareer.myTeam == nullptr &&
+                   !dismissalCareer.humanManagers.empty() &&
+                   dismissalCareer.humanManagers.front().teamName.empty(),
+               "Rechazar una nueva ronda debe mantener al entrenador sin club.");
+
+        dismissalService.handleWeeklyManagerStatus();
+    }
+
+    expect(unemployedOfferDecisionCalls == 2,
+           "Debe permitirse una segunda ronda de oportunidades laborales.");
+
+    expect(acceptedUnemployedOffer != nullptr &&
+               dismissalCareer.myTeam == acceptedUnemployedOffer,
+           "Aceptar una oferta posterior debe asignar el club elegido.");
+
+    expect(acceptedUnemployedOffer != nullptr &&
+               !dismissalCareer.humanManagers.empty() &&
+               dismissalCareer.humanManagers.front().teamName ==
+                   acceptedUnemployedOffer->name,
+           "La nueva contratacion debe actualizar el perfil activo.");
+
+    expect(dismissalCareer.currentSeason == unemployedSeasonBeforeOffers &&
+               dismissalCareer.currentWeek == unemployedWeekBeforeOffers,
+           "Las decisiones laborales no deben reiniciar el calendario.");
+
+    expect(joinLines(dismissalCareer.newsFeed).find(
+               "Nuevo empleo tras periodo sin club.") != string::npos,
+           "La contratacion posterior debe quedar registrada en las noticias.");
+
+    // Regression: weekday advancement while the manager is unemployed.
+    dismissalCareer.myTeam = nullptr;
+    dismissalCareer.syncActiveHumanManager();
+    dismissalCareer.currentDate = footballito_calendar::Date{2026, 1, 30};
+    dismissalCareer.currentDay = 5;
+
+    const int seasonBeforeUnemployedDays = dismissalCareer.currentSeason;
+    const int weekBeforeUnemployedDays = dismissalCareer.currentWeek;
+    const string managerBeforeUnemployedDays = dismissalCareer.managerName;
+
+    const ServiceResult unemployedSaturday =
+        simulateCareerDayService(dismissalCareer);
+
+    expect(unemployedSaturday.ok &&
+               dismissalCareer.currentDate.year == 2026 &&
+               dismissalCareer.currentDate.month == 1 &&
+               dismissalCareer.currentDate.day == 31 &&
+               dismissalCareer.currentDay == 6,
+           "Un entrenador sin club debe avanzar del viernes al sabado.");
+
+    const ServiceResult unemployedSunday =
+        simulateCareerDayService(dismissalCareer);
+
+    expect(unemployedSunday.ok &&
+               dismissalCareer.currentDate.year == 2026 &&
+               dismissalCareer.currentDate.month == 2 &&
+               dismissalCareer.currentDate.day == 1 &&
+               dismissalCareer.currentDay == 7,
+           "Un entrenador sin club debe avanzar del sabado al domingo.");
+
+    expect(dismissalCareer.myTeam == nullptr &&
+               !dismissalCareer.humanManagers.empty() &&
+               dismissalCareer.humanManagers.front().teamName.empty(),
+           "Avanzar dias desempleado no debe asignar un club.");
+
+    expect(dismissalCareer.managerName == managerBeforeUnemployedDays &&
+               dismissalCareer.currentSeason == seasonBeforeUnemployedDays &&
+               dismissalCareer.currentWeek == weekBeforeUnemployedDays,
+           "Avanzar dias desempleado debe preservar el manager y la semana.");
+
+    // Regression: complete Sunday while unemployed.
+    // League fixtures must continue without assigning a club.
+    dismissalCareer.schedule.assign(
+        12,
+        vector<pair<int, int>>{{0, 1}}
+    );
+
+    dismissalCareer.currentWeek = 1;
+    dismissalCareer.currentDate =
+        footballito_calendar::Date{2026, 2, 1};
+    dismissalCareer.currentDay = 7;
+    dismissalCareer.leagueMatchesPlayedThisWeek = false;
+
+    const int unemployedWeeklySeason =
+        dismissalCareer.currentSeason;
+
+    const string unemployedWeeklyManager =
+        dismissalCareer.managerName;
+
+    Team* unemployedFixtureHome =
+        dismissalCareer.getActiveTeamAt(0);
+
+    expect(unemployedFixtureHome != nullptr,
+           "La jornada desempleada necesita un club local valido.");
+
+    const int playedBeforeUnemployedWeek =
+        unemployedFixtureHome
+            ? unemployedFixtureHome->wins +
+              unemployedFixtureHome->draws +
+              unemployedFixtureHome->losses
+            : 0;
+
+    CareerRuntimeContext unemployedWeekRuntime =
+        currentCareerRuntimeContext();
+
+    unemployedWeekRuntime.managerJobSelection =
+        +[](const Career&, const vector<Team*>&) -> int {
+            return -1;
+        };
+
+    ServiceResult unemployedWeeklyCloseResult;
+
+    {
+        ScopedCareerRuntimeContext unemployedWeekScope(
+            unemployedWeekRuntime
+        );
+
+        unemployedWeeklyCloseResult =
+            simulateCareerDayService(dismissalCareer);
+    }
+
+    expect(unemployedWeeklyCloseResult.ok &&
+               dismissalCareer.currentDate.year == 2026 &&
+               dismissalCareer.currentDate.month == 2 &&
+               dismissalCareer.currentDate.day == 2 &&
+               dismissalCareer.currentDay == 1,
+           "El domingo desempleado debe cerrarse y avanzar al lunes.");
+
+    expect(dismissalCareer.currentWeek == 2 &&
+               dismissalCareer.currentSeason == unemployedWeeklySeason,
+           "La jornada sin club debe avanzar una semana sin reiniciar temporada.");
+
+    expect(dismissalCareer.myTeam == nullptr &&
+               !dismissalCareer.humanManagers.empty() &&
+               dismissalCareer.humanManagers.front().teamName.empty(),
+           "Rechazar ofertas durante el cierre semanal debe preservar el desempleo.");
+
+    expect(dismissalCareer.managerName == unemployedWeeklyManager,
+           "El cierre semanal sin club debe conservar el nombre del entrenador.");
+
+    expect(unemployedFixtureHome != nullptr &&
+               unemployedFixtureHome->wins +
+               unemployedFixtureHome->draws +
+               unemployedFixtureHome->losses >
+                   playedBeforeUnemployedWeek,
+           "Los partidos de liga deben seguir disputandose sin club dirigido.");
+
+    expect(!dismissalCareer.leagueMatchesPlayedThisWeek,
+           "La nueva semana debe quedar lista para disputar partidos.");
 }
 
 void testTransferEvaluationPenalizesUnaffordableDeals() {
@@ -1848,6 +2228,1768 @@ void testSeasonTransitionAdvancesCareerWithoutUiDependencies() {
     expect(!career.schedule.empty(), "La nueva temporada debe reconstruir su calendario.");
 }
 
+void testSimulatedLeagueWeekRoundTripPreservesResults() {
+    Career career;
+    career.currentSeason = 3;
+    career.currentWeek = 1;
+    career.managerName = "QA Jornada Persistente";
+    career.managerReputation = 70;
+    career.cupActive = false;
+    career.divisions.push_back({"primera division", "data/LigaChilena/primera division", "Primera Division"});
+    career.divisions.push_back({"primera b", "data/LigaChilena/primera b", "Primera B"});
+
+    for (int i = 0; i < 4; ++i) {
+        career.allTeams.push_back(makeTeam(
+            "QA Jornada Primera " + std::to_string(i + 1),
+            "primera division",
+            70 - i,
+            3, 3,
+            "Balanced", "Equilibrado", 600000
+        ));
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        career.allTeams.push_back(makeTeam(
+            "QA Jornada B " + std::to_string(i + 1),
+            "primera b",
+            66 - i,
+            3, 3,
+            "Balanced", "Equilibrado", 400000
+        ));
+    }
+
+    career.setActiveDivision("primera division");
+    career.myTeam =
+        career.findTeamByName("QA Jornada Primera 1");
+
+    expect(career.myTeam != nullptr,
+           "La prueba necesita un club del entrenador.");
+
+    expect(career.schedule.size() >= 4,
+           "La carrera debe generar varias jornadas.");
+
+    for (auto& team : career.allTeams) {
+        for (auto& player : team.players) {
+            player.contractWeeks = 104;
+            player.wantsToLeave = false;
+        }
+    }
+
+    // Simular una jornada mediante el motor real.
+    {
+        CareerRuntimeContext runtime =
+            currentCareerRuntimeContext();
+
+        runtime.presentation =
+            WeekSimulationPresentation::Compact;
+
+        ScopedCareerRuntimeContext scope(runtime);
+        simulateCareerWeek(career);
+    }
+
+    int backgroundPlayed = 0;
+
+    for (int i = 0; i < 4; ++i) {
+        const string name =
+            "QA Jornada B " + std::to_string(i + 1);
+
+        const Team* team = career.findTeamByName(name);
+
+        expect(team != nullptr,
+               "No debe desaparecer un club secundario.");
+
+        if (team == nullptr) continue;
+
+        const int played =
+            team->wins + team->draws + team->losses;
+
+        expect(played == 1,
+               "Cada club secundario debe disputar un partido.");
+
+        backgroundPlayed += played;
+    }
+
+    expect(backgroundPlayed == 4,
+           "La jornada debe simular los cuatro clubes de Primera B.");
+
+    const string savePath = processScopedTestPath(
+        "saves/test_simulated_week_roundtrip.txt"
+    );
+
+    career.saveFile = savePath;
+
+    expect(career.saveCareer(),
+           "La carrera con resultados simulados debe guardarse.");
+
+    Career loaded;
+    loaded.saveFile = savePath;
+
+    expect(loaded.loadCareer(),
+           "La carrera simulada debe cargarse.");
+
+    expect(loaded.currentSeason == career.currentSeason,
+           "La carga debe conservar la temporada.");
+
+    expect(loaded.currentWeek == career.currentWeek,
+           "La carga debe conservar la jornada.");
+
+    expect(loaded.allTeams.size() == career.allTeams.size(),
+           "La carga debe conservar los ocho clubes.");
+
+    expect(loaded.activeDivision == career.activeDivision,
+           "La carga debe conservar la division activa.");
+
+    for (int i = 0; i < 4; ++i) {
+        const string name =
+            "QA Jornada B " + std::to_string(i + 1);
+
+        const Team* original = career.findTeamByName(name);
+        const Team* restored = loaded.findTeamByName(name);
+
+        expect(original != nullptr && restored != nullptr,
+               "Los clubes deben existir tras la carga.");
+
+        if (original == nullptr || restored == nullptr) continue;
+
+        expect(restored->wins == original->wins,
+               "La carga debe conservar las victorias.");
+
+        expect(restored->draws == original->draws,
+               "La carga debe conservar los empates.");
+
+        expect(restored->losses == original->losses,
+               "La carga debe conservar las derrotas.");
+
+        expect(restored->points == original->points,
+               "La carga debe conservar los puntos.");
+    }
+}
+
+void testFullSeasonSimulatedFiveDivisions() {
+    setRandomSeed(31);
+
+    struct RestoreRandomSeed {
+        ~RestoreRandomSeed() { resetRandomSeed(); }
+    } restoreRandomSeed;
+
+    Career career;
+    career.currentSeason = 12;
+    career.currentWeek = 1;
+    career.managerName = "QA Temporada Completa";
+    career.managerReputation = 70;
+    career.cupActive = false;
+
+    const vector<pair<string, int>> divisions = {
+        {"primera division", 16},
+        {"primera b", 16},
+        {"segunda division", 14},
+        {"tercera division a", 14},
+        {"tercera division b", 28}
+    };
+
+    for (const auto& division : divisions) {
+        career.divisions.push_back({
+            division.first,
+            "data/LigaChilena/" + division.first,
+            division.first
+        });
+
+        for (int i = 0; i < division.second; ++i) {
+            career.allTeams.push_back(makeTeam(
+                "QA FullSeason " + division.first + " " +
+                    std::to_string(i + 1),
+                division.first,
+                65 + (i % 10),
+                3, 3,
+                "Balanced", "Equilibrado",
+                300000
+            ));
+        }
+    }
+
+    expect(career.allTeams.size() == 88,
+           "La prueba necesita 88 clubes ficticios.");
+
+    const string managedClub = "QA FullSeason primera division 1";
+
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName(managedClub);
+
+    expect(career.myTeam != nullptr,
+           "No se encontro el club del entrenador.");
+
+    for (auto& team : career.allTeams) {
+        for (auto& player : team.players) {
+            player.contractWeeks = 104;
+            player.wantsToLeave = false;
+        }
+    }
+
+    vector<pair<string, string>> firstYearDivisions;
+
+    firstYearDivisions.reserve(career.allTeams.size());
+
+    for (const auto& team : career.allTeams) {
+        firstYearDivisions.push_back({
+            team.name,
+            team.division
+        });
+    }
+
+    const int originalSeason = career.currentSeason;
+    const size_t originalHistory = career.history.size();
+    const int totalWeeks =
+        static_cast<int>(career.schedule.size());
+
+    expect(totalWeeks == 30,
+           "Primera Division debe tener 30 jornadas.");
+
+    CareerRuntimeContext runtime =
+        currentCareerRuntimeContext();
+
+    runtime.presentation =
+        WeekSimulationPresentation::Compact;
+
+    ScopedCareerRuntimeContext scope(runtime);
+
+    for (int week = 1; week <= totalWeeks; ++week) {
+        expect(career.currentSeason == originalSeason,
+               "La temporada termino antes de la ultima jornada.");
+
+        expect(career.currentWeek == week,
+               "La jornada actual no coincide.");
+
+        expect(!career.schedule.empty(),
+               "El calendario desaparecio antes del cierre.");
+
+        simulateCareerWeek(career);
+        if (week == 29) {
+            const auto verifyRegularDivision =
+                [&](const string& divisionId,
+                    int expectedClubs,
+                    int expectedMatches) {
+
+                const vector<Team*> clubs =
+                    career.getDivisionTeams(divisionId);
+
+                expect(
+                    static_cast<int>(clubs.size()) == expectedClubs,
+                    "Cantidad incorrecta de clubes en " + divisionId
+                );
+
+                for (const Team* club : clubs) {
+                    const int played =
+                        club->wins + club->draws + club->losses;
+
+                    expect(
+                        played == expectedMatches,
+                        "Calendario incompleto o con partidos extra en " +
+                            divisionId + ": " + club->name +
+                            " | jugados=" + to_string(played) +
+                            " | esperados=" +
+                            to_string(expectedMatches)
+                    );
+                }
+            };
+
+            verifyRegularDivision("primera division", 16, 29);
+            verifyRegularDivision("primera b", 16, 29);
+            verifyRegularDivision("segunda division", 14, 26);
+            verifyRegularDivision("tercera division a", 14, 26);
+
+            const vector<Team*> terceraB =
+                career.getDivisionTeams("tercera division b");
+
+            expect(
+                terceraB.size() == 28,
+                "Cantidad incorrecta de clubes de Tercera B."
+            );
+
+            for (const Team* club : terceraB) {
+                const int played =
+                    club->wins + club->draws + club->losses;
+
+                expect(
+                    played == 13,
+                    "Calendario incorrecto en Tercera B: " +
+                        club->name + " | jugados=" +
+                        to_string(played) + " | esperados=13"
+                );
+            }
+
+            std::cout
+                << "[FIVE_DIVISION_FIXTURE_PROGRESS]"
+                << " primera=29"
+                << " primera_b=29"
+                << " segunda=26"
+                << " tercera_a=26"
+                << " tercera_b_norte=13"
+                << " tercera_b_sur=13"
+                << '\n';
+        }
+
+        if (week < totalWeeks) {
+            expect(career.currentSeason == originalSeason,
+                   "Cambio de temporada anticipado.");
+
+            expect(career.currentWeek == week + 1,
+                   "La simulacion no avanzo una jornada.");
+
+            if (week == 1 ||
+                week == totalWeeks / 2 ||
+                week == totalWeeks - 1) {
+
+                const auto primera =
+                    career.getDivisionTeams("primera division");
+
+                expect(primera.size() == 16,
+                       "Primera Division perdio clubes.");
+
+                for (const Team* team : primera) {
+                    const int played =
+                        team->wins + team->draws + team->losses;
+
+                    expect(
+                        played == week,
+                        "Partidos disputados incorrectos en " +
+                            team->name +
+                            " | Jornada " +
+                            std::to_string(week) +
+                            " | Partidos " +
+                            std::to_string(played)
+                    );
+
+                    expect(team->points >= 0,
+                           "Se detectaron puntos negativos.");
+                }
+            }
+
+            if (week == totalWeeks / 2) {
+                for (const auto& division : divisions) {
+                    bool hasPlayed = false;
+
+                    for (const Team* team :
+                         career.getDivisionTeams(division.first)) {
+
+                        if (team->wins + team->draws +
+                            team->losses > 0) {
+                            hasPlayed = true;
+                            break;
+                        }
+                    }
+
+                    expect(
+                        hasPlayed,
+                        "Sin partidos disputados en " +
+                            division.first
+                    );
+                }
+            }
+        }
+    }
+
+    expect(career.currentSeason == originalSeason + 1,
+           "No se produjo el cambio automatico de temporada.");
+
+    expect(career.currentWeek == 1,
+           "La nueva temporada no comenzo en semana 1.");
+
+    expect(career.history.size() == originalHistory + 1,
+           "No se registro el cierre de temporada.");
+
+    expect(career.allTeams.size() == 88,
+           "Se perdieron o duplicaron clubes.");
+
+    for (const auto& division : divisions) {
+        expect(
+            static_cast<int>(
+                career.getDivisionTeams(division.first).size()
+            ) == division.second,
+            "Cantidad incorrecta de clubes en " +
+                division.first
+        );
+    }
+
+    expect(career.myTeam != nullptr &&
+               career.myTeam->name == managedClub,
+           "No se conservo el club del entrenador.");
+
+    expect(career.activeDivision == career.myTeam->division,
+           "La division activa no sigue al entrenador.");
+
+    expect(career.getActiveTeamCount() > 1,
+           "La nueva division activa no tiene rivales.");
+
+    expect(!career.schedule.empty(),
+           "La siguiente temporada no tiene calendario.");
+
+    const string secondSeasonSavePath = processScopedTestPath(
+        "saves/test_full_season_transition_roundtrip.txt"
+    );
+
+    career.saveFile = secondSeasonSavePath;
+
+    expect(career.saveCareer(),
+           "La temporada completada debe poder guardarse.");
+
+    Career loaded;
+    loaded.saveFile = secondSeasonSavePath;
+
+    expect(loaded.loadCareer(),
+           "Debe poder cargarse la nueva temporada.");
+
+    expect(loaded.currentSeason == career.currentSeason,
+           "La carga no conserva el numero de temporada.");
+
+    expect(loaded.currentWeek == 1,
+           "La carrera cargada debe comenzar en semana 1.");
+
+    expect(loaded.history.size() == career.history.size(),
+           "La carga no conserva el historial de temporadas.");
+
+    expect(loaded.allTeams.size() == 88,
+           "La carga no conserva los 88 clubes.");
+
+    expect(loaded.myTeam != nullptr &&
+               loaded.myTeam->name == managedClub,
+           "La carga no conserva el equipo del entrenador.");
+
+    expect(loaded.activeDivision == career.activeDivision,
+           "La carga no conserva la division activa.");
+
+    expect(!loaded.schedule.empty() &&
+               loaded.schedule.size() == career.schedule.size(),
+           "La carga no conserva el calendario nuevo.");
+
+    expect(
+        firstYearDivisions.size() == loaded.allTeams.size(),
+        "La transicion modifico el total de clubes."
+    );
+
+    int primeraToPrimeraB = 0;
+    int primeraBToPrimera = 0;
+    int primeraBToSegunda = 0;
+    int segundaToPrimeraB = 0;
+    int totalMoved = 0;
+
+    for (const auto& initial : firstYearDivisions) {
+        const Team* current =
+            loaded.findTeamByName(initial.first);
+
+        expect(
+            current != nullptr,
+            "Desaparecio un club: " + initial.first
+        );
+
+        int originalLevel = -1;
+        int currentLevel = -1;
+
+        for (size_t i = 0; i < divisions.size(); ++i) {
+            if (divisions[i].first == initial.second) {
+                originalLevel = static_cast<int>(i);
+            }
+
+            if (divisions[i].first == current->division) {
+                currentLevel = static_cast<int>(i);
+            }
+        }
+
+        expect(
+            originalLevel >= 0 && currentLevel >= 0,
+            "Division desconocida en " + initial.first
+        );
+
+        if (originalLevel != currentLevel) {
+            expect(
+                originalLevel + 1 == currentLevel ||
+                    currentLevel + 1 == originalLevel,
+                "Salto irregular de division: " + initial.first
+            );
+
+            ++totalMoved;
+        }
+
+        if (initial.second == "primera division" &&
+            current->division == "primera b") {
+            ++primeraToPrimeraB;
+        }
+
+        if (initial.second == "primera b" &&
+            current->division == "primera division") {
+            ++primeraBToPrimera;
+        }
+
+        if (initial.second == "primera b" &&
+            current->division == "segunda division") {
+            ++primeraBToSegunda;
+        }
+
+        if (initial.second == "segunda division" &&
+            current->division == "primera b") {
+            ++segundaToPrimeraB;
+        }
+    }
+
+    expect(
+        primeraToPrimeraB == 2,
+        "Se esperaban dos descensos de Primera a Primera B."
+    );
+
+    expect(
+        primeraBToPrimera == 2,
+        "Se esperaban dos ascensos de Primera B a Primera."
+    );
+
+    expect(
+        primeraBToSegunda == 1,
+        "Se esperaba un descenso de Primera B a Segunda."
+    );
+
+    expect(
+        segundaToPrimeraB == 1,
+        "Se esperaba un ascenso de Segunda a Primera B."
+    );
+
+    expect(
+        totalMoved >= 6,
+        "No se registraron todos los movimientos esperados."
+    );
+
+    std::cout
+        << "[PROMOTION_RELEGATION_FIRST_YEAR]"
+        << " primera_down=" << primeraToPrimeraB
+        << " primera_b_up=" << primeraBToPrimera
+        << " primera_b_down=" << primeraBToSegunda
+        << " segunda_up=" << segundaToPrimeraB
+        << " total_moved=" << totalMoved
+        << '\n';
+
+    const int secondSeason = loaded.currentSeason;
+
+    simulateCareerWeek(loaded);
+
+    expect(loaded.currentSeason == secondSeason,
+           "La segunda temporada termino anticipadamente.");
+
+    expect(loaded.currentWeek == 2,
+           "La carrera cargada no avanzo a la segunda jornada.");
+
+    for (const Team* team :
+         loaded.getDivisionTeams(loaded.activeDivision)) {
+
+        const int played =
+            team->wins + team->draws + team->losses;
+
+        expect(played == 1,
+               "La segunda temporada no registro correctamente " +
+                   team->name);
+    }
+
+    const int secondSeasonWeeks =
+        static_cast<int>(loaded.schedule.size());
+
+    expect(secondSeasonWeeks >= 2 &&
+               secondSeasonWeeks <= 60,
+           "La segunda temporada tiene un calendario invalido.");
+
+    const size_t historyAfterFirstSeason =
+        loaded.history.size();
+
+    for (int week = 2; week <= secondSeasonWeeks; ++week) {
+        expect(loaded.currentSeason == secondSeason,
+               "La segunda temporada termino anticipadamente.");
+
+        expect(loaded.currentWeek == week,
+               "Jornada inesperada en la segunda temporada.");
+
+        expect(!loaded.schedule.empty(),
+               "El calendario desaparecio durante la segunda temporada.");
+
+        simulateCareerWeek(loaded);
+
+        if (week < secondSeasonWeeks) {
+            expect(loaded.currentSeason == secondSeason,
+                   "Cambio de temporada anticipado.");
+
+            expect(loaded.currentWeek == week + 1,
+                   "No se avanzo correctamente la jornada.");
+
+            expect(loaded.allTeams.size() == 88,
+                   "Se perdieron clubes durante la segunda temporada.");
+        }
+    }
+
+    expect(loaded.currentSeason == secondSeason + 1,
+           "No se completo automaticamente la segunda temporada.");
+
+    expect(loaded.currentWeek == 1,
+           "La tercera temporada no comenzo en semana 1.");
+
+    expect(
+        loaded.history.size() == historyAfterFirstSeason + 1,
+        "No se registro el cierre de la segunda temporada."
+    );
+
+    expect(loaded.allTeams.size() == 88,
+           "La segunda transicion modifico el total de clubes.");
+
+    for (const auto& division : divisions) {
+        expect(
+            static_cast<int>(
+                loaded.getDivisionTeams(division.first).size()
+            ) == division.second,
+            "Cantidad incorrecta de clubes tras dos temporadas en " +
+                division.first
+        );
+    }
+
+    const Team* originalClubAfterTwo =
+        loaded.findTeamByName(managedClub);
+
+    expect(originalClubAfterTwo != nullptr,
+           "El club original desaparecio tras dos temporadas.");
+
+    expect(loaded.managerName == "QA Temporada Completa",
+           "Se perdio la identidad del entrenador.");
+
+    if (loaded.myTeam != nullptr) {
+        expect(
+            loaded.findTeamByName(loaded.myTeam->name) ==
+                loaded.myTeam,
+            "El entrenador esta vinculado a un club inexistente."
+        );
+
+        expect(
+            loaded.activeDivision == loaded.myTeam->division,
+            "La division activa no sigue al club actual."
+        );
+    } else {
+        expect(
+            !loaded.activeDivision.empty(),
+            "La carrera sin club perdio su division visible."
+        );
+    }
+
+    expect(loaded.getActiveTeamCount() > 1,
+           "La tercera temporada no tiene rivales suficientes.");
+
+    expect(!loaded.schedule.empty(),
+           "La tercera temporada no tiene calendario.");
+
+    const string saveAfterTwo = processScopedTestPath(
+        "saves/test_full_season_two_year_roundtrip.txt"
+    );
+
+    loaded.saveFile = saveAfterTwo;
+
+    expect(loaded.saveCareer(),
+           "No se pudo guardar la carrera tras dos temporadas.");
+
+    Career restored;
+    restored.saveFile = saveAfterTwo;
+
+    expect(restored.loadCareer(),
+           "No se pudo cargar la tercera temporada.");
+
+    expect(restored.managerName == loaded.managerName,
+           "La carga cambio la identidad del entrenador.");
+
+    expect(restored.currentSeason == loaded.currentSeason &&
+               restored.currentWeek == 1,
+           "La carga no conserva el inicio de la tercera temporada.");
+
+    expect(restored.history.size() == loaded.history.size(),
+           "La carga no conserva el historial de temporadas.");
+
+    expect(restored.allTeams.size() == 88,
+           "La carga no conserva los 88 clubes.");
+
+    expect(
+        (restored.myTeam == nullptr) ==
+            (loaded.myTeam == nullptr),
+        "La carga modifico el estado laboral del entrenador."
+    );
+
+    if (loaded.myTeam != nullptr &&
+        restored.myTeam != nullptr) {
+        expect(
+            restored.myTeam->name == loaded.myTeam->name,
+            "La carga cambio el club del entrenador."
+        );
+    }
+
+    expect(restored.findTeamByName(managedClub) != nullptr,
+           "La carga perdio el club original.");
+
+    expect(!restored.schedule.empty(),
+           "La carrera cargada no tiene calendario.");
+
+    std::cout << "[MANAGER_CONTINUITY] state="
+              << (restored.myTeam ? "employed" : "unemployed")
+              << " | season=" << restored.currentSeason
+              << '\n';
+
+    const vector<string> lowerSeasonCases = {
+        "segunda division",
+        "tercera division a",
+        "tercera division b"
+    };
+
+    for (const string& targetDivision : lowerSeasonCases) {
+        Career lowerCareer;
+        lowerCareer.currentSeason = 32;
+        lowerCareer.currentWeek = 1;
+        lowerCareer.managerName = "QA Divisiones Inferiores";
+        lowerCareer.managerReputation = 70;
+        lowerCareer.cupActive = false;
+
+        for (const auto& division : divisions) {
+            lowerCareer.divisions.push_back({
+                division.first,
+                "data/LigaChilena/" + division.first,
+                division.first
+            });
+
+            for (int i = 0; i < division.second; ++i) {
+                lowerCareer.allTeams.push_back(makeTeam(
+                    "QA Lower " + division.first + " " +
+                        std::to_string(i + 1),
+                    division.first,
+                    65 + (i % 10),
+                    3, 3,
+                    "Balanced", "Equilibrado",
+                    300000
+                ));
+            }
+        }
+
+        expect(
+            lowerCareer.allTeams.size() == 88,
+            "El escenario inferior no contiene 88 clubes."
+        );
+
+        lowerCareer.setActiveDivision(targetDivision);
+
+        const string managedLowerClub =
+            "QA Lower " + targetDivision + " 1";
+
+        lowerCareer.myTeam =
+            lowerCareer.findTeamByName(managedLowerClub);
+
+        expect(
+            lowerCareer.myTeam != nullptr,
+            "No se encontro el club de la division inferior."
+        );
+
+        for (auto& team : lowerCareer.allTeams) {
+            for (auto& player : team.players) {
+                player.contractWeeks = 104;
+                player.wantsToLeave = false;
+            }
+        }
+
+        vector<pair<string, string>> originalLowerDivisions;
+
+        for (const auto& team : lowerCareer.allTeams) {
+            originalLowerDivisions.push_back({
+                team.name, team.division
+            });
+        }
+
+        const int startingSeason = lowerCareer.currentSeason;
+        const int lowerRounds =
+            static_cast<int>(lowerCareer.schedule.size());
+
+        expect(
+            lowerRounds > 0 && lowerRounds <= 52,
+            "Calendario inferior invalido: " + targetDivision
+        );
+
+        for (int round = 0; round < lowerRounds; ++round) {
+            expect(
+                lowerCareer.currentSeason == startingSeason,
+                "La temporada inferior termino anticipadamente: " +
+                    targetDivision
+            );
+
+            simulateCareerWeek(lowerCareer);
+        }
+
+        expect(
+            lowerCareer.currentSeason == startingSeason + 1,
+            "No avanzo la temporada inferior: " + targetDivision
+        );
+
+        expect(
+            lowerCareer.allTeams.size() == 88,
+            "Se perdieron clubes al cerrar " + targetDivision
+        );
+
+        for (const auto& initial : originalLowerDivisions) {
+            const Team* current =
+                lowerCareer.findTeamByName(initial.first);
+
+            expect(
+                current != nullptr,
+                "Desaparecio el club: " + initial.first
+            );
+
+            int oldLevel = -1;
+            int newLevel = -1;
+
+            for (size_t i = 0; i < divisions.size(); ++i) {
+                if (divisions[i].first == initial.second) {
+                    oldLevel = static_cast<int>(i);
+                }
+
+                if (divisions[i].first == current->division) {
+                    newLevel = static_cast<int>(i);
+                }
+            }
+
+            expect(
+                oldLevel >= 0 && newLevel >= 0,
+                "Division desconocida: " + initial.first
+            );
+
+            expect(
+                oldLevel == newLevel ||
+                    oldLevel + 1 == newLevel ||
+                    newLevel + 1 == oldLevel,
+                "Movimiento irregular: " + initial.first
+            );
+        }
+
+        const auto movements =
+            [&](const string& from, const string& to) {
+                int result = 0;
+
+                for (const auto& initial : originalLowerDivisions) {
+                    if (initial.second != from) continue;
+
+                    const Team* current =
+                        lowerCareer.findTeamByName(initial.first);
+
+                    if (current && current->division == to) {
+                        ++result;
+                    }
+                }
+
+                return result;
+            };
+
+        const int segundaToPrimeraB =
+            movements("segunda division", "primera b");
+
+        const int primeraBToSegunda =
+            movements("primera b", "segunda division");
+
+        const int segundaToTerceraA =
+            movements("segunda division", "tercera division a");
+
+        const int terceraAToSegunda =
+            movements("tercera division a", "segunda division");
+
+        const int terceraAToTerceraB =
+            movements("tercera division a", "tercera division b");
+
+        const int terceraBToTerceraA =
+            movements("tercera division b", "tercera division a");
+
+        std::cout
+            << "[LOWER_DIVISION_SEASON]"
+            << " active=" << targetDivision
+            << " rounds=" << lowerRounds
+            << " segunda_to_primera_b=" << segundaToPrimeraB
+            << " primera_b_to_segunda=" << primeraBToSegunda
+            << " segunda_to_tercera_a=" << segundaToTerceraA
+            << " tercera_a_to_segunda=" << terceraAToSegunda
+            << " tercera_a_to_tercera_b=" << terceraAToTerceraB
+            << " tercera_b_to_tercera_a=" << terceraBToTerceraA
+            << '\n';
+
+        expect(
+            !lowerCareer.history.empty(),
+            "No se registro el historial de " + targetDivision
+        );
+
+        const auto& lowerRecord = lowerCareer.history.back();
+
+        expect(
+            lowerRecord.season == startingSeason &&
+                lowerRecord.division == targetDivision,
+            "El historial corresponde a otra temporada o division."
+        );
+
+        const auto historyContainsName =
+            [](const string& text, const string& name) {
+                const auto isAlphaNumeric = [](char c) {
+                    return (c >= 'A' && c <= 'Z') ||
+                           (c >= 'a' && c <= 'z') ||
+                           (c >= '0' && c <= '9');
+                };
+
+                size_t searchFrom = 0;
+
+                while (true) {
+                    size_t at = text.find(name, searchFrom);
+
+                    if (at == string::npos) {
+                        return false;
+                    }
+
+                    const size_t after = at + name.size();
+
+                    const bool leftOK =
+                        at == 0 || !isAlphaNumeric(text[at - 1]);
+
+                    const bool rightOK =
+                        after == text.size() ||
+                        !isAlphaNumeric(text[after]);
+
+                    if (leftOK && rightOK) {
+                        return true;
+                    }
+
+                    searchFrom = at + 1;
+                }
+            };
+
+        int identityPromoted = 0;
+        int identityRelegated = 0;
+        int identityPlayoffB = 0;
+
+        for (const auto& initial : originalLowerDivisions) {
+            const Team* current =
+                lowerCareer.findTeamByName(initial.first);
+
+            expect(
+                current != nullptr,
+                "Club ausente al comprobar historial: " +
+                    initial.first
+            );
+
+            const bool inPromoted = historyContainsName(
+                lowerRecord.promoted, initial.first
+            );
+
+            const bool inRelegated = historyContainsName(
+                lowerRecord.relegated, initial.first
+            );
+
+            expect(
+                !(inPromoted && inRelegated),
+                "Club registrado simultaneamente como ascendido y "
+                "descendido: " + initial.first
+            );
+
+            bool expectedPromoted = false;
+            bool expectedRelegated = false;
+
+            if (targetDivision == "segunda division") {
+                expectedPromoted =
+                    initial.second == "segunda division" &&
+                    current->division == "primera b";
+
+                expectedRelegated =
+                    initial.second == "segunda division" &&
+                    current->division == "tercera division a";
+            }
+            else if (targetDivision == "tercera division a") {
+                expectedPromoted =
+                    initial.second == "tercera division a" &&
+                    current->division == "segunda division";
+
+                expectedRelegated =
+                    initial.second == "tercera division a" &&
+                    current->division == "tercera division b";
+
+                if (inPromoted &&
+                    initial.second == "tercera division b") {
+                    expect(
+                        current->division == "tercera division a",
+                        "Ganador de promocion B no ascendio: " +
+                            initial.first
+                    );
+
+                    ++identityPlayoffB;
+                    expectedPromoted = true;
+                }
+            }
+            else if (targetDivision == "tercera division b") {
+                expectedPromoted =
+                    initial.second == "tercera division b" &&
+                    current->division == "tercera division a";
+
+                expectedRelegated =
+                    initial.second == "tercera division a" &&
+                    current->division == "tercera division b";
+            }
+
+            expect(
+                inPromoted == expectedPromoted,
+                "Historial de ascensos no coincide para: " +
+                    initial.first
+            );
+
+            expect(
+                inRelegated == expectedRelegated,
+                "Historial de descensos no coincide para: " +
+                    initial.first
+            );
+
+            if (inPromoted) {
+                ++identityPromoted;
+            }
+
+            if (inRelegated) {
+                ++identityRelegated;
+            }
+
+            if (inPromoted || inRelegated) {
+                std::cout
+                    << "[LOWER_IDENTITY_CLUB]"
+                    << " active=" << targetDivision
+                    << " club=" << initial.first
+                    << " from=" << initial.second
+                    << " to=" << current->division
+                    << " record="
+                    << (inPromoted ? "promoted" : "relegated")
+                    << '\n';
+            }
+        }
+
+        const Team* recordedChampion =
+            lowerCareer.findTeamByName(lowerRecord.champion);
+
+        expect(
+            recordedChampion != nullptr,
+            "Campeon ausente en historial: " + targetDivision
+        );
+
+        string championOriginalDivision;
+
+        for (const auto& initial : originalLowerDivisions) {
+            if (initial.first == lowerRecord.champion) {
+                championOriginalDivision = initial.second;
+                break;
+            }
+        }
+
+        expect(
+            championOriginalDivision == targetDivision,
+            "El campeon no pertenecia a la division activa."
+        );
+
+        const string championDestination =
+            targetDivision == "segunda division"
+                ? "primera b"
+                : targetDivision == "tercera division a"
+                    ? "segunda division"
+                    : "tercera division a";
+
+        expect(
+            recordedChampion->division == championDestination,
+            "El campeon registrado no ascendio: " +
+                lowerRecord.champion
+        );
+
+        if (targetDivision == "tercera division a") {
+            expect(
+                identityPlayoffB == terceraBToTerceraA - 2,
+                "No coinciden los ganadores de promocion B "
+                "registrados en el historial."
+            );
+        }
+
+        std::cout
+            << "[LOWER_DIVISION_IDENTITY]"
+            << " active=" << targetDivision
+            << " champion=" << lowerRecord.champion
+            << " promoted_recorded=" << identityPromoted
+            << " relegated_recorded=" << identityRelegated
+            << " playoff_b_recorded=" << identityPlayoffB
+            << '\n';
+        if (targetDivision == "segunda division") {
+            expect(
+                segundaToPrimeraB == 1 &&
+                    primeraBToSegunda == 1,
+                "Intercambio incorrecto Segunda/Primera B."
+            );
+
+            expect(
+                segundaToTerceraA == 2 &&
+                    terceraAToSegunda == 2,
+                "Intercambio incorrecto Segunda/Tercera A."
+            );
+        }
+
+        if (targetDivision == "tercera division a") {
+            expect(
+                terceraAToSegunda == 2 &&
+                    segundaToTerceraA == 2,
+                "Intercambio incorrecto Tercera A/Segunda."
+            );
+
+            expect(
+                terceraAToTerceraB >= 2 &&
+                    terceraBToTerceraA >= 2 &&
+                    terceraAToTerceraB == terceraBToTerceraA,
+                "Intercambio incorrecto Tercera A/Tercera B."
+            );
+        }
+
+        if (targetDivision == "tercera division b") {
+            expect(
+                terceraBToTerceraA >= 2 &&
+                    terceraAToTerceraB >= 2 &&
+                    terceraBToTerceraA == terceraAToTerceraB,
+                "Intercambio incorrecto Tercera B/Tercera A."
+            );
+        }
+
+        for (const auto& division : divisions) {
+            expect(
+                static_cast<int>(
+                    lowerCareer.getDivisionTeams(division.first).size()
+                ) == division.second,
+                "La cantidad de clubes cambio en " + division.first
+            );
+        }
+    }
+    // Q14H.306EH: prueba independiente de clasificaciones conocidas.
+    for (const string& active : vector<string>{
+             "segunda division",
+             "tercera division a"
+         }) {
+        Career controlledCareer;
+        controlledCareer.currentSeason = 41;
+        controlledCareer.currentWeek = 1;
+        controlledCareer.managerName = "QA Clasificacion Controlada";
+        controlledCareer.managerReputation = 70;
+        controlledCareer.cupActive = false;
+
+        for (const auto& division : divisions) {
+            controlledCareer.divisions.push_back({
+                division.first,
+                "data/LigaChilena/" + division.first,
+                division.first
+            });
+
+            for (int i = 0; i < division.second; ++i) {
+                Team team = makeTeam(
+                    "QA Controlled " + division.first + " " +
+                        std::to_string(i + 1),
+                    division.first,
+                    65 + (i % 10),
+                    3, 3,
+                    "Balanced", "Equilibrado",
+                    300000
+                );
+
+                team.points = 90 - i * 5;
+                team.wins = 24 - i;
+                team.draws = i;
+                team.losses = i;
+                team.goalsFor = 60 - i;
+                team.goalsAgainst = 15 + i;
+
+                controlledCareer.allTeams.push_back(team);
+            }
+        }
+
+        expect(
+            controlledCareer.allTeams.size() == 88,
+            "La clasificacion controlada no tiene 88 clubes."
+        );
+
+        controlledCareer.setActiveDivision(active);
+        controlledCareer.myTeam = nullptr;
+
+        vector<Team*> activeBefore =
+            controlledCareer.getDivisionTeams(active);
+
+        expect(
+            activeBefore.size() == 14,
+            "La categoria controlada no tiene 14 clubes."
+        );
+
+        const string prefix = "QA Controlled " + active + " ";
+
+        // En Segunda hay empate en puntos entre 1 y 2.
+        // El club 2 tiene mejor diferencia de goles.
+        if (active == "segunda division") {
+            Team* first = controlledCareer.findTeamByName(
+                prefix + "1"
+            );
+
+            Team* second = controlledCareer.findTeamByName(
+                prefix + "2"
+            );
+
+            expect(
+                first != nullptr && second != nullptr,
+                "No se encontraron los clubes del desempate."
+            );
+
+            first->points = 90;
+            first->goalsFor = 50;
+            first->goalsAgainst = 25;
+
+            second->points = 90;
+            second->goalsFor = 65;
+            second->goalsAgainst = 20;
+        }
+
+        const string expectedChampion =
+            active == "segunda division"
+                ? prefix + "2"
+                : prefix + "1";
+
+        const string expectedRelegated1 = prefix + "13";
+        const string expectedRelegated2 = prefix + "14";
+
+        const string higher =
+            active == "segunda division"
+                ? "primera b"
+                : "segunda division";
+
+        const string lower =
+            active == "segunda division"
+                ? "tercera division a"
+                : "tercera division b";
+
+        controlledCareer.leagueTable.sortTable();
+
+        expect(
+            !controlledCareer.leagueTable.teams.empty(),
+            "La tabla controlada esta vacia."
+        );
+
+        expect(
+            controlledCareer.leagueTable.teams.front()->name ==
+                expectedChampion,
+            "El ordenamiento no selecciono al campeon esperado."
+        );
+
+        expect(
+            controlledCareer.leagueTable.teams[
+                controlledCareer.leagueTable.teams.size() - 2
+            ]->name == expectedRelegated1,
+            "La tabla no tiene al penultimo esperado."
+        );
+
+        expect(
+            controlledCareer.leagueTable.teams.back()->name ==
+                expectedRelegated2,
+            "La tabla no tiene al ultimo esperado."
+        );
+
+        const int previousSeason =
+            controlledCareer.currentSeason;
+
+        SeasonTransitionSummary controlledResult =
+            endSeason(controlledCareer);
+
+        expect(
+            controlledCareer.currentSeason == previousSeason + 1,
+            "No avanzo la temporada controlada."
+        );
+
+        expect(
+            controlledResult.champion == expectedChampion,
+            "El campeon final no coincide con la tabla conocida."
+        );
+
+        const Team* championAfter =
+            controlledCareer.findTeamByName(expectedChampion);
+
+        const Team* relegated1After =
+            controlledCareer.findTeamByName(expectedRelegated1);
+
+        const Team* relegated2After =
+            controlledCareer.findTeamByName(expectedRelegated2);
+
+        expect(
+            championAfter != nullptr &&
+                championAfter->division == higher,
+            "El campeon conocido no ascendio correctamente."
+        );
+
+        expect(
+            relegated1After != nullptr &&
+                relegated1After->division == lower,
+            "El penultimo conocido no descendio correctamente."
+        );
+
+        expect(
+            relegated2After != nullptr &&
+                relegated2After->division == lower,
+            "El ultimo conocido no descendio correctamente."
+        );
+
+        expect(
+            std::find(
+                controlledResult.promotedTeams.begin(),
+                controlledResult.promotedTeams.end(),
+                expectedChampion
+            ) != controlledResult.promotedTeams.end(),
+            "El resumen omitio al campeon conocido."
+        );
+
+        expect(
+            std::find(
+                controlledResult.relegatedTeams.begin(),
+                controlledResult.relegatedTeams.end(),
+                expectedRelegated1
+            ) != controlledResult.relegatedTeams.end(),
+            "El resumen omitio al penultimo conocido."
+        );
+
+        expect(
+            std::find(
+                controlledResult.relegatedTeams.begin(),
+                controlledResult.relegatedTeams.end(),
+                expectedRelegated2
+            ) != controlledResult.relegatedTeams.end(),
+            "El resumen omitio al ultimo conocido."
+        );
+
+        expect(
+            controlledCareer.allTeams.size() == 88,
+            "La transicion controlada perdio clubes."
+        );
+
+        std::cout
+            << "[CONTROLLED_STANDINGS_IDENTITY]"
+            << " active=" << active
+            << " champion=" << expectedChampion
+            << " relegated_1=" << expectedRelegated1
+            << " relegated_2=" << expectedRelegated2
+            << " season=" << controlledCareer.currentSeason
+            << '\n';
+    }
+    std::cout << "[FULL_SEASON_TWO_YEAR] completed=2"
+              << " | clubs=" << loaded.allTeams.size()
+              << " | season=" << loaded.currentSeason
+              << '\n';
+}
+
+void testFiveDivisionConsecutiveSeasonsPreserveStructure() {
+    Career career;
+    career.currentSeason = 12;
+    career.currentWeek = 34;
+    career.managerName = "Five Divisions QA";
+    career.managerReputation = 70;
+
+    const vector<pair<string, int>> divisions = {
+        {"primera division", 16},
+        {"primera b", 16},
+        {"segunda division", 14},
+        {"tercera division a", 16},
+        {"tercera division b", 26}
+    };
+
+    int totalExpected = 0;
+
+    for (const auto& division : divisions) {
+        for (int i = 0; i < division.second; ++i) {
+            const string name =
+                "QA FiveDiv " + division.first + " " +
+                std::to_string(i + 1);
+
+            career.allTeams.push_back(makeTeam(
+                name,
+                division.first,
+                65 + (i % 10),
+                3,
+                3,
+                "Balanced",
+                "Equilibrado",
+                300000
+            ));
+        }
+
+        totalExpected += division.second;
+    }
+
+    expect(totalExpected == 88,
+           "La prueba debe crear 88 clubes ficticios.");
+
+    expect(static_cast<int>(career.allTeams.size()) == 88,
+           "La carrera debe iniciar con 88 clubes.");
+
+    career.setActiveDivision("primera division");
+
+    const string managedClub = "QA FiveDiv primera division 1";
+
+    career.myTeam = career.findTeamByName(managedClub);
+
+    expect(career.myTeam != nullptr,
+           "El club del entrenador debe existir.");
+
+    const int firstSeason = career.currentSeason;
+    const size_t firstHistorySize = career.history.size();
+
+    for (int year = 0; year < 5; ++year) {
+        career.currentWeek = 34;
+
+        const SeasonTransitionSummary summary = endSeason(career);
+
+        expect(
+            career.currentSeason == firstSeason + year + 1,
+            "La temporada debe avanzar exactamente un ano."
+        );
+
+        expect(
+            career.currentWeek == 1,
+            "La semana debe reiniciarse al cerrar temporada."
+        );
+
+        expect(
+            career.history.size() ==
+                firstHistorySize + static_cast<size_t>(year + 1),
+            "Debe agregarse un registro por temporada."
+        );
+
+        expect(
+            !summary.lines.empty(),
+            "Cada cierre debe producir un resumen."
+        );
+
+        expect(
+            career.allTeams.size() == 88,
+            "No deben perderse ni crearse clubes adicionales."
+        );
+
+        int divisionTotal = 0;
+
+        for (const auto& division : divisions) {
+            const auto teams =
+                career.getDivisionTeams(division.first);
+
+            expect(
+                static_cast<int>(teams.size()) == division.second,
+                "Cantidad incorrecta de clubes en " +
+                    division.first
+            );
+
+            divisionTotal += static_cast<int>(teams.size());
+        }
+
+        expect(
+            divisionTotal == 88,
+            "Los clubes deben distribuirse entre las cinco divisiones."
+        );
+
+        for (const Team& team : career.allTeams) {
+            int occurrences = 0;
+
+            for (const Team& candidate : career.allTeams) {
+                if (candidate.name == team.name) {
+                    ++occurrences;
+                }
+            }
+
+            expect(
+                occurrences == 1,
+                "Un club aparece duplicado tras el cambio de temporada."
+            );
+        }
+
+        expect(
+            career.myTeam != nullptr &&
+                career.myTeam->name == managedClub,
+            "La carrera debe conservar el club del entrenador."
+        );
+
+        expect(
+            career.activeDivision == career.myTeam->division,
+            "La division activa debe seguir al club del entrenador."
+        );
+
+        expect(
+            !career.schedule.empty(),
+            "La nueva temporada debe tener calendario."
+        );
+
+        const int activeTeams = career.getActiveTeamCount();
+
+        expect(
+            activeTeams > 1,
+            "La division activa debe contener equipos."
+        );
+
+        for (const auto& round : career.schedule) {
+            for (const auto& match : round) {
+                expect(
+                    match.first >= 0 &&
+                    match.second >= 0 &&
+                    match.first < activeTeams &&
+                    match.second < activeTeams &&
+                    match.first != match.second,
+                    "El nuevo calendario contiene un partido invalido."
+                );
+            }
+        }
+    }
+}
+
+void testFiveConsecutiveSeasonTransitionsPreserveCareer() {
+    Career career;
+    career.currentSeason = 6;
+    career.currentWeek = 34;
+    career.managerName = "Five Seasons QA";
+    career.managerReputation = 70;
+
+    career.divisions.push_back({"primera division", "data/LigaChilena/primera division", "Primera Division"});
+    career.divisions.push_back({"primera b", "data/LigaChilena/primera b", "Primera B"});
+
+    career.allTeams.push_back(makeTeam("QA Primera Norte", "primera division", 76, 3, 3, "Balanced", "Equilibrado", 900000));
+    career.allTeams.push_back(makeTeam("QA Primera Sur", "primera division", 73, 3, 3, "Balanced", "Equilibrado", 820000));
+    career.allTeams.push_back(makeTeam("QA Primera Costa", "primera division", 67, 2, 2, "Defensive", "Bloque bajo", 510000));
+    career.allTeams.push_back(makeTeam("QA Primera Valle", "primera division", 66, 2, 2, "Defensive", "Pausar juego", 480000));
+
+    career.allTeams.push_back(makeTeam("QA Ascenso Norte", "primera b", 71, 3, 3, "Balanced", "Equilibrado", 420000));
+    career.allTeams.push_back(makeTeam("QA Ascenso Sur", "primera b", 70, 3, 3, "Balanced", "Equilibrado", 410000));
+    career.allTeams.push_back(makeTeam("QA Ascenso Costa", "primera b", 64, 2, 2, "Balanced", "Equilibrado", 340000));
+    career.allTeams.push_back(makeTeam("QA Ascenso Valle", "primera b", 63, 2, 2, "Balanced", "Equilibrado", 330000));
+
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("QA Primera Norte");
+
+    expect(career.myTeam != nullptr,
+           "La carrera multitemporada necesita un equipo valido.");
+
+    const vector<string> teamNames = {
+        "QA Primera Norte", "QA Primera Sur",
+        "QA Primera Costa", "QA Primera Valle",
+        "QA Ascenso Norte", "QA Ascenso Sur",
+        "QA Ascenso Costa", "QA Ascenso Valle"
+    };
+
+    const size_t initialTeams = career.allTeams.size();
+    const size_t initialHistory = career.history.size();
+
+    // Esta prueba fuerza cierres sucesivos; no simula los partidos.
+    for (int seasonIndex = 0; seasonIndex < 5; ++seasonIndex) {
+        const int previousSeason = career.currentSeason;
+        career.currentWeek = 34;
+
+        const SeasonTransitionSummary summary = endSeason(career);
+
+        expect(career.currentSeason == previousSeason + 1,
+               "Cada transicion debe avanzar exactamente una temporada.");
+
+        expect(career.currentWeek == 1,
+               "Cada nueva temporada debe comenzar en semana 1.");
+
+        expect(career.history.size() ==
+                   initialHistory + static_cast<size_t>(seasonIndex + 1),
+               "Cada temporada cerrada debe agregar un registro al historial.");
+
+        const int activeCount = career.getActiveTeamCount();
+
+        expect(!career.schedule.empty() || activeCount < 2,
+               "Calendario vacio con dos o mas equipos activos. Division: " +
+                   career.activeDivision +
+                   " | Equipos: " + std::to_string(activeCount));
+
+        expect(career.allTeams.size() == initialTeams,
+               "Las transiciones no deben perder ni duplicar clubes.");
+
+        expect(!summary.lines.empty(),
+               "Cada cierre debe producir un resumen de temporada.");
+
+        for (const string& name : teamNames) {
+            int occurrences = 0;
+
+            for (const Team& team : career.allTeams) {
+                if (team.name == name) {
+                    ++occurrences;
+                }
+            }
+
+            expect(occurrences == 1,
+                   "Cada club debe existir exactamente una vez tras el cierre.");
+        }
+
+        expect(career.findTeamByName("QA Primera Norte") != nullptr,
+               "El club del entrenador debe conservarse entre temporadas.");
+    }
+}
+
+void testUnemployedCareerSurvivesSeasonEnd() {
+    // Regression: an unemployed manager must survive the last
+    // Sunday, the season rollover and the following league week.
+    Career career;
+    career.currentSeason = 6;
+    career.currentWeek = 1;
+    career.currentDate = footballito_calendar::Date{2026, 2, 1};
+    career.currentDay = 7;
+    career.managerName = "DT Transicion Laboral Ficticio";
+    career.managerReputation = 74;
+
+    for (int i = 0; i < 4; ++i) {
+        career.allTeams.push_back(
+            makeTeam(
+                "Laboral Primera " + to_string(i + 1),
+                "primera division",
+                73 - i * 2,
+                3, 3,
+                "Balanced", "Equilibrado",
+                700000
+            )
+        );
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        career.allTeams.push_back(
+            makeTeam(
+                "Laboral Ascenso " + to_string(i + 1),
+                "primera b",
+                69 - i * 2,
+                3, 3,
+                "Balanced", "Equilibrado",
+                500000
+            )
+        );
+    }
+
+    career.setActiveDivision("primera division");
+    career.myTeam =
+        career.findTeamByName("Laboral Primera 1");
+
+    expect(
+        career.myTeam != nullptr &&
+        career.getActiveTeamCount() == 4,
+        "La prueba necesita una liga ficticia valida."
+    );
+
+    career.syncActiveHumanManager();
+
+    career.schedule.assign(
+        1,
+        vector<pair<int, int>>{{0, 1}, {2, 3}}
+    );
+
+    career.myTeam = nullptr;
+    career.syncActiveHumanManager();
+
+    const string managerBefore = career.managerName;
+    const int seasonBefore = career.currentSeason;
+    const size_t historyBefore = career.history.size();
+
+    expect(
+        career.activeHumanManagerIndex >= 0 &&
+        career.activeHumanManagerIndex <
+            static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[
+            static_cast<size_t>(career.activeHumanManagerIndex)
+        ].teamName.empty(),
+        "El entrenador debe comenzar desempleado."
+    );
+
+    CareerRuntimeContext runtime = currentCareerRuntimeContext();
+
+    runtime.managerJobSelection =
+        +[](const Career&, const vector<Team*>&) -> int {
+            return -1;
+        };
+
+    {
+        ScopedCareerRuntimeContext scope(runtime);
+
+        const ServiceResult finalSunday =
+            simulateCareerDayService(career);
+
+        expect(
+            finalSunday.ok,
+            "El ultimo domingo debe cerrarse sin club."
+        );
+
+        expect(
+            career.currentSeason == seasonBefore + 1 &&
+            career.currentWeek == 1,
+            "El entrenador desempleado debe pasar a la siguiente temporada."
+        );
+
+        expect(
+            career.currentDate.year == 2026 &&
+            career.currentDate.month == 2 &&
+            career.currentDate.day == 2 &&
+            career.currentDay == 1,
+            "El cierre del domingo debe avanzar al lunes."
+        );
+
+        expect(
+            career.myTeam == nullptr &&
+            career.managerName == managerBefore,
+            "La nueva temporada no debe asignar un club ni cambiar el manager."
+        );
+
+        expect(
+            career.activeHumanManagerIndex >= 0 &&
+            career.activeHumanManagerIndex <
+                static_cast<int>(career.humanManagers.size()) &&
+            career.humanManagers[
+                static_cast<size_t>(career.activeHumanManagerIndex)
+            ].teamName.empty(),
+            "El perfil debe seguir desempleado tras el cambio de temporada."
+        );
+
+        expect(
+            career.activeDivision == "primera division" &&
+            career.getActiveTeamCount() > 0 &&
+            career.schedule.size() >= 2,
+            "La temporada siguiente debe conservar una liga y su calendario."
+        );
+
+        expect(
+            career.history.size() > historyBefore,
+            "El cierre de temporada debe registrar el historial."
+        );
+        expect(
+            career.history.back().club == "Sin club" &&
+                career.history.back().finish == 0 &&
+                career.history.back().note.find("Entrenador sin club") != string::npos,
+            "El historial debe identificar la temporada cerrada sin club."
+        );
+
+        for (int day = 0; day < 7; ++day) {
+            const ServiceResult advance =
+                simulateCareerDayService(career);
+
+            expect(
+                advance.ok,
+                "El calendario debe seguir avanzando en la nueva temporada."
+            );
+        }
+    }
+
+    expect(
+        career.currentSeason == seasonBefore + 1 &&
+        career.currentWeek == 2 &&
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 9 &&
+        career.currentDay == 1,
+        "Una semana posterior debe terminar el siguiente domingo."
+    );
+
+    expect(
+        career.myTeam == nullptr &&
+        career.managerName == managerBefore &&
+        career.activeHumanManagerIndex >= 0 &&
+        career.activeHumanManagerIndex <
+            static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[
+            static_cast<size_t>(career.activeHumanManagerIndex)
+        ].teamName.empty(),
+        "Rechazar ofertas debe mantener el desempleo entre temporadas."
+    );
+}
+
 void testSeasonTransitionPromotesByStandingsNotSquadValue() {
     Career career;
     career.currentSeason = 4;
@@ -1903,41 +4045,41 @@ void testSeasonTransitionPromotesByStandingsNotSquadValue() {
 
     expect(!summary.lines.empty(), "La transicion debe seguir devolviendo resumen legible.");
 
-    const vector<pair<string, long long>> segundaCandidates = {
-        {"Segunda Deportivo", 260000},
-        {"Segunda Rico", 980000},
-        {"Segunda Centro", 420000},
-        {"Segunda Fondo", 240000},
+    // FOOTBALLITO_SEGUNDA_TESTS_1443
+    const vector<string> segundaCandidates = {
+        "Segunda Deportivo",
+        "Segunda Rico",
+        "Segunda Centro",
+        "Segunda Fondo"
     };
 
     int promotedFromSegunda = 0;
-    Team* segundaPlayoffWinner = nullptr;
-    long long segundaWinnerInitialBudget = -1;
 
-    for (const auto& entry : segundaCandidates) {
-        Team* team = career.findTeamByName(entry.first);
+    for (const string& name : segundaCandidates) {
+        Team* team = career.findTeamByName(name);
 
         if (team && team->division == "primera b") {
             promotedFromSegunda++;
-            segundaPlayoffWinner = team;
-            segundaWinnerInitialBudget = entry.second;
         }
     }
 
+    Team* segundaChampion =
+        career.findTeamByName("Segunda Deportivo");
+
     expect(promotedFromSegunda == 1,
-           "Primera B debe recibir exactamente al ganador real del playoff de Segunda.");
+           "Primera B debe recibir un ascendido desde Segunda.");
 
-    expect(segundaPlayoffWinner != nullptr,
-           "El playoff de Segunda debe producir un club ascendido a Primera B.");
+    expect(segundaChampion &&
+               segundaChampion->division == "primera b",
+           "El lider de la tabla unica de Segunda debe ascender.");
 
-    expect(segundaPlayoffWinner &&
-               segundaPlayoffWinner->budget ==
-                   segundaWinnerInitialBudget + 50000,
-           "El ganador del playoff de Segunda debe recibir $50000 por ascender a Primera B.");
+    expect(segundaChampion &&
+               segundaChampion->budget == 260000 + 50000,
+           "El campeon de Segunda debe recibir el bonus de ascenso.");
 }
 
 void testTerceraATerceraBTransitionConsistency() {
-    auto populateWorld = [](Career& career) {
+    auto populateWorld = [](Career& career, int terceraACount = 16) {
         career.currentSeason = 12;
         career.currentWeek = 30;
         career.managerName = "Tercera A B Sync Manager";
@@ -1954,7 +4096,7 @@ void testTerceraATerceraBTransitionConsistency() {
                          520000 - i * 20000));
         }
 
-        for (int i = 0; i < 16; ++i) {
+        for (int i = 0; i < terceraACount; ++i) {
             int skill = 64;
 
             if (i == 12) skill = 30;
@@ -2038,7 +4180,7 @@ void testTerceraATerceraBTransitionConsistency() {
                 23 + i * 6);
         }
 
-        for (int i = 0; i < 16; ++i) {
+        for (int i = 0; i < terceraACount; ++i) {
             setStanding(
                 career.findTeamByName("Tercera A AB " + to_string(i + 1)),
                 90 - i * 4,
@@ -2097,6 +4239,280 @@ void testTerceraATerceraBTransitionConsistency() {
     SeasonTransitionSummary summaryB = endSeason(activeB);
     resetRandomSeed();
 
+    // FOOTBALLITO_TERCERA_B_WINNERS_TEST_1451H
+    // Comprobar que el ganador de cada cruce llegue a la promocion.
+    auto findSummaryLine = [&](const string& prefix) -> string {
+        for (const string& line : summaryB.lines) {
+            if (line.rfind(prefix, 0) == 0) {
+                return line;
+            }
+        }
+        return "";
+    };
+
+    auto crossWinner = [&](const string& label,
+                           const string& first,
+                           const string& second) -> string {
+        const string penaltyPrefix =
+            label + " definido por penales: ";
+
+        const string penaltyLine =
+            findSummaryLine(penaltyPrefix);
+
+        if (!penaltyLine.empty()) {
+            return penaltyLine.substr(penaltyPrefix.size());
+        }
+
+        const string globalPrefix =
+            label + " global: " + first + " ";
+
+        const string globalLine =
+            findSummaryLine(globalPrefix);
+
+        expect(!globalLine.empty(),
+               label + " debe registrar el marcador global.");
+
+        const string suffix = " " + second;
+
+        expect(
+            globalLine.size() > globalPrefix.size() + suffix.size() &&
+                globalLine.compare(
+                    globalLine.size() - suffix.size(),
+                    suffix.size(),
+                    suffix) == 0,
+            label + " debe registrar correctamente los dos equipos.");
+
+        const string score = globalLine.substr(
+            globalPrefix.size(),
+            globalLine.size() - globalPrefix.size() - suffix.size());
+
+        const size_t separator = score.find('-');
+
+        expect(separator != string::npos,
+               label + " necesita un marcador con guion.");
+
+        const int firstGoals = stoi(score.substr(0, separator));
+        const int secondGoals = stoi(score.substr(separator + 1));
+
+        expect(firstGoals != secondGoals,
+               label + " necesita desempate si el global esta igualado.");
+
+        return firstGoals > secondGoals ? first : second;
+    };
+
+    const string firstWinner = crossWinner(
+        "Cruce 1",
+        "Tercera B Sur AB 2",
+        "Tercera B Norte AB 3");
+
+    const string secondWinner = crossWinner(
+        "Cruce 2",
+        "Tercera B Norte AB 2",
+        "Tercera B Sur AB 3");
+
+    expect(
+        !findSummaryLine(
+            "Promocion Tercera A/B 1 ida: " +
+            firstWinner + " ").empty(),
+        "El ganador del Cruce 1 debe jugar la promocion.");
+
+    expect(
+        !findSummaryLine(
+            "Promocion Tercera A/B 2 ida: " +
+            secondWinner + " ").empty(),
+        "El ganador del Cruce 2 debe jugar la promocion.");
+
+    // Q14H.306EM: reconstruccion independiente del marcador global.
+    const auto parsePromotionLeg = [&](
+        const string& label,
+        const string& phase,
+        const string& home,
+        const string& away
+    ) -> pair<int, int> {
+        const string prefix =
+            label + " " + phase + ": " + home + " ";
+        const string suffix = " " + away;
+        const string line = findSummaryLine(prefix);
+
+        expect(!line.empty(),
+               "Falta " + phase + " de " + label);
+
+        expect(
+            line.size() > prefix.size() + suffix.size() &&
+            line.compare(
+                line.size() - suffix.size(),
+                suffix.size(), suffix
+            ) == 0,
+            "Los clubes del partido no coinciden: " + label
+        );
+
+        const string score = line.substr(
+            prefix.size(),
+            line.size() - prefix.size() - suffix.size()
+        );
+
+        const size_t separator = score.find('-');
+
+        expect(
+            separator != string::npos,
+            "Marcador no valido en " + label
+        );
+
+        const int homeGoals = stoi(score.substr(0, separator));
+        const int awayGoals = stoi(score.substr(separator + 1));
+
+        expect(
+            homeGoals >= 0 && awayGoals >= 0,
+            "Se encontraron goles negativos."
+        );
+
+        return {homeGoals, awayGoals};
+    };
+
+    const auto verifyPromotionResult = [&](
+        int number,
+        const string& bName,
+        const string& aName
+    ) {
+        const string label =
+            "Promocion Tercera A/B " + to_string(number);
+
+        const auto ida = parsePromotionLeg(
+            label, "ida", bName, aName
+        );
+
+        const auto vuelta = parsePromotionLeg(
+            label, "vuelta", aName, bName
+        );
+
+        const int bGoals = ida.first + vuelta.second;
+        const int aGoals = ida.second + vuelta.first;
+
+        const string expectedGlobal =
+            label + " global: " +
+            bName + " " +
+            to_string(bGoals) + "-" + to_string(aGoals) +
+            " " + aName;
+
+        expect(
+            findSummaryLine(label + " global: ") ==
+                expectedGlobal,
+            "El marcador global no coincide con ida y vuelta: " +
+                label
+        );
+
+        const string penaltyPrefix =
+            label + " definido por penales: ";
+
+        const string penaltyLine =
+            findSummaryLine(penaltyPrefix);
+
+        string expectedWinner;
+
+        if (bGoals > aGoals) {
+            expectedWinner = bName;
+        } else if (aGoals > bGoals) {
+            expectedWinner = aName;
+        } else {
+            expect(
+                !penaltyLine.empty(),
+                "Empate global sin definicion por penales: " +
+                    label
+            );
+
+            expectedWinner =
+                penaltyLine.substr(penaltyPrefix.size());
+
+            expect(
+                expectedWinner == bName ||
+                    expectedWinner == aName,
+                "El ganador por penales no participa en " +
+                    label
+            );
+        }
+
+        if (bGoals != aGoals) {
+            expect(
+                penaltyLine.empty(),
+                "Se registraron penales sin empate global."
+            );
+        }
+
+        const string selectedWinner = crossWinner(
+            label, bName, aName
+        );
+
+        expect(
+            selectedWinner == expectedWinner,
+            "El ganador no coincide con los resultados: " +
+                label
+        );
+
+        const Team* bTeam =
+            activeB.findTeamByName(bName);
+
+        const Team* aTeam =
+            activeB.findTeamByName(aName);
+
+        expect(
+            bTeam != nullptr && aTeam != nullptr,
+            "Falta un club despues de " + label
+        );
+
+        const bool bWon = expectedWinner == bName;
+
+        expect(
+            bTeam->division ==
+                (bWon ? "tercera division a" :
+                        "tercera division b"),
+            "Destino incorrecto del club de Tercera B: " +
+                bName
+        );
+
+        expect(
+            aTeam->division ==
+                (bWon ? "tercera division b" :
+                        "tercera division a"),
+            "Destino incorrecto del club de Tercera A: " +
+                aName
+        );
+
+        const bool bRecorded = std::find(
+            summaryB.promotedTeams.begin(),
+            summaryB.promotedTeams.end(),
+            bName
+        ) != summaryB.promotedTeams.end();
+
+        const bool aRecorded = std::find(
+            summaryB.relegatedTeams.begin(),
+            summaryB.relegatedTeams.end(),
+            aName
+        ) != summaryB.relegatedTeams.end();
+
+        expect(
+            bRecorded == bWon && aRecorded == bWon,
+            "El historial de movimientos no corresponde "
+            "al ganador de " + label
+        );
+
+        std::cout
+            << "[PROMOTION_A_B_WINNER]"
+            << " tie=" << number
+            << " b=" << bName
+            << " a=" << aName
+            << " aggregate=" << bGoals << "-" << aGoals
+            << " winner=" << expectedWinner
+            << " b_promoted=" << (bWon ? 1 : 0)
+            << '\n';
+    };
+
+    verifyPromotionResult(
+        1, firstWinner, "Tercera A AB 13"
+    );
+
+    verifyPromotionResult(
+        2, secondWinner, "Tercera A AB 14"
+    );
     Team* northChampion =
         activeB.findTeamByName("Tercera B Norte AB 1");
     Team* southChampion =
@@ -2242,6 +4658,70 @@ void testTerceraATerceraBTransitionConsistency() {
 
     expect(!summaryA.lines.empty(),
            "La transicion espejo de Tercera A debe seguir generando resumen.");
+
+    // FOOTBALLITO_TERCERA_A_14_TEST_1451F
+    // Mantiene el escenario historico de 16 y agrega el formato 2026 de 14.
+    auto verifyFourteenClubWorld = [&](const string& activeDivision) {
+        Career scenario;
+        populateWorld(scenario, 14);
+
+        scenario.setActiveDivision(activeDivision);
+
+        const string managerClub =
+            activeDivision == "tercera division a"
+                ? "Tercera A AB 1"
+                : "Tercera B Norte AB 1";
+
+        scenario.myTeam = scenario.findTeamByName(managerClub);
+
+        expect(scenario.myTeam != nullptr,
+               "La prueba de 14 clubes necesita un equipo usuario.");
+
+        if (activeDivision == "tercera division a") {
+            scenario.leagueTable.sortTable();
+        }
+
+        const int previousSeason = scenario.currentSeason;
+
+        setRandomSeed(20261008);
+        SeasonTransitionSummary result = endSeason(scenario);
+        resetRandomSeed();
+
+        expect(
+            scenario.getDivisionTeams("tercera division a").size() == 14,
+            "Tercera A debe conservar 14 clubes despues de la transicion.");
+
+        expect(
+            scenario.getDivisionTeams("tercera division b").size() == 28,
+            "Tercera B debe conservar 28 clubes despues de la transicion.");
+
+        Team* thirteenth =
+            scenario.findTeamByName("Tercera A AB 13");
+        Team* fourteenth =
+            scenario.findTeamByName("Tercera A AB 14");
+
+        expect(
+            thirteenth &&
+                thirteenth->division == "tercera division b" &&
+                fourteenth &&
+                fourteenth->division == "tercera division b",
+            "Los puestos 13 y 14 deben descender directamente.");
+
+        for (size_t i = 0; i < result.relegatedTeams.size(); ++i) {
+            for (size_t j = i + 1; j < result.relegatedTeams.size(); ++j) {
+                expect(
+                    result.relegatedTeams[i] != result.relegatedTeams[j],
+                    "Un club no puede figurar dos veces entre los descendidos.");
+            }
+        }
+
+        expect(
+            scenario.currentSeason == previousSeason + 1,
+            "La transicion de 14 clubes debe avanzar una temporada.");
+    };
+
+    verifyFourteenClubWorld("tercera division a");
+    verifyFourteenClubWorld("tercera division b");
 }
 void testSegundaUsesTerceraAChampionAndPlayoffWinner() {
     Career career;
@@ -2386,30 +4866,38 @@ void testSegundaUsesTerceraAChampionAndPlayoffWinner() {
             });
     };
 
-    auto expectTwoLegSegundaTie = [&](const string& label) {
+    // FOOTBALLITO_TERCERA_A_PLAYOFF_TEST_1450
+    // Tercera A: semifinales ida/vuelta y final a partido unico.
+    // Segunda Profesional: sin repechaje ni playoff propio.
+    auto expectTwoLegTerceraATie = [&](const string& label) {
         expect(hasSummaryPrefix(label + " ida: "),
-               label + " debe registrar partido de ida.");
+               label + " de Tercera A debe registrar la ida.");
+
         expect(hasSummaryPrefix(label + " vuelta: "),
-               label + " debe registrar partido de vuelta.");
+               label + " de Tercera A debe registrar la vuelta.");
+
         expect(hasSummaryPrefix(label + " global: "),
-               label + " debe registrar marcador global.");
+               label + " de Tercera A debe registrar el global.");
     };
 
-    expect(hasSummaryPrefix("Repechaje 4°: "),
-           "El repechaje 4° vs 4° debe seguir jugandose a partido unico.");
+    expectTwoLegTerceraATie("Semifinal 1");
+    expectTwoLegTerceraATie("Semifinal 2");
 
-    expect(!hasSummaryPrefix("Repechaje 4° ida: ") &&
-               !hasSummaryPrefix("Repechaje 4° vuelta: ") &&
-               !hasSummaryPrefix("Repechaje 4° global: "),
-           "El repechaje 4° vs 4° no debe transformarse en llave ida/vuelta.");
+    expect(
+        !hasSummaryPrefix("Repechaje 4") &&
+        !hasSummaryPrefix("Cuartos 1") &&
+        !hasSummaryPrefix("Cuartos 2") &&
+        !hasSummaryPrefix("Cuartos 3") &&
+        !hasSummaryPrefix("Final playoff ida: ") &&
+        !hasSummaryPrefix("Final playoff vuelta: ") &&
+        !hasSummaryPrefix("Final playoff global: "),
+        "Segunda Profesional no debe disputar su antiguo playoff.");
 
-    expectTwoLegSegundaTie("Cuartos 1");
-    expectTwoLegSegundaTie("Cuartos 2");
-    expectTwoLegSegundaTie("Cuartos 3");
-    expectTwoLegSegundaTie("Semifinal 1");
-    expectTwoLegSegundaTie("Semifinal 2");
-    expectTwoLegSegundaTie("Final playoff");
-
+    expect(
+        !hasSummaryPrefix("Final playoff Tercera A ida: ") &&
+        !hasSummaryPrefix("Final playoff Tercera A vuelta: ") &&
+        !hasSummaryPrefix("Final playoff Tercera A global: "),
+        "La final de Tercera A debe ser a partido unico.");
     const string playoffPrefix = "Ganador playoff Tercera A: ";
     string playoffWinnerName;
 
@@ -2483,6 +4971,207 @@ void testSegundaUsesTerceraAChampionAndPlayoffWinner() {
     expect(career.currentSeason == startingSeason + 1,
            "La transicion Segunda/Tercera A debe avanzar una temporada.");
 }
+// FOOTBALLITO_2026_SCHEDULES_1284
+void testFootballito2026LeagueSchedules() {
+    auto verify = [](const std::string& divisionId,
+                     bool grouped,
+                     int expectedRounds,
+                     int matchesPerRound,
+                     int expectedGames,
+                     int expectedByes) {
+        Career career;
+
+        for (int i = 0; i < 14; ++i) {
+            career.allTeams.push_back(makeTeam(
+                "Fixture 2026 Club " + std::to_string(i + 1),
+                divisionId,
+                60, 3, 3,
+                "Balanced",
+                "Equilibrado",
+                100000));
+        }
+
+        career.setActiveDivision(divisionId);
+
+        expect(career.getActiveTeamCount() == 14,
+               "La liga 2026 debe contener 14 clubes.");
+        expect(
+            static_cast<int>(career.schedule.size()) == expectedRounds,
+            "Cantidad incorrecta de jornadas para " + divisionId);
+
+        std::vector<int> games(14, 0);
+        std::vector<int> homeGames(14, 0);
+        std::vector<int> awayGames(14, 0);
+        std::vector<int> byes(14, 0);
+        std::vector<std::vector<int>> directed(
+            14, std::vector<int>(14, 0));
+
+        int totalMatches = 0;
+
+        for (const auto& round : career.schedule) {
+            expect(
+                static_cast<int>(round.size()) == matchesPerRound,
+                "Cantidad incorrecta de partidos por jornada.");
+
+            std::vector<int> playedThisRound(14, 0);
+
+            for (const auto& fixture : round) {
+                const int home = fixture.first;
+                const int away = fixture.second;
+
+                expect(
+                    home >= 0 && home < 14 &&
+                    away >= 0 && away < 14 && home != away,
+                    "El calendario contiene un partido invalido.");
+
+                expect(!grouped || home / 7 == away / 7,
+                       "Segunda contiene un partido entre grupos.");
+
+                ++playedThisRound[home];
+                ++playedThisRound[away];
+
+                expect(
+                    playedThisRound[home] == 1 &&
+                    playedThisRound[away] == 1,
+                    "Un club juega dos veces en una jornada.");
+
+                ++games[home];
+                ++games[away];
+                ++homeGames[home];
+                ++awayGames[away];
+                ++directed[home][away];
+                ++totalMatches;
+            }
+
+            for (int i = 0; i < 14; ++i) {
+                if (playedThisRound[i] == 0) {
+                    ++byes[i];
+                }
+            }
+        }
+
+        const int expectedTotal = grouped ? 84 : 182;
+        const int expectedHome = grouped ? 6 : 13;
+
+        expect(totalMatches == expectedTotal,
+               "La liga tiene un total incorrecto de partidos.");
+
+        for (int i = 0; i < 14; ++i) {
+            expect(games[i] == expectedGames,
+                   "Un club tiene partidos faltantes o extra.");
+            expect(homeGames[i] == expectedHome,
+                   "Cantidad incorrecta de partidos como local.");
+            expect(awayGames[i] == expectedHome,
+                   "Cantidad incorrecta de partidos como visita.");
+            expect(byes[i] == expectedByes,
+                   "Cantidad incorrecta de descansos.");
+
+            for (int j = 0; j < 14; ++j) {
+                const bool mustPlay =
+                    i != j && (!grouped || i / 7 == j / 7);
+
+                expect(
+                    directed[i][j] == (mustPlay ? 1 : 0),
+                    "Falta o sobra un partido de ida y vuelta.");
+            }
+        }
+    };
+
+    // FOOTBALLITO_SEGUNDA_FIXTURE_1446
+    verify("segunda division", false, 26, 7, 26, 0);
+    verify("tercera division a", false, 26, 7, 26, 0);
+}
+
+// FOOTBALLITO_LEGACY_LOAD_1289
+void testFootballitoLegacyCareerLoad2026() {
+    const char* selected =
+        std::getenv("FOOTBALLITO_LEGACY_CAREERS_1289");
+
+    if (selected == nullptr || selected[0] == '\0') {
+        return;
+    }
+
+    const std::string requested(selected);
+    std::size_t cursor = 0;
+    int verified = 0;
+
+    while (cursor < requested.size()) {
+        const std::size_t end = requested.find(';', cursor);
+        const std::string filename = requested.substr(
+            cursor,
+            end == std::string::npos
+                ? std::string::npos
+                : end - cursor
+        );
+
+        expect(
+            !filename.empty() &&
+            filename.find_first_of("/\\:") == std::string::npos &&
+            filename.size() >= 5 &&
+            filename.substr(filename.size() - 4) == ".txt",
+            "Nombre de archivo de carrera invalido."
+        );
+
+        Career career;
+        career.saveFile = "saves/" + filename;
+
+        career.initializeLeague(true);
+
+        expect(
+            career.loadCareer(),
+            "No se pudo cargar la carrera antigua: " + filename
+        );
+
+        expect(
+            !career.allTeams.empty(),
+            "La carrera antigua no recupero sus equipos."
+        );
+
+        expect(
+            career.currentSeason >= 1,
+            "La carrera antigua tiene una temporada invalida."
+        );
+
+        expect(
+            !career.activeDivision.empty(),
+            "La carrera antigua no recupero su division."
+        );
+
+        expect(
+            career.getActiveTeamCount() >= 2,
+            "La carrera antigua no reconstruyo la liga activa."
+        );
+
+        expect(
+            career.myTeam != nullptr,
+            "La carrera antigua no recupero el club controlado."
+        );
+
+        std::cout
+            << "[LEGACY_LOAD] " << filename
+            << " | season=" << career.currentSeason
+            << " | week=" << career.currentWeek
+            << " | division=" << career.activeDivision
+            << " | teams=" << career.allTeams.size()
+            << " | active=" << career.getActiveTeamCount()
+            << " | controlled=" << career.myTeam->name
+            << '\n';
+
+        ++verified;
+
+        if (end == std::string::npos) {
+            break;
+        }
+
+        cursor = end + 1;
+    }
+
+    expect(
+        verified == 2,
+        "Se deben verificar exactamente dos carreras antiguas."
+    );
+}
+
 void testSegundaTerceraARelegationConsistency() {
     auto populateCareer = [](Career& career) {
         career.currentSeason = 12;
@@ -2680,9 +5369,10 @@ void testSegundaTerceraARelegationConsistency() {
             "Segunda Relegation Sync 14") !=
             expectedRelegated.end();
 
+    // FOOTBALLITO_SEGUNDA_RELEGATION_TEST_1448
     expect(
-        !onlyInitialBottomTwo,
-        "La regresion debe distinguir el Grupo Descenso de tomar simplemente los dos ultimos iniciales.");
+        onlyInitialBottomTwo,
+        "La liga unica de Segunda debe descender a los dos ultimos de la tabla.");
 
     expect(
         summarySegunda.relegatedTeams.size() == 2,
@@ -2956,38 +5646,37 @@ void testPrimeraBActiveCareerPromotesChampionAndLiguillaWinner() {
     expect(pbBottom && pbBottom->division == "segunda division",
            "El ultimo de Primera B debe descender a Segunda.");
 
-    const vector<pair<string, long long>> segundaCandidates = {
-        {"Segunda Lider Active", 300000},
-        {"Segunda Medio A Active", 280000},
-        {"Segunda Medio B Active", 260000},
-        {"Segunda Fondo Active", 240000},
+    // FOOTBALLITO_SEGUNDA_TESTS_1443
+    const vector<string> segundaCandidates = {
+        "Segunda Lider Active",
+        "Segunda Medio A Active",
+        "Segunda Medio B Active",
+        "Segunda Fondo Active"
     };
 
     int promotedFromSegunda = 0;
-    Team* segundaPlayoffWinner = nullptr;
-    long long segundaWinnerInitialBudget = -1;
 
-    for (const auto& entry : segundaCandidates) {
-        Team* team = career.findTeamByName(entry.first);
+    for (const string& name : segundaCandidates) {
+        Team* team = career.findTeamByName(name);
 
         if (team && team->division == "primera b") {
             promotedFromSegunda++;
-            segundaPlayoffWinner = team;
-            segundaWinnerInitialBudget = entry.second;
         }
     }
 
+    Team* segundaChampion =
+        career.findTeamByName("Segunda Lider Active");
+
     expect(promotedFromSegunda == 1,
-           "Primera B debe recibir exactamente un ascendido desde Segunda.");
+           "Primera B debe recibir exactamente un ascendido de Segunda.");
 
-    expect(segundaPlayoffWinner != nullptr,
-           "El ganador real del playoff de Segunda debe ocupar la plaza liberada en Primera B.");
+    expect(segundaChampion &&
+               segundaChampion->division == "primera b",
+           "El lider de Segunda debe ocupar la plaza en Primera B.");
 
-    expect(segundaPlayoffWinner &&
-               segundaPlayoffWinner->budget ==
-                   segundaWinnerInitialBudget + 50000,
-           "El ascendido real desde Segunda debe recibir el bonus de $50000.");
-
+    expect(segundaChampion &&
+               segundaChampion->budget == 300000 + 50000,
+           "El campeon de Segunda debe recibir su bonus economico.");
     expect(career.myTeam == champion,
            "El club usuario debe seguir enlazado al mismo equipo despues del ascenso.");
 
@@ -3158,6 +5847,7 @@ void testPrimeraAndPrimeraBFullPromotionRelegationSync() {
     Team* pbBottom = career.findTeamByName("PB Fondo Full");
     expect(pbBottom && pbBottom->division == "segunda division",
            "El ultimo de Primera B debe descender a Segunda aunque la division activa sea Primera.");
+    // FOOTBALLITO_SEGUNDA_TESTS_1443
     const vector<pair<string, long long>> segundaCandidates = {
         {"Segunda Lider Full", 300000},
         {"Segunda Medio A Full", 270000},
@@ -3166,19 +5856,32 @@ void testPrimeraAndPrimeraBFullPromotionRelegationSync() {
     };
 
     int promotedFromSegunda = 0;
+
     for (const auto& candidate : segundaCandidates) {
         Team* team = career.findTeamByName(candidate.first);
+
         expect(team != nullptr,
-               "La prueba completa debe conservar todos los equipos de Segunda.");
+               "La prueba debe conservar los clubes de Segunda.");
+
         if (team && team->division == "primera b") {
             promotedFromSegunda++;
-            expect(team->budget == candidate.second + 50000,
-                   "El campeon real de Segunda debe recibir el bonus economico al ascender a Primera B.");
+
+            expect(
+                team->budget == candidate.second + 50000,
+                "El ascendido de Segunda debe recibir su bonus."
+            );
         }
     }
 
+    Team* segundaChampion =
+        career.findTeamByName("Segunda Lider Full");
+
     expect(promotedFromSegunda == 1,
-           "Primera B debe recibir exactamente al campeon real del playoff de Segunda aunque la division activa sea Primera.");
+           "Primera B debe recibir un ascendido desde Segunda.");
+
+    expect(segundaChampion &&
+               segundaChampion->division == "primera b",
+           "Debe ascender el lider de la tabla general de Segunda.");
 expect(career.getDivisionTeams("primera division").size() == 4,
            "Primera Division debe conservar su cantidad de clubes tras dos ascensos y dos descensos.");
     expect(career.getDivisionTeams("primera b").size() == 10,
@@ -3421,12 +6124,80 @@ void testSeasonTransitionResolvesCarryoverPromises() {
            "La transicion debe explicar como se resolvio la promesa arrastrada.");
 }
 
+void testWorldLegacyReportStatistics1454N8() {
+    // FOOTBALLITO_WORLD_LEGACY_TEST_1454N8
+    const std::vector<std::string> report = {
+        "Clima: Despejado | xG 4.34 - 5.36",
+        "Estadisticas: Tiros 12-14, Tiros al arco 6-7, Posesion 48%-52%, Corners 12-15"
+    };
+
+    const auto parsed =
+        footballito_world_legacy_report_1454n8::parse(
+            report, 12, 14
+        );
+
+    expect(
+        parsed.hasShotsOnTarget &&
+        parsed.homeShotsOnTarget == 6 &&
+        parsed.awayShotsOnTarget == 7,
+        "Debe recuperar correctamente los tiros al arco historicos."
+    );
+
+    expect(
+        parsed.hasXg &&
+        parsed.homeXgLabel == "4.34" &&
+        parsed.awayXgLabel == "5.36" &&
+        parsed.homeXgTenths == 43 &&
+        parsed.awayXgTenths == 54,
+        "Debe recuperar el xG sin perder los decimales originales."
+    );
+
+    const auto invalid =
+        footballito_world_legacy_report_1454n8::parse(
+            {
+                "Estadisticas: Tiros 12-14, Tiros al arco 30-7",
+                "Clima: Despejado | xG 4.34 - 5.36"
+            },
+            12, 14
+        );
+
+    expect(
+        !invalid.hasShotsOnTarget && invalid.hasXg,
+        "Debe rechazar tiros imposibles sin perder otros datos validos."
+    );
+
+    const auto missing =
+        footballito_world_legacy_report_1454n8::parse(
+            {"Informe sin estadisticas"}, 12, 14
+        );
+
+    expect(
+        !missing.hasShotsOnTarget && !missing.hasXg,
+        "No debe inventar estadisticas ausentes."
+    );
+
+    const auto ambiguous =
+        footballito_world_legacy_report_1454n8::parse(
+            {
+                "Clima: Despejado | xG 4.34 - 5.36",
+                "Clima: Despejado | xG 3.10 - 2.40"
+            },
+            12, 14
+        );
+
+    expect(
+        !ambiguous.hasXg,
+        "No debe elegir arbitrariamente entre valores contradictorios."
+    );
+}
+
 void testSaveLoadRoundTripPreservesCareerState() {
     const string savePath = processScopedTestPath("saves/test_roundtrip_save.txt");
 
     Career original;
     original.currentSeason = 8;
     original.currentWeek = 5;
+    original.currentDay = 4;
     original.managerName = "Arquitecto|Senior";
     original.managerReputation = 77;
     original.boardConfidence = 66;
@@ -3548,6 +6319,8 @@ void testSaveLoadRoundTripPreservesCareerState() {
     original.myTeam->players[0].discipline = 81;
     original.myTeam->players[0].injuryProneness = 22;
     original.myTeam->players[0].adaptation = 77;
+    original.myTeam->players[0].lastRenewedSeason =
+        original.currentSeason;
     original.myTeam->headCoachName = "DT Persistente";
     original.myTeam->headCoachStyle = "Presion";
     original.myTeam->headCoachTenureWeeks = 28;
@@ -3566,11 +6339,138 @@ void testSaveLoadRoundTripPreservesCareerState() {
            "El fixture debe sembrar tenure y staff nominal antes del guardado.");
     original.saveFile = savePath;
 
+    // FOOTBALLITO_WORLD_PERSISTENCE_TEST_1454N5
+    // Tres formatos de historial: nuevo, detallado antiguo y basico.
+    WorldMatchRecord worldAdvanced1454N5{};
+    worldAdvanced1454N5.season = 2026;
+    worldAdvanced1454N5.week = 8;
+    worldAdvanced1454N5.round = 8;
+    worldAdvanced1454N5.playedDate = "23/10/2026";
+    worldAdvanced1454N5.divisionId = "primera division";
+    worldAdvanced1454N5.competition = "Liga";
+    worldAdvanced1454N5.homeTeam = "Local Prueba 1454N5";
+    worldAdvanced1454N5.awayTeam = "Visitante Prueba 1454N5";
+    worldAdvanced1454N5.homeGoals = 2;
+    worldAdvanced1454N5.awayGoals = 1;
+    worldAdvanced1454N5.hasDetailedReport = true;
+    worldAdvanced1454N5.homeShots = 13;
+    worldAdvanced1454N5.awayShots = 8;
+    worldAdvanced1454N5.homePossession = 56;
+    worldAdvanced1454N5.awayPossession = 44;
+    worldAdvanced1454N5.homeCorners = 5;
+    worldAdvanced1454N5.awayCorners = 2;
+    worldAdvanced1454N5.homeSubstitutions = 3;
+    worldAdvanced1454N5.awaySubstitutions = 4;
+    worldAdvanced1454N5.playerOfMatch = "Figura Prueba";
+    worldAdvanced1454N5.weather = "Soleado";
+    worldAdvanced1454N5.events = {
+        "12' Remate del local",
+        "76' Gol del visitante"
+    };
+    worldAdvanced1454N5.reportLines = {
+        "Informe de persistencia",
+        "Detalle | con separador ^ de prueba"
+    };
+    worldAdvanced1454N5.hasAdvancedStatistics = true;
+    worldAdvanced1454N5.homeShotsOnTarget = 7;
+    worldAdvanced1454N5.awayShotsOnTarget = 3;
+    worldAdvanced1454N5.homeExpectedGoalsTenths = 23;
+    worldAdvanced1454N5.awayExpectedGoalsTenths = 9;
+
+    original.worldMatchHistory.push_back(worldAdvanced1454N5);
+
+    WorldMatchRecord worldLegacy1454N5 = worldAdvanced1454N5;
+    worldLegacy1454N5.homeTeam = "Detallado Antiguo 1454N5";
+    worldLegacy1454N5.hasAdvancedStatistics = false;
+    original.worldMatchHistory.push_back(worldLegacy1454N5);
+
+    WorldMatchRecord worldBasic1454N5{};
+    worldBasic1454N5.season = 2026;
+    worldBasic1454N5.week = 7;
+    worldBasic1454N5.round = 7;
+    worldBasic1454N5.homeTeam = "Basico Antiguo 1454N5";
+    worldBasic1454N5.awayTeam = "Rival Basico 1454N5";
+    worldBasic1454N5.homeGoals = 1;
+    worldBasic1454N5.awayGoals = 0;
+    worldBasic1454N5.hasDetailedReport = false;
+    original.worldMatchHistory.push_back(worldBasic1454N5);
+
     expect(original.saveCareer(), "El guardado roundtrip debe completarse.");
 
     Career loaded;
     loaded.saveFile = savePath;
     expect(loaded.loadCareer(), "La carga roundtrip debe completarse.");
+    // FOOTBALLITO_WORLD_VERIFY_1454N5
+    expect(
+        loaded.worldMatchHistory.size() ==
+            original.worldMatchHistory.size(),
+        "El historial global debe conservar su cantidad de partidos."
+    );
+
+    expect(
+        loaded.worldMatchHistory.size() >= 3,
+        "La prueba debe recuperar los tres registros historicos."
+    );
+
+    const size_t worldCount1454N5 =
+        loaded.worldMatchHistory.size();
+
+    const WorldMatchRecord& advancedLoaded1454N5 =
+        loaded.worldMatchHistory[worldCount1454N5 - 3];
+
+    expect(
+        advancedLoaded1454N5.homeTeam ==
+            "Local Prueba 1454N5" &&
+        advancedLoaded1454N5.homeGoals == 2 &&
+        advancedLoaded1454N5.awayGoals == 1,
+        "El resultado avanzado debe conservarse."
+    );
+
+    expect(
+        advancedLoaded1454N5.hasDetailedReport &&
+        advancedLoaded1454N5.hasAdvancedStatistics &&
+        advancedLoaded1454N5.homeShotsOnTarget == 7 &&
+        advancedLoaded1454N5.awayShotsOnTarget == 3 &&
+        advancedLoaded1454N5.homeExpectedGoalsTenths == 23 &&
+        advancedLoaded1454N5.awayExpectedGoalsTenths == 9,
+        "Los tiros al arco y xG deben sobrevivir al guardado y carga."
+    );
+
+    expect(
+        advancedLoaded1454N5.events.size() == 2 &&
+        advancedLoaded1454N5.reportLines.size() == 2 &&
+        advancedLoaded1454N5.reportLines[1] ==
+            "Detalle | con separador ^ de prueba",
+        "El informe avanzado no debe perder sus textos."
+    );
+
+    const WorldMatchRecord& legacyLoaded1454N5 =
+        loaded.worldMatchHistory[worldCount1454N5 - 2];
+
+    expect(
+        legacyLoaded1454N5.homeTeam ==
+            "Detallado Antiguo 1454N5" &&
+        legacyLoaded1454N5.hasDetailedReport &&
+        !legacyLoaded1454N5.hasAdvancedStatistics &&
+        legacyLoaded1454N5.homeShots == 13 &&
+        legacyLoaded1454N5.homeShotsOnTarget == 0 &&
+        legacyLoaded1454N5.homeExpectedGoalsTenths == 0,
+        "El historial detallado antiguo debe continuar siendo compatible."
+    );
+
+    const WorldMatchRecord& basicLoaded1454N5 =
+        loaded.worldMatchHistory[worldCount1454N5 - 1];
+
+    expect(
+        basicLoaded1454N5.homeTeam == "Basico Antiguo 1454N5" &&
+        basicLoaded1454N5.homeGoals == 1 &&
+        !basicLoaded1454N5.hasDetailedReport &&
+        !basicLoaded1454N5.hasAdvancedStatistics,
+        "El historial basico antiguo debe continuar siendo compatible."
+    );
+
+    expect(loaded.currentDay == original.currentDay,
+           "La carga debe conservar el dia de la semana.");
     expect(loaded.managerName == original.managerName, "La carga debe preservar el nombre del manager.");
     expect(loaded.managerReputation == original.managerReputation, "La carga debe preservar la reputacion del manager.");
     expect(loaded.boardConfidence == original.boardConfidence, "La carga debe preservar confianza de directiva.");
@@ -3616,6 +6516,62 @@ void testSaveLoadRoundTripPreservesCareerState() {
                loaded.myTeam->players[0].injuryProneness == 22 &&
                loaded.myTeam->players[0].adaptation == 77,
            "La carga debe preservar atributos avanzados del jugador.");
+    expect(
+        loaded.myTeam->players[0].lastRenewedSeason ==
+            original.currentSeason,
+        "Guardar y cargar debe conservar la temporada de renovacion."
+    );
+
+    const std::string renewedPlayerName =
+        loaded.myTeam->players[0].name;
+
+    const long long budgetBeforeRetry =
+        loaded.myTeam->budget;
+
+    const long long wageBeforeRetry =
+        loaded.myTeam->players[0].wage;
+
+    const int weeksBeforeRetry =
+        loaded.myTeam->players[0].contractWeeks;
+
+    const long long clauseBeforeRetry =
+        loaded.myTeam->players[0].releaseClause;
+
+    const size_t promisesBeforeRetry =
+        loaded.activePromises.size();
+
+    const ServiceResult retry =
+        renewPlayerContractService(
+            loaded,
+            renewedPlayerName,
+            NegotiationProfile::Balanced,
+            NegotiationPromise::Starter
+        );
+
+    expect(
+        !retry.ok &&
+            joinLines(retry.messages).find("ya ha renovado") !=
+                std::string::npos,
+        "La renovacion repetida debe rechazarse tras cargar."
+    );
+
+    expect(
+        loaded.myTeam->budget == budgetBeforeRetry &&
+        loaded.myTeam->players[0].wage == wageBeforeRetry &&
+        loaded.myTeam->players[0].contractWeeks == weeksBeforeRetry &&
+        loaded.myTeam->players[0].releaseClause == clauseBeforeRetry &&
+        loaded.activePromises.size() == promisesBeforeRetry,
+        "Un intento de renovacion bloqueado no debe alterar "
+        "contratos, presupuesto ni promesas."
+    );
+
+    expect(
+        loaded.myTeam->players[0].lastRenewedSeason !=
+            loaded.currentSeason + 1,
+        "El registro de renovacion no debe bloquear "
+        "automaticamente la temporada siguiente."
+    );
+
     expect(loaded.myTeam->headCoachName == "DT Persistente" &&
                loaded.myTeam->transferPolicy == "Cantera y valor futuro" &&
                loaded.myTeam->scoutingRegions.size() == 3 &&
@@ -3839,6 +6795,179 @@ void testSaveLoadRoundTripPreservesCareerState() {
         std::remove(objectiveSavePath.c_str());
     }
     std::remove(savePath.c_str());
+}
+
+void testLegacyRenewalSeasonFieldCompatibility() {
+    Career original;
+    original.currentSeason = 11;
+    original.currentWeek = 3;
+
+    original.allTeams.push_back(
+        makeTeam(
+            "Legacy Renewal FC",
+            "primera division",
+            70, 3, 3,
+            "Balanced",
+            "Equilibrado",
+            700000
+        )
+    );
+
+    original.allTeams.push_back(
+        makeTeam(
+            "Legacy Rival FC",
+            "primera division",
+            68, 3, 3,
+            "Balanced",
+            "Equilibrado",
+            650000
+        )
+    );
+
+    original.setActiveDivision("primera division");
+
+    original.myTeam =
+        original.findTeamByName("Legacy Renewal FC");
+
+    expect(
+        original.myTeam != nullptr &&
+            !original.myTeam->players.empty(),
+        "La prueba legacy necesita un jugador."
+    );
+
+    Player& originalPlayer =
+        original.myTeam->players.front();
+
+    originalPlayer.wage = 14250;
+    originalPlayer.contractWeeks = 121;
+    originalPlayer.socialGroup = "Lideres";
+    originalPlayer.lastRenewedSeason =
+        original.currentSeason;
+
+    const std::string expectedName =
+        originalPlayer.name;
+
+    std::ostringstream serialized;
+
+    expect(
+        save_serialization::serializeCareer(
+            serialized,
+            original
+        ),
+        "Debe generarse una partida moderna de prueba."
+    );
+
+    // Simular el formato anterior eliminando solamente
+    // el ultimo campo de cada registro PLAYER.
+    std::istringstream modernInput(serialized.str());
+    std::ostringstream legacyOutput;
+
+    std::string line;
+    int strippedPlayers = 0;
+
+    while (std::getline(modernInput, line)) {
+        if (line.rfind("PLAYER ", 0) == 0) {
+            const bool hadCarriageReturn =
+                !line.empty() && line.back() == '\r';
+
+            if (hadCarriageReturn) {
+                line.pop_back();
+            }
+
+            const size_t lastSeparator =
+                line.rfind('|');
+
+            expect(
+                lastSeparator != std::string::npos,
+                "El registro PLAYER debe tener "
+                "el campo de renovacion."
+            );
+
+            const std::string removedField =
+                line.substr(lastSeparator + 1);
+
+            expect(
+                removedField == "-1" ||
+                    removedField ==
+                        std::to_string(original.currentSeason),
+                "Solo se debe eliminar el campo "
+                "lastRenewedSeason."
+            );
+
+            line.erase(lastSeparator);
+            ++strippedPlayers;
+
+            if (hadCarriageReturn) {
+                line.push_back('\r');
+            }
+        }
+
+        legacyOutput << line << '\n';
+    }
+
+    expect(
+        strippedPlayers >= 2,
+        "La prueba debe transformar registros "
+        "de jugadores de ambos clubes."
+    );
+
+    // La integridad sigue siendo valida: no se
+    // agregan ni eliminan equipos o jugadores.
+    std::istringstream legacyInput(
+        legacyOutput.str()
+    );
+
+    Career loaded;
+
+    expect(
+        save_serialization::deserializeCareer(
+            legacyInput,
+            loaded
+        ),
+        "Una partida anterior sin "
+        "lastRenewedSeason debe cargar correctamente."
+    );
+
+    Team* loadedTeam =
+        loaded.findTeamByName("Legacy Renewal FC");
+
+    expect(
+        loadedTeam != nullptr &&
+            !loadedTeam->players.empty(),
+        "La partida antigua debe conservar "
+        "el equipo y sus jugadores."
+    );
+
+    const Player& loadedPlayer =
+        loadedTeam->players.front();
+
+    expect(
+        loadedPlayer.name == expectedName &&
+            loadedPlayer.wage == 14250 &&
+            loadedPlayer.contractWeeks == 121 &&
+            loadedPlayer.socialGroup == "Lideres",
+        "La compatibilidad debe conservar "
+        "los datos anteriores del jugador."
+    );
+
+    expect(
+        loadedPlayer.lastRenewedSeason == -1,
+        "Un guardado antiguo debe inicializar "
+        "lastRenewedSeason en -1."
+    );
+
+    expect(
+        loadedPlayer.lastRenewedSeason !=
+            loaded.currentSeason,
+        "Un jugador de una partida antigua "
+        "no debe quedar bloqueado por error."
+    );
+
+    expect(
+        loaded.currentSeason == original.currentSeason,
+        "La compatibilidad debe conservar "
+        "la temporada de la carrera."
+    );
 }
 
 void testSaveSchemaAndIntegrityRejectCorruptPayload() {
@@ -4207,6 +7336,3294 @@ void testScoutingAssignmentShowsInReport() {
            "El informe de scouting debe mostrar las asignaciones activas.");
 }
 
+void testInteractiveRenewalNegotiationOutcomes() {
+    Team team = makeTeam(
+        "Club Negociacion",
+        "primera division",
+        70, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        9000000
+    );
+
+    expect(!team.players.empty(),
+           "Se necesita un jugador para probar las renovaciones.");
+
+    Player& player = team.players.front();
+    player.name = "Jugador Negociacion";
+    player.age = 26;
+    player.wage = 25000;
+    player.value = 500000;
+    player.contractWeeks = 52;
+    player.happiness = 80;
+    player.wantsToLeave = false;
+    player.promisedRole.clear();
+
+    const NegotiationPromise promise =
+        NegotiationPromise::Starter;
+
+    const int currentWeek = 1;
+
+    const RenewalNegotiationSession session =
+        beginRenewalNegotiation(
+            team, player, promise, currentWeek
+        );
+
+    expect(session.playerName == player.name &&
+               session.clubName == team.name,
+           "La sesion debe identificar al jugador y su club.");
+
+    expect(session.round == 0 && session.maxRounds == 4,
+           "La negociacion debe comenzar con cuatro rondas.");
+
+    expect(session.requestedTerms.wage >= player.wage &&
+               session.requestedTerms.contractWeeks >= 52,
+           "El representante debe generar exigencias contractuales validas.");
+
+    const long long originalWage = player.wage;
+    const int originalWeeks = player.contractWeeks;
+    const long long originalBudget = team.budget;
+
+    const ContractOffer requested = session.requestedTerms;
+
+    const RenewalNegotiationResponse accepted =
+        evaluateRenewalNegotiationOffer(
+            team, player, session, requested,
+            promise, currentWeek
+        );
+
+    expect(accepted.decision ==
+               RenewalNegotiationDecision::Accepted,
+           "Una oferta que cumple todas las exigencias debe aceptarse.");
+
+    expect(accepted.agreementScore >= 91,
+           "Una oferta completa debe alcanzar el umbral de acuerdo.");
+
+    ContractOffer negotiable = requested;
+    negotiable.wage =
+        max(1LL, requested.wage * 75 / 100);
+
+    const RenewalNegotiationResponse counter =
+        evaluateRenewalNegotiationOffer(
+            team, player, session, negotiable,
+            promise, currentWeek
+        );
+
+    expect(counter.decision ==
+               RenewalNegotiationDecision::CounterOffer,
+           "Una oferta salarial inferior pero razonable debe recibir contraoferta.");
+
+    expect(counter.counterOffer.wage > negotiable.wage &&
+               counter.counterOffer.wage <= requested.wage,
+           "La contraoferta debe acercar el salario a lo solicitado.");
+
+    ContractOffer inadequate = requested;
+    inadequate.wage = max(1LL, requested.wage / 10);
+    inadequate.contractWeeks = 26;
+    inadequate.signingBonus = 0;
+    inadequate.agentFee = 0;
+    inadequate.loyaltyBonus = 0;
+    inadequate.appearanceBonus = 0;
+    inadequate.releaseClause = requested.releaseClause * 4;
+
+    const RenewalNegotiationResponse rejected =
+        evaluateRenewalNegotiationOffer(
+            team, player, session, inadequate,
+            promise, currentWeek
+        );
+
+    expect(rejected.decision ==
+               RenewalNegotiationDecision::Rejected,
+           "Una oferta muy inferior debe ser rechazada.");
+
+    RenewalNegotiationSession finalRound = session;
+    finalRound.round = finalRound.maxRounds - 1;
+
+    const RenewalNegotiationResponse expired =
+        evaluateRenewalNegotiationOffer(
+            team, player, finalRound, negotiable,
+            promise, currentWeek
+        );
+
+    expect(expired.decision ==
+               RenewalNegotiationDecision::Rejected,
+           "La ultima ronda insuficiente debe cerrar la negociacion.");
+
+    ContractOffer invalid = requested;
+    invalid.wage = 0;
+
+    const RenewalNegotiationResponse invalidResponse =
+        evaluateRenewalNegotiationOffer(
+            team, player, session, invalid,
+            promise, currentWeek
+        );
+
+    expect(invalidResponse.decision ==
+               RenewalNegotiationDecision::Rejected,
+           "Una oferta con salario invalido no debe aceptarse.");
+
+    RenewalNegotiationSession closed = session;
+    closed.completed = true;
+
+    const RenewalNegotiationResponse closedResponse =
+        evaluateRenewalNegotiationOffer(
+            team, player, closed, requested,
+            promise, currentWeek
+        );
+
+    expect(closedResponse.decision ==
+               RenewalNegotiationDecision::Rejected,
+           "Una sesion finalizada no debe admitir nuevas ofertas.");
+
+    RenewalNegotiationSession withdrawn = session;
+    withdrawn.withdrawn = true;
+
+    const RenewalNegotiationResponse withdrawnResponse =
+        evaluateRenewalNegotiationOffer(
+            team, player, withdrawn, requested,
+            promise, currentWeek
+        );
+
+    expect(withdrawnResponse.decision ==
+               RenewalNegotiationDecision::Rejected,
+           "Una negociacion abandonada no debe continuar.");
+
+    expect(player.wage == originalWage &&
+               player.contractWeeks == originalWeeks &&
+               team.budget == originalBudget,
+           "Evaluar ofertas no debe modificar contratos ni presupuesto.");
+}
+
+void testCareerRealCalendarDates() {
+    using namespace footballito_calendar;
+
+    Date date;
+
+    expect(
+        date.year == 2026 &&
+        date.month == 1 &&
+        date.day == 30,
+        "La temporada chilena 2026 debe comenzar el 30 de enero."
+    );
+
+    expect(
+        dayOfWeek(date) == 5,
+        "El 30 de enero de 2026 debe ser viernes."
+    );
+
+    expect(
+        advanceOneDay(date) &&
+        date.year == 2026 &&
+        date.month == 1 &&
+        date.day == 31 &&
+        dayOfWeek(date) == 6,
+        "El dia siguiente debe ser sabado 31 de enero."
+    );
+
+    expect(
+        advanceOneDay(date) &&
+        date.year == 2026 &&
+        date.month == 2 &&
+        date.day == 1 &&
+        dayOfWeek(date) == 7,
+        "Despues del 31 de enero debe venir el domingo 1 de febrero."
+    );
+
+    Date february2026{2026, 2, 28};
+
+    expect(
+        advanceOneDay(february2026) &&
+        february2026.month == 3 &&
+        february2026.day == 1,
+        "Febrero de 2026 debe terminar el dia 28."
+    );
+
+    Date leapFebruary{2028, 2, 28};
+
+    expect(
+        advanceOneDay(leapFebruary) &&
+        leapFebruary.month == 2 &&
+        leapFebruary.day == 29,
+        "El ano 2028 debe tener 29 de febrero."
+    );
+
+    expect(
+        advanceOneDay(leapFebruary) &&
+        leapFebruary.month == 3 &&
+        leapFebruary.day == 1,
+        "Despues del 29 de febrero debe venir marzo."
+    );
+
+    Date april{2026, 4, 30};
+
+    expect(
+        advanceOneDay(april) &&
+        april.month == 5 &&
+        april.day == 1,
+        "Abril debe tener 30 dias."
+    );
+
+    Date december{2026, 12, 31};
+
+    expect(
+        advanceOneDay(december) &&
+        december.year == 2027 &&
+        december.month == 1 &&
+        december.day == 1,
+        "El calendario debe cambiar correctamente de ano."
+    );
+
+    expect(
+        !isValidDate(Date{2026, 2, 29}) &&
+        !isValidDate(Date{2026, 13, 1}) &&
+        !isValidDate(Date{2026, 4, 31}),
+        "El calendario debe rechazar fechas inexistentes."
+    );
+
+    expect(
+        isLeapYear(2000) &&
+        !isLeapYear(1900) &&
+        isLeapYear(2028),
+        "Los anos bisiestos deben respetar las reglas gregorianas."
+    );
+}
+
+void testCareerDailyCalendarDefaults() {
+    Career career;
+
+    expect(
+        !career.leagueMatchesPlayedThisWeek &&
+        career.leaguePointsDeltaThisWeek == 0,
+        "Una carrera nueva no debe tener partidos jugados."
+    );
+
+    expect(
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 1 &&
+        career.currentDate.day == 30,
+        "La carrera debe comenzar el 30 de enero de 2026."
+    );
+
+    expect(
+        footballito_calendar::dayOfWeek(career.currentDate) == 5,
+        "La fecha inicial debe corresponder a viernes."
+    );
+
+    expect(
+        career.currentSeason == 1,
+        "La carrera debe comenzar en la temporada 1."
+    );
+
+    expect(
+        career.currentWeek == 1,
+        "La carrera debe comenzar en la semana 1."
+    );
+
+    expect(
+        career.currentDay == 5,
+        "La carrera debe comenzar en el primer dia de la semana."
+    );
+}
+void testCareerDailyCalendarSaveCompatibility() {
+    Career original;
+
+    original.currentSeason = 2;
+    original.currentWeek = 4;
+    original.currentDay = 4;
+    original.currentDate = footballito_calendar::Date{2028, 2, 29};
+    original.leagueMatchesPlayedThisWeek = true;
+    original.leaguePointsDeltaThisWeek = 3;
+
+    original.allTeams.push_back(
+        makeTeam(
+            "Calendario FC",
+            "primera division",
+            70, 3, 3,
+            "Balanced",
+            "Equilibrado",
+            700000
+        )
+    );
+
+    original.allTeams.push_back(
+        makeTeam(
+            "Calendario Rival",
+            "primera division",
+            67, 3, 3,
+            "Balanced",
+            "Equilibrado",
+            620000
+        )
+    );
+
+    original.setActiveDivision("primera division");
+
+    original.myTeam =
+        original.findTeamByName("Calendario FC");
+
+    expect(
+        original.myTeam != nullptr,
+        "La prueba necesita un club controlado."
+    );
+
+    std::ostringstream encoded;
+
+    expect(
+        save_serialization::serializeCareer(
+            encoded, original
+        ),
+        "La carrera con calendario diario debe guardarse."
+    );
+
+    const std::string saved = encoded.str();
+
+    // Base para comprobar partidas de versiones anteriores.
+    const std::string savedWithoutMatchState =
+        replaceAllCopy(
+            saved, " PLAYED 1 POINTS 3", ""
+        );
+
+    const std::string expectedDate =
+        "SEASON 2 WEEK 4 DAY 4 DATE 2028 2 29";
+
+    expect(
+        saved.find("VERSION 19") != std::string::npos,
+        "El guardado actual requiere la version 19."
+    );
+
+    expect(
+        saved.find(expectedDate) != std::string::npos,
+        "El guardado debe registrar el jueves."
+    );
+
+    Career loaded;
+    std::istringstream input(saved);
+
+    expect(
+        save_serialization::deserializeCareer(
+            input, loaded
+        ),
+        "La version 19 debe poder cargarse."
+    );
+
+    expect(
+        loaded.currentSeason == 2 &&
+        loaded.currentWeek == 4 &&
+        loaded.currentDay == 4 &&
+        loaded.currentDate.year == 2028 &&
+        loaded.currentDate.month == 2 &&
+        loaded.currentDate.day == 29 &&
+        loaded.leagueMatchesPlayedThisWeek &&
+        loaded.leaguePointsDeltaThisWeek == 3,
+        "La carga debe conservar temporada, semana y jueves."
+    );
+
+    // VERSION 18 conservaba la fecha pero no el
+    // estado de los encuentros disputados.
+    const std::string version18Save = replaceAllCopy(
+        savedWithoutMatchState,
+        "VERSION 19", "VERSION 18"
+    );
+
+    Career version18Loaded;
+    std::istringstream version18Input(version18Save);
+
+    expect(
+        save_serialization::deserializeCareer(
+            version18Input, version18Loaded
+        ),
+        "La version 18 debe continuar siendo compatible."
+    );
+
+    expect(
+        version18Loaded.currentDate.year == 2028 &&
+        version18Loaded.currentDate.month == 2 &&
+        version18Loaded.currentDate.day == 29 &&
+        !version18Loaded.leagueMatchesPlayedThisWeek &&
+        version18Loaded.leaguePointsDeltaThisWeek == 0,
+        "La version 18 debe iniciar sin partidos marcados."
+    );
+
+    // La version 17 conserva el dia semanal, pero no
+    // conocia una fecha absoluta.
+    std::string version17Save = replaceAllCopy(
+        savedWithoutMatchState,
+        "VERSION 19", "VERSION 17"
+    );
+    version17Save = replaceAllCopy(
+        version17Save,
+        expectedDate,
+        "SEASON 2 WEEK 4 DAY 4"
+    );
+
+    Career version17Loaded;
+    std::istringstream version17Input(version17Save);
+
+    expect(
+        save_serialization::deserializeCareer(
+            version17Input, version17Loaded
+        ),
+        "La version 17 debe continuar siendo compatible."
+    );
+
+    expect(
+        version17Loaded.currentSeason == 2 &&
+        version17Loaded.currentWeek == 4 &&
+        version17Loaded.currentDay == 4 &&
+        footballito_calendar::isValidDate(
+            version17Loaded.currentDate
+        ),
+        "La migracion de version 17 debe preservar la semana."
+    );
+
+        // Simular una partida anterior al calendario diario.
+    std::string legacySave = replaceAllCopy(
+        savedWithoutMatchState,
+        "VERSION 19",
+        "VERSION 16"
+    );
+
+    legacySave = replaceAllCopy(
+        legacySave,
+        expectedDate,
+        "SEASON 2 WEEK 4"
+    );
+
+    expect(
+        legacySave.find("VERSION 16") !=
+            std::string::npos &&
+        legacySave.find("SEASON 2 WEEK 4\n") !=
+            std::string::npos,
+        "La prueba debe representar un guardado antiguo."
+    );
+
+    Career legacyLoaded;
+    std::istringstream legacyInput(legacySave);
+
+    expect(
+        save_serialization::deserializeCareer(
+            legacyInput, legacyLoaded
+        ),
+        "La version 16 debe continuar siendo compatible."
+    );
+
+    expect(
+        legacyLoaded.currentSeason == 2 &&
+        legacyLoaded.currentWeek == 4 &&
+        legacyLoaded.currentDay == 1,
+        "La partida antigua debe comenzar el lunes."
+    );
+
+    // Un dia invalido no debe aceptarse.
+    const std::string invalidSave = replaceAllCopy(
+        saved,
+        expectedDate,
+        "SEASON 2 WEEK 4 DAY 8 DATE 2028 2 29"
+    );
+
+    Career invalidLoaded;
+    std::istringstream invalidInput(invalidSave);
+
+    expect(
+        !save_serialization::deserializeCareer(
+            invalidInput, invalidLoaded
+        ),
+        "La carga debe rechazar un dia fuera de 1 a 7."
+    );
+
+    // VERSION 19 no permite omitir el estado
+    // de partidos ni utilizar indicadores invalidos.
+    Career missingMatchStateLoaded;
+    std::istringstream missingMatchStateInput(
+        replaceAllCopy(
+            savedWithoutMatchState,
+            "VERSION 19", "VERSION 19"
+        )
+    );
+
+    expect(
+        !save_serialization::deserializeCareer(
+            missingMatchStateInput,
+            missingMatchStateLoaded
+        ),
+        "La version 19 debe exigir el estado de partidos."
+    );
+
+    const std::string invalidPlayedSave = replaceAllCopy(
+        saved,
+        "PLAYED 1 POINTS 3",
+        "PLAYED 2 POINTS 3"
+    );
+
+    Career invalidPlayedLoaded;
+    std::istringstream invalidPlayedInput(
+        invalidPlayedSave
+    );
+
+    expect(
+        !save_serialization::deserializeCareer(
+            invalidPlayedInput, invalidPlayedLoaded
+        ),
+        "No debe aceptarse un indicador de partido invalido."
+    );
+
+    const std::string invalidCalendarSave = replaceAllCopy(
+        saved,
+        "DATE 2028 2 29",
+        "DATE 2026 2 29"
+    );
+
+    Career invalidCalendarLoaded;
+    std::istringstream invalidCalendarInput(
+        invalidCalendarSave
+    );
+
+    expect(
+        !save_serialization::deserializeCareer(
+            invalidCalendarInput, invalidCalendarLoaded
+        ),
+        "No debe aceptarse el 29 de febrero de 2026."
+    );
+}
+void testCareerProjectedLeagueFixtureDates() {
+    using footballito_calendar::Date;
+    using footballito_calendar::projectedLeagueMatchDate;
+    using footballito_calendar::projectedLeagueMatchDateLabel;
+
+    Date matchDate;
+
+    expect(
+        projectedLeagueMatchDate(
+            Date{2026, 1, 30}, 1, 1, matchDate
+        ) &&
+        matchDate.year == 2026 &&
+        matchDate.month == 2 &&
+        matchDate.day == 1,
+        "La primera jornada debe corresponder al 1 de febrero."
+    );
+
+    expect(
+        projectedLeagueMatchDate(
+            Date{2026, 1, 30}, 1, 2, matchDate
+        ) &&
+        matchDate.year == 2026 &&
+        matchDate.month == 2 &&
+        matchDate.day == 8,
+        "La segunda jornada debe corresponder al 8 de febrero."
+    );
+
+    expect(
+        projectedLeagueMatchDateLabel(
+            Date{2026, 1, 30}, 1, 1
+        ) == "Dom 01/02/2026",
+        "El calendario debe mostrar dia, mes y anio."
+    );
+
+    expect(
+        projectedLeagueMatchDate(
+            Date{2028, 2, 28}, 3, 3, matchDate
+        ) &&
+        matchDate.year == 2028 &&
+        matchDate.month == 3 &&
+        matchDate.day == 5,
+        "Debe respetarse febrero en un anio bisiesto."
+    );
+
+    expect(
+        !projectedLeagueMatchDate(
+            Date{2026, 2, 8}, 3, 2, matchDate
+        ),
+        "No deben proyectarse jornadas anteriores como futuras."
+    );
+}
+
+void testCareerDailyAdvanceService() {
+    Career career;
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Calendario Diario FC",
+            "primera division",
+            70, 3, 3,
+            "Balanced", "Equilibrado", 700000
+        )
+    );
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Calendario Diario Rival",
+            "primera division",
+            68, 3, 3,
+            "Balanced", "Equilibrado", 650000
+        )
+    );
+
+    career.setActiveDivision("primera division");
+    career.myTeam =
+        career.findTeamByName("Calendario Diario FC");
+
+    expect(
+        career.myTeam != nullptr &&
+        !career.myTeam->players.empty(),
+        "La prueba necesita un equipo con jugadores."
+    );
+
+    career.myTeam->players.front().contractWeeks = 104;
+
+    const int originalSeason = career.currentSeason;
+    const int originalWeek = career.currentWeek;
+    const int originalContract =
+        career.myTeam->players.front().contractWeeks;
+    const long long originalBudget =
+        career.myTeam->budget;
+
+    expect(
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 1 &&
+        career.currentDate.day == 30 &&
+        career.currentDay == 5,
+        "La carrera debe comenzar el viernes 30 de enero."
+    );
+
+    ServiceResult saturday =
+        simulateCareerDayService(career);
+
+    expect(
+        saturday.ok &&
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 1 &&
+        career.currentDate.day == 31 &&
+        career.currentDay == 6,
+        "El viernes debe avanzar al sabado 31 de enero."
+    );
+
+    ServiceResult sunday =
+        simulateCareerDayService(career);
+
+    expect(
+        sunday.ok &&
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 1 &&
+        career.currentDay == 7,
+        "El sabado debe avanzar al domingo 1 de febrero."
+    );
+
+    expect(
+        career.currentSeason == originalSeason &&
+        career.currentWeek == originalWeek,
+        "Dos avances diarios no deben cambiar la semana."
+    );
+
+    expect(
+        career.myTeam->players.front().contractWeeks ==
+            originalContract,
+        "Los contratos no deben descontarse cada dia."
+    );
+
+    expect(
+        career.myTeam->budget == originalBudget,
+        "No deben cobrarse gastos semanales cada dia."
+    );
+
+    // Sin un calendario competitivo, el domingo
+    // debe permanecer intacto.
+    career.schedule.clear();
+
+    ServiceResult noSchedule =
+        simulateCareerDayService(career);
+
+    expect(
+        !noSchedule.ok &&
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 1 &&
+        career.currentDay == 7 &&
+        career.currentWeek == originalWeek,
+        "No debe cerrarse el domingo sin jornada valida."
+    );
+
+    // Una fecha real inexistente debe rechazarse.
+    career.currentDate =
+        footballito_calendar::Date{2026, 2, 29};
+
+    ServiceResult invalidDate =
+        simulateCareerDayService(career);
+
+    expect(
+        !invalidDate.ok,
+        "Debe rechazarse el 29 de febrero de 2026."
+    );
+}
+void testCareerDailySundayWeeklyClose() {
+    Career career;
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Domingo FC",
+            "primera division",
+            70, 3, 3,
+            "Balanced", "Equilibrado", 700000
+        )
+    );
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Lunes Rival",
+            "primera division",
+            68, 3, 3,
+            "Balanced", "Equilibrado", 650000
+        )
+    );
+
+    career.setActiveDivision("primera division");
+    career.myTeam =
+        career.findTeamByName("Domingo FC");
+
+    expect(
+        career.myTeam != nullptr &&
+        !career.myTeam->players.empty(),
+        "La prueba necesita un equipo con jugadores."
+    );
+
+    // Preparar suficientes jornadas para evitar
+    // el cierre anticipado de la temporada.
+    career.schedule.assign(
+        12,
+        std::vector<std::pair<int, int>>{{0, 1}}
+    );
+
+    career.currentSeason = 1;
+    career.currentWeek = 1;
+    career.currentDate =
+        footballito_calendar::Date{2026, 2, 1};
+    career.currentDay = 7;
+
+    career.myTeam->players.front().contractWeeks = 104;
+
+    const int contractBefore =
+        career.myTeam->players.front().contractWeeks;
+
+    ServiceResult monday =
+        simulateCareerDayService(career);
+
+    expect(
+        monday.ok,
+        "El domingo debe poder cerrar la jornada."
+    );
+
+    expect(
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 2 &&
+        career.currentDay == 1,
+        "El domingo debe avanzar al lunes 2 de febrero."
+    );
+
+    expect(
+        career.currentSeason == 1 &&
+        career.currentWeek == 2,
+        "El cierre dominical debe avanzar una jornada."
+    );
+
+    expect(
+        career.myTeam->players.front().contractWeeks ==
+            contractBefore - 1,
+        "El contrato debe descontar una semana al cerrar el domingo."
+    );
+
+    const int contractAfter =
+        career.myTeam->players.front().contractWeeks;
+
+    const long long budgetAfter =
+        career.myTeam->budget;
+
+    ServiceResult tuesday =
+        simulateCareerDayService(career);
+
+    expect(
+        tuesday.ok &&
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 3 &&
+        career.currentDay == 2,
+        "El lunes debe avanzar al martes 3 de febrero."
+    );
+
+    expect(
+        career.currentWeek == 2,
+        "El martes no debe avanzar otra jornada."
+    );
+
+    expect(
+        career.myTeam->players.front().contractWeeks ==
+            contractAfter,
+        "El martes no debe descontar otra semana de contrato."
+    );
+
+    expect(
+        career.myTeam->budget == budgetAfter,
+        "El martes no debe volver a aplicar finanzas semanales."
+    );
+}
+
+void testCareerScheduledMatchCanBePlayedSeparately() {
+    Career career;
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Partido FC",
+            "primera division",
+            70, 3, 3,
+            "Balanced", "Equilibrado", 700000
+        )
+    );
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Rival Partido",
+            "primera division",
+            68, 3, 3,
+            "Balanced", "Equilibrado", 650000
+        )
+    );
+
+    career.setActiveDivision("primera division");
+
+    career.myTeam =
+        career.findTeamByName("Partido FC");
+
+    expect(
+        career.myTeam != nullptr,
+        "Se necesita un club controlado."
+    );
+
+    career.schedule.assign(
+        12,
+        std::vector<std::pair<int, int>>{{0, 1}}
+    );
+
+    career.currentSeason = 1;
+    career.currentWeek = 1;
+    career.currentDate =
+        footballito_calendar::Date{2026, 1, 31};
+    career.currentDay = 6;
+
+    const int originalPoints =
+        career.myTeam->points;
+
+    expect(
+        !footballito_calendar::canPlayManagedLeagueMatchToday(
+            career
+        ),
+        "El boton Jugar partido no debe activarse el sabado."
+    );
+
+    ServiceResult early =
+        playScheduledCareerMatchService(career);
+
+    expect(
+        !early.ok &&
+        career.myTeam->points == originalPoints &&
+        !career.leagueMatchesPlayedThisWeek,
+        "No debe jugarse un partido antes de su fecha."
+    );
+
+    career.currentDate =
+        footballito_calendar::Date{2026, 2, 1};
+    career.currentDay = 7;
+
+    expect(
+        footballito_calendar::canPlayManagedLeagueMatchToday(
+            career
+        ),
+        "El boton Jugar partido debe activarse el domingo."
+    );
+
+    ServiceResult played =
+        playScheduledCareerMatchService(career);
+
+    expect(
+        played.ok &&
+        career.leagueMatchesPlayedThisWeek,
+        "El domingo debe permitirse jugar la jornada."
+    );
+
+    expect(
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 1 &&
+        career.currentWeek == 1,
+        "Jugar un partido no debe avanzar el calendario."
+    );
+
+    const int pointsAfter =
+        career.myTeam->points;
+
+    expect(
+        career.leaguePointsDeltaThisWeek ==
+            pointsAfter - originalPoints,
+        "Los puntos del encuentro deben quedar registrados."
+    );
+
+    expect(
+        !footballito_calendar::canPlayManagedLeagueMatchToday(
+            career
+        ),
+        "El boton Jugar partido debe desactivarse tras jugar."
+    );
+
+    ServiceResult duplicate =
+        playScheduledCareerMatchService(career);
+
+    expect(
+        !duplicate.ok &&
+        career.myTeam->points == pointsAfter,
+        "No debe poder repetirse la misma jornada."
+    );
+
+    ServiceResult monday =
+        simulateCareerDayService(career);
+
+    expect(
+        monday.ok &&
+        career.currentWeek == 2 &&
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 2,
+        "Despues del partido debe poder cerrarse la semana."
+    );
+
+    expect(
+        career.myTeam->points == pointsAfter &&
+        !career.leagueMatchesPlayedThisWeek,
+        "El cierre no debe repetir partidos y debe reiniciar el estado."
+    );
+}
+
+void testCareerAlreadyPlayedWeekNotRepeated() {
+    Career career;
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Control FC",
+            "primera division",
+            70, 3, 3,
+            "Balanced", "Equilibrado", 700000
+        )
+    );
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Rival Control",
+            "primera division",
+            68, 3, 3,
+            "Balanced", "Equilibrado", 650000
+        )
+    );
+
+    career.setActiveDivision("primera division");
+
+    career.myTeam =
+        career.findTeamByName("Control FC");
+
+    expect(
+        career.myTeam != nullptr,
+        "La prueba necesita un club controlado."
+    );
+
+    career.schedule.assign(
+        12,
+        std::vector<std::pair<int, int>>{{0, 1}}
+    );
+
+    career.currentSeason = 1;
+    career.currentWeek = 1;
+
+    career.currentDate =
+        footballito_calendar::Date{2026, 2, 1};
+
+    career.currentDay = 7;
+
+    // Simular el estado que dejara un encuentro
+    // disputado previamente mediante Match Center.
+    career.leagueMatchesPlayedThisWeek = true;
+    career.leaguePointsDeltaThisWeek = 3;
+
+    const int pointsBefore =
+        career.myTeam->points;
+
+    ServiceResult result =
+        simulateCareerDayService(career);
+
+    expect(
+        result.ok,
+        "El cierre semanal debe completarse."
+    );
+
+    expect(
+        career.myTeam->points == pointsBefore,
+        "No deben sumarse puntos por repetir el partido."
+    );
+
+    expect(
+        career.currentWeek == 2 &&
+        career.currentDate.year == 2026 &&
+        career.currentDate.month == 2 &&
+        career.currentDate.day == 2,
+        "Debe comenzar la siguiente jornada el lunes."
+    );
+
+    expect(
+        !career.leagueMatchesPlayedThisWeek &&
+        career.leaguePointsDeltaThisWeek == 0,
+        "La nueva jornada debe comenzar sin partidos jugados."
+    );
+}
+
+void testInteractiveTransferFinalization() {
+    Career career;
+
+    career.currentSeason = 3;
+    career.currentWeek = 1;
+    career.managerReputation = 90;
+
+    career.allTeams.push_back(makeTeam(
+        "Comprador Firma",
+        "primera division",
+        85, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        100000000
+    ));
+
+    career.allTeams.push_back(makeTeam(
+        "Vendedor Firma",
+        "primera division",
+        60, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        8000000
+    ));
+
+    career.setActiveDivision("primera division");
+
+    career.schedule.assign(
+        20,
+        vector<pair<int, int>>{{0, 1}}
+    );
+
+    career.myTeam =
+        career.findTeamByName("Comprador Firma");
+
+    Team* seller =
+        career.findTeamByName("Vendedor Firma");
+
+    expect(
+        career.myTeam != nullptr &&
+            seller != nullptr,
+        "La prueba necesita ambos clubes."
+    );
+
+    Team& buyer = *career.myTeam;
+
+    buyer.budget = 100000000;
+
+    // Preparar una plantilla vendedora suficientemente amplia.
+    // La regla real impide vender con 18 jugadores o menos.
+    expect(
+        !seller->players.empty(),
+        "La prueba necesita jugadores iniciales."
+    );
+
+    for (size_t i = seller->players.size(); i <= 18; ++i) {
+        Player reserve = seller->players.front();
+        reserve.name = "Reserva Firma " + std::to_string(i);
+        seller->addPlayer(reserve);
+    }
+
+    expect(
+        !seller->players.empty() &&
+            seller->players.size() > 18,
+        "El vendedor debe tener una plantilla "
+        "que permita liberar jugadores."
+    );
+
+    expect(
+        transfer_market::isTransferWindowOpen(career),
+        "La prueba debe comenzar con el mercado abierto."
+    );
+
+    Player& player = seller->players.front();
+
+    player.name = "Jugador Firma Interactiva";
+    player.value = 500000;
+    player.wage = 25000;
+    player.contractWeeks = 52;
+    player.happiness = 80;
+    player.wantsToLeave = true;
+    player.onLoan = false;
+    player.ambition = 35;
+    player.professionalism = 80;
+    player.adaptation = 80;
+
+    const string playerName = player.name;
+
+    const NegotiationProfile profile =
+        NegotiationProfile::Balanced;
+
+    const NegotiationPromise promise =
+        NegotiationPromise::Starter;
+
+    ClubTransferNegotiationSession clubSession =
+        beginClubTransferNegotiation(
+            career, buyer, *seller, player
+        );
+
+    TransferOffer clubOffer;
+
+    clubOffer.transferFee =
+        clubSession.sellerDemand.transferFee;
+
+    expect(
+        clubOffer.transferFee > 0 &&
+            clubOffer.transferFee < buyer.budget,
+        "El precio solicitado debe ser positivo "
+        "y estar dentro del presupuesto."
+    );
+
+    const ClubTransferNegotiationResponse clubResponse =
+        submitClubTransferNegotiationOffer(
+            career, buyer, *seller, player,
+            clubSession, clubOffer
+        );
+
+    expect(
+        clubResponse.decision ==
+            ClubTransferNegotiationDecision::Accepted &&
+            clubSession.completed &&
+            clubSession.accepted,
+        "El club vendedor debe aceptar el acuerdo."
+    );
+
+    PlayerTransferNegotiationSession playerSession =
+        beginPlayerTransferNegotiation(
+            career, buyer, *seller, player,
+            clubSession, profile, promise
+        );
+
+    expect(
+        !playerSession.completed &&
+            playerSession.requestedTerms.wage > 0,
+        "Debe comenzar la negociacion contractual."
+    );
+
+    const ContractOffer contract =
+        playerSession.requestedTerms;
+
+    const PlayerTransferNegotiationResponse playerResponse =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, *seller, player,
+            playerSession, contract, promise
+        );
+
+    expect(
+        playerResponse.decision ==
+            PlayerTransferNegotiationDecision::Accepted &&
+            playerSession.completed &&
+            playerSession.accepted &&
+            !playerSession.transferCompleted,
+        "El representante debe aceptar el contrato "
+        "sin completar todavia el fichaje."
+    );
+
+    const long long buyerBudget = buyer.budget;
+    const long long sellerBudget = seller->budget;
+
+    const size_t buyerPlayers = buyer.players.size();
+    const size_t sellerPlayers = seller->players.size();
+    const size_t promiseCount =
+        career.activePromises.size();
+
+    const long long fee =
+        clubSession.agreedTerms.transferFee;
+
+    const long long totalCost =
+        fee +
+        contract.signingBonus +
+        contract.agentFee +
+        contract.loyaltyBonus;
+
+    // No formalizar sin acuerdo con el vendedor.
+    ClubTransferNegotiationSession noClub = clubSession;
+
+    noClub.accepted = false;
+
+    ServiceResult missingClub =
+        finalizeInteractiveTransferService(
+            career, noClub, playerSession,
+            profile, promise
+        );
+
+    expect(
+        !missingClub.ok,
+        "No debe firmarse sin acuerdo del vendedor."
+    );
+
+    // No formalizar sin acuerdo contractual.
+    PlayerTransferNegotiationSession noPlayer =
+        playerSession;
+
+    noPlayer.accepted = false;
+
+    ServiceResult missingPlayer =
+        finalizeInteractiveTransferService(
+            career, clubSession, noPlayer,
+            profile, promise
+        );
+
+    expect(
+        !missingPlayer.ok,
+        "No debe firmarse sin contrato aceptado."
+    );
+
+    // El precio debe coincidir entre ambos acuerdos.
+    PlayerTransferNegotiationSession wrongFee =
+        playerSession;
+
+    ++wrongFee.agreedTransferFee;
+
+    ServiceResult mismatchedFee =
+        finalizeInteractiveTransferService(
+            career, clubSession, wrongFee,
+            profile, promise
+        );
+
+    expect(
+        !mismatchedFee.ok,
+        "Debe rechazarse un precio distinto "
+        "al acordado con el vendedor."
+    );
+
+    // No permitir alterar el contrato aceptado.
+    PlayerTransferNegotiationSession changedContract =
+        playerSession;
+
+    ++changedContract.agreedTerms.wage;
+
+    ServiceResult modifiedContract =
+        finalizeInteractiveTransferService(
+            career, clubSession, changedContract,
+            profile, promise
+        );
+
+    expect(
+        !modifiedContract.ok,
+        "Debe rechazarse un contrato alterado."
+    );
+
+    // Bloquear fichajes sin presupuesto suficiente.
+    buyer.budget = 0;
+
+    ServiceResult insufficientBudget =
+        finalizeInteractiveTransferService(
+            career, clubSession, playerSession,
+            profile, promise
+        );
+
+    expect(
+        !insufficientBudget.ok &&
+            buyer.budget == 0,
+        "El servicio debe bloquear fichajes "
+        "sin presupuesto."
+    );
+
+    buyer.budget = buyerBudget;
+
+    // Comprobar que el mercado cerrado bloquea la firma.
+    career.currentWeek = 8;
+
+    expect(
+        !transfer_market::isTransferWindowOpen(career),
+        "La semana 8 debe tener el mercado cerrado."
+    );
+
+    ServiceResult closedWindow =
+        finalizeInteractiveTransferService(
+            career, clubSession, playerSession,
+            profile, promise
+        );
+
+    expect(
+        !closedWindow.ok,
+        "No debe completarse un fichaje "
+        "fuera de la ventana."
+    );
+
+    career.currentWeek = 1;
+
+    // Ningun intento fallido debe alterar las plantillas.
+    expect(
+        buyer.budget == buyerBudget &&
+            seller->budget == sellerBudget &&
+            buyer.players.size() == buyerPlayers &&
+            seller->players.size() == sellerPlayers &&
+            career.activePromises.size() ==
+                promiseCount &&
+            !playerSession.transferCompleted,
+        "Los intentos fallidos no deben modificar "
+        "dinero, plantillas ni promesas."
+    );
+
+    // Formalizar finalmente ambos acuerdos.
+    ServiceResult completed =
+        finalizeInteractiveTransferService(
+            career, clubSession, playerSession,
+            profile, promise
+        );
+
+    expect(
+        completed.ok && playerSession.transferCompleted,
+        string("El fichaje interactivo debe completarse. ") +
+            joinLines(completed.messages)
+    );
+
+    expect(
+        buyer.budget == buyerBudget - totalCost &&
+            seller->budget == sellerBudget + fee,
+        "El comprador debe pagar el coste completo "
+        "y el vendedor recibir el traspaso."
+    );
+
+    expect(
+        buyer.players.size() == buyerPlayers + 1 &&
+            seller->players.size() == sellerPlayers - 1,
+        "El futbolista debe cambiar de plantilla "
+        "exactamente una vez."
+    );
+
+    auto signedPlayer = find_if(
+        buyer.players.begin(),
+        buyer.players.end(),
+        [&](const Player& candidate) {
+            return candidate.name == playerName;
+        }
+    );
+
+    expect(
+        signedPlayer != buyer.players.end(),
+        "El futbolista debe aparecer "
+        "en la plantilla compradora."
+    );
+
+    expect(
+        signedPlayer->wage == contract.wage &&
+            signedPlayer->contractWeeks ==
+                contract.contractWeeks &&
+            signedPlayer->releaseClause ==
+                contract.releaseClause &&
+            !signedPlayer->onLoan &&
+            !signedPlayer->wantsToLeave,
+        "El jugador debe conservar "
+        "el contrato aceptado."
+    );
+
+    const bool stillAtSeller = any_of(
+        seller->players.begin(),
+        seller->players.end(),
+        [&](const Player& candidate) {
+            return candidate.name == playerName;
+        }
+    );
+
+    expect(
+        !stillAtSeller,
+        "El jugador debe desaparecer "
+        "de la plantilla vendedora."
+    );
+
+    expect(
+        career.activePromises.size() ==
+            promiseCount + 1,
+        "Debe registrarse la promesa "
+        "contractual del fichaje."
+    );
+
+    // Impedir que la misma operacion se cobre dos veces.
+    ServiceResult repeated =
+        finalizeInteractiveTransferService(
+            career, clubSession, playerSession,
+            profile, promise
+        );
+
+    expect(
+        !repeated.ok &&
+            playerSession.transferCompleted &&
+            buyer.budget == buyerBudget - totalCost &&
+            seller->budget == sellerBudget + fee &&
+            buyer.players.size() == buyerPlayers + 1 &&
+            seller->players.size() == sellerPlayers - 1,
+        "Una segunda formalizacion debe rechazarse "
+        "sin repetir movimientos ni pagos."
+    );
+}
+
+void testPlayerTransferNegotiationRoundLifecycle() {
+    Career career;
+    career.currentSeason = 3;
+    career.currentWeek = 2;
+    career.managerReputation = 90;
+
+    Team buyer = makeTeam(
+        "Comprador Contrato Rondas",
+        "primera division",
+        85, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        100000000
+    );
+
+    Team seller = makeTeam(
+        "Vendedor Contrato Rondas",
+        "primera division",
+        60, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        8000000
+    );
+
+    buyer.budget = 100000000;
+
+    expect(
+        !seller.players.empty(),
+        "La prueba requiere un jugador vendedor."
+    );
+
+    Player& player = seller.players.front();
+
+    player.name = "Jugador Contrato Rondas";
+    player.value = 500000;
+    player.wage = 25000;
+    player.contractWeeks = 52;
+    player.happiness = 80;
+    player.wantsToLeave = true;
+    player.onLoan = false;
+
+    const NegotiationPromise promise =
+        NegotiationPromise::Starter;
+
+    ClubTransferNegotiationSession clubSession =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    TransferOffer transferOffer;
+    transferOffer.transferFee =
+        clubSession.sellerDemand.transferFee;
+
+    const ClubTransferNegotiationResponse clubResponse =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            clubSession, transferOffer
+        );
+
+    expect(
+        clubResponse.decision ==
+            ClubTransferNegotiationDecision::Accepted &&
+            clubSession.completed &&
+            clubSession.accepted,
+        "El vendedor debe aceptar primero el traspaso."
+    );
+
+    PlayerTransferNegotiationSession session =
+        beginPlayerTransferNegotiation(
+            career, buyer, seller, player,
+            clubSession,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    expect(
+        !session.completed &&
+            session.round == 0,
+        "La negociacion contractual debe estar abierta."
+    );
+
+    const ContractOffer requested =
+        session.requestedTerms;
+
+    ContractOffer reduced = requested;
+    reduced.wage = std::max(
+        1LL, requested.wage * 80 / 100
+    );
+
+    const long long buyerBudget = buyer.budget;
+    const long long sellerBudget = seller.budget;
+
+    const size_t buyerPlayers = buyer.players.size();
+    const size_t sellerPlayers = seller.players.size();
+
+    // Una oferta invalida no consume rondas.
+    ContractOffer invalid = requested;
+    invalid.wage = 0;
+
+    const PlayerTransferNegotiationResponse bad =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, invalid, promise
+        );
+
+    expect(
+        bad.decision ==
+            PlayerTransferNegotiationDecision::Rejected &&
+            session.round == 0 &&
+            !session.completed,
+        "Una oferta invalida no debe consumir rondas."
+    );
+
+    // Una promesa distinta invalida la solicitud.
+    const PlayerTransferNegotiationResponse wrongPromise =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, requested,
+            NegotiationPromise::Rotation
+        );
+
+    expect(
+        wrongPromise.decision ==
+            PlayerTransferNegotiationDecision::Rejected &&
+            session.round == 0,
+        "Una promesa incompatible no debe avanzar "
+        "la negociacion."
+    );
+
+    // Primera ronda: contraoferta.
+    const PlayerTransferNegotiationResponse first =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, reduced, promise
+        );
+
+    expect(
+        first.decision ==
+            PlayerTransferNegotiationDecision::CounterOffer &&
+            session.round == 1 &&
+            !session.completed &&
+            session.lastOffer.wage == reduced.wage,
+        "La oferta reducida debe generar una "
+        "contraoferta y consumir una ronda."
+    );
+
+    expect(
+        first.counterOffer.wage > reduced.wage,
+        "El representante debe exigir "
+        "una mejora salarial."
+    );
+
+    // Un acuerdo aceptado conserva sus condiciones.
+    PlayerTransferNegotiationSession acceptedSession =
+        beginPlayerTransferNegotiation(
+            career, buyer, seller, player,
+            clubSession,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    const PlayerTransferNegotiationResponse accepted =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            acceptedSession, requested, promise
+        );
+
+    expect(
+        accepted.decision ==
+            PlayerTransferNegotiationDecision::Accepted &&
+            acceptedSession.completed &&
+            acceptedSession.accepted &&
+            acceptedSession.round == 1 &&
+            acceptedSession.agreedTerms.wage ==
+                requested.wage &&
+            acceptedSession.agreedTerms.signingBonus ==
+                requested.signingBonus &&
+            !acceptedSession.transferCompleted,
+        "Aceptar un contrato debe registrar "
+        "el acuerdo sin completar el fichaje."
+    );
+
+    // No reutilizar una sesion ya aceptada.
+    const PlayerTransferNegotiationResponse repeated =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            acceptedSession, requested, promise
+        );
+
+    expect(
+        repeated.decision ==
+            PlayerTransferNegotiationDecision::Rejected &&
+            acceptedSession.round == 1 &&
+            acceptedSession.accepted,
+        "Un acuerdo cerrado no puede "
+        "consumir mas rondas."
+    );
+
+    // Cuatro ofertas insuficientes terminan sin acuerdo.
+    PlayerTransferNegotiationSession exhausted =
+        beginPlayerTransferNegotiation(
+            career, buyer, seller, player,
+            clubSession,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    for (int i = 0; i < 3; ++i) {
+        const PlayerTransferNegotiationResponse response =
+            submitPlayerTransferNegotiationOffer(
+                career, buyer, seller, player,
+                exhausted, reduced, promise
+            );
+
+        expect(
+            response.decision ==
+                PlayerTransferNegotiationDecision::CounterOffer &&
+                exhausted.round == i + 1 &&
+                !exhausted.completed,
+            "Las primeras tres ofertas negociables "
+            "deben mantener abierta la sesion."
+        );
+    }
+
+    const PlayerTransferNegotiationResponse last =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            exhausted, reduced, promise
+        );
+
+    expect(
+        last.decision ==
+            PlayerTransferNegotiationDecision::Rejected &&
+            exhausted.round == 4 &&
+            exhausted.completed &&
+            !exhausted.accepted &&
+            !exhausted.rejectionReason.empty(),
+        "La cuarta oferta insuficiente debe "
+        "cerrar la negociacion sin acuerdo."
+    );
+
+    const PlayerTransferNegotiationResponse afterExhaustion =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            exhausted, requested, promise
+        );
+
+    expect(
+        afterExhaustion.decision ==
+            PlayerTransferNegotiationDecision::Rejected &&
+            exhausted.round == 4,
+        "Una negociacion agotada no puede reabrirse."
+    );
+
+    // Retirada voluntaria.
+    PlayerTransferNegotiationSession withdrawn =
+        beginPlayerTransferNegotiation(
+            career, buyer, seller, player,
+            clubSession,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    withdrawPlayerTransferNegotiation(withdrawn);
+
+    expect(
+        withdrawn.withdrawn &&
+            withdrawn.completed &&
+            !withdrawn.accepted &&
+            withdrawn.round == 0 &&
+            !withdrawn.rejectionReason.empty(),
+        "Retirarse debe cerrar la negociacion "
+        "sin consumir rondas."
+    );
+
+    const PlayerTransferNegotiationResponse afterWithdrawal =
+        submitPlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            withdrawn, requested, promise
+        );
+
+    expect(
+        afterWithdrawal.decision ==
+            PlayerTransferNegotiationDecision::Rejected &&
+            withdrawn.round == 0,
+        "Una negociacion abandonada "
+        "no puede continuar."
+    );
+
+    // Una sesion de otra semana no es reutilizable.
+    PlayerTransferNegotiationSession outdated =
+        beginPlayerTransferNegotiation(
+            career, buyer, seller, player,
+            clubSession,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    Career nextWeek = career;
+    ++nextWeek.currentWeek;
+
+    const PlayerTransferNegotiationResponse stale =
+        submitPlayerTransferNegotiationOffer(
+            nextWeek, buyer, seller, player,
+            outdated, requested, promise
+        );
+
+    expect(
+        stale.decision ==
+            PlayerTransferNegotiationDecision::Rejected &&
+            outdated.round == 0,
+        "Una sesion caducada no debe avanzar."
+    );
+
+    expect(
+        buyer.budget == buyerBudget &&
+            seller.budget == sellerBudget &&
+            buyer.players.size() == buyerPlayers &&
+            seller.players.size() == sellerPlayers,
+        "Negociar el contrato no debe mover "
+        "dinero ni jugadores."
+    );
+}
+
+void testPlayerTransferNegotiationOfferEvaluation() {
+    Career career;
+    career.currentSeason = 3;
+    career.currentWeek = 2;
+    career.managerReputation = 90;
+
+    Team buyer = makeTeam(
+        "Comprador Evaluacion",
+        "primera division",
+        85, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        100000000
+    );
+
+    Team seller = makeTeam(
+        "Vendedor Evaluacion",
+        "primera division",
+        60, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        8000000
+    );
+
+    buyer.budget = 100000000;
+
+    expect(
+        !seller.players.empty(),
+        "La prueba requiere un jugador vendedor."
+    );
+
+    Player& player = seller.players.front();
+
+    player.name = "Jugador Evaluacion";
+    player.value = 500000;
+    player.wage = 25000;
+    player.contractWeeks = 52;
+    player.happiness = 80;
+    player.wantsToLeave = true;
+    player.onLoan = false;
+
+    const NegotiationPromise promise =
+        NegotiationPromise::Starter;
+
+    ClubTransferNegotiationSession clubSession =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    TransferOffer transferOffer;
+    transferOffer.transferFee =
+        clubSession.sellerDemand.transferFee;
+
+    const ClubTransferNegotiationResponse clubResponse =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            clubSession, transferOffer
+        );
+
+    expect(
+        clubResponse.decision ==
+            ClubTransferNegotiationDecision::Accepted,
+        "Debe existir un acuerdo con el vendedor."
+    );
+
+    PlayerTransferNegotiationSession session =
+        beginPlayerTransferNegotiation(
+            career, buyer, seller, player,
+            clubSession,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    expect(
+        !session.completed &&
+            session.requestedTerms.wage > 0,
+        "La negociacion contractual debe "
+        "comenzar correctamente."
+    );
+
+    const long long buyerBudget = buyer.budget;
+    const long long sellerBudget = seller.budget;
+    const size_t buyerPlayers = buyer.players.size();
+    const size_t sellerPlayers = seller.players.size();
+
+    const ContractOffer requested =
+        session.requestedTerms;
+
+    // Oferta que satisface todas las exigencias.
+    const PlayerTransferNegotiationResponse accepted =
+        evaluatePlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, requested, promise
+        );
+
+    expect(
+        accepted.decision ==
+            PlayerTransferNegotiationDecision::Accepted &&
+            accepted.agreementScore >= 91,
+        "El representante debe aceptar "
+        "sus condiciones solicitadas."
+    );
+
+    // Oferta salarial inferior: contraoferta.
+    ContractOffer reduced = requested;
+
+    reduced.wage = std::max(
+        1LL,
+        requested.wage * 80 / 100
+    );
+
+    const PlayerTransferNegotiationResponse counter =
+        evaluatePlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, reduced, promise
+        );
+
+    expect(
+        counter.decision ==
+            PlayerTransferNegotiationDecision::CounterOffer &&
+            counter.counterOffer.wage > reduced.wage,
+        "Una oferta negociable debe generar "
+        "una contraoferta salarial."
+    );
+
+    // Las condiciones invalidas deben rechazarse.
+    ContractOffer invalid = requested;
+    invalid.wage = 0;
+
+    const PlayerTransferNegotiationResponse bad =
+        evaluatePlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, invalid, promise
+        );
+
+    expect(
+        bad.decision ==
+            PlayerTransferNegotiationDecision::Rejected,
+        "Un salario invalido debe rechazarse."
+    );
+
+    // No aceptar un rol distinto del prometido.
+    ContractOffer wrongRole = requested;
+    wrongRole.promisedRole = "Rotacion";
+
+    const PlayerTransferNegotiationResponse role =
+        evaluatePlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, wrongRole, promise
+        );
+
+    expect(
+        role.decision !=
+            PlayerTransferNegotiationDecision::Accepted,
+        "Un rol incorrecto no debe aceptarse."
+    );
+
+    // La ultima oferta insuficiente se rechaza.
+    PlayerTransferNegotiationSession finalRound =
+        session;
+
+    finalRound.round =
+        finalRound.maxRounds - 1;
+
+    const PlayerTransferNegotiationResponse rejected =
+        evaluatePlayerTransferNegotiationOffer(
+            career, buyer, seller, player,
+            finalRound, reduced, promise
+        );
+
+    expect(
+        rejected.decision ==
+            PlayerTransferNegotiationDecision::Rejected,
+        "La ultima ronda insuficiente "
+        "debe terminar sin acuerdo."
+    );
+
+    // La negociacion caduca al cambiar de semana.
+    Career nextWeek = career;
+    ++nextWeek.currentWeek;
+
+    const PlayerTransferNegotiationResponse stale =
+        evaluatePlayerTransferNegotiationOffer(
+            nextWeek, buyer, seller, player,
+            session, requested, promise
+        );
+
+    expect(
+        stale.decision ==
+            PlayerTransferNegotiationDecision::Rejected,
+        "Una negociacion antigua no debe "
+        "aceptar nuevas ofertas."
+    );
+
+    expect(
+        session.round == 0 &&
+            !session.completed &&
+            !session.accepted &&
+            buyer.budget == buyerBudget &&
+            seller.budget == sellerBudget &&
+            buyer.players.size() == buyerPlayers &&
+            seller.players.size() == sellerPlayers,
+        "Evaluar el contrato no debe modificar "
+        "rondas, presupuestos ni plantillas."
+    );
+}
+
+void testPlayerTransferNegotiationInitialization() {
+    Career career;
+    career.currentSeason = 3;
+    career.currentWeek = 2;
+    career.managerReputation = 90;
+
+    Team buyer = makeTeam(
+        "Comprador Contratos",
+        "primera division",
+        85, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        100000000
+    );
+
+    Team seller = makeTeam(
+        "Vendedor Contratos",
+        "primera division",
+        60, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        8000000
+    );
+
+    buyer.budget = 100000000;
+
+    expect(
+        !seller.players.empty(),
+        "La prueba necesita un jugador vendedor."
+    );
+
+    Player& player = seller.players.front();
+
+    player.name = "Jugador Contratos";
+    player.wage = 25000;
+    player.value = 500000;
+    player.contractWeeks = 52;
+    player.happiness = 80;
+    player.wantsToLeave = true;
+    player.onLoan = false;
+
+    const long long buyerBudget = buyer.budget;
+    const long long sellerBudget = seller.budget;
+    const size_t buyerPlayers = buyer.players.size();
+    const size_t sellerPlayers = seller.players.size();
+
+    ClubTransferNegotiationSession clubSession =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    TransferOffer clubOffer;
+    clubOffer.transferFee =
+        clubSession.sellerDemand.transferFee;
+
+    const ClubTransferNegotiationResponse clubResponse =
+        submitClubTransferNegotiationOffer(
+            career,
+            buyer,
+            seller,
+            player,
+            clubSession,
+            clubOffer
+        );
+
+    expect(
+        clubResponse.decision ==
+            ClubTransferNegotiationDecision::Accepted &&
+            clubSession.completed &&
+            clubSession.accepted,
+        "Primero debe aceptarse el acuerdo "
+        "con el club vendedor."
+    );
+
+    PlayerTransferNegotiationSession session =
+        beginPlayerTransferNegotiation(
+            career,
+            buyer,
+            seller,
+            player,
+            clubSession,
+            NegotiationProfile::Balanced,
+            NegotiationPromise::Starter
+        );
+
+    expect(
+        !session.completed &&
+            !session.accepted &&
+            !session.withdrawn &&
+            session.round == 0 &&
+            session.maxRounds == 4,
+        "La negociacion contractual debe comenzar "
+        "abierta y con cuatro rondas disponibles."
+    );
+
+    expect(
+        session.buyerClubName == buyer.name &&
+            session.sellerClubName == seller.name &&
+            session.playerName == player.name &&
+            session.agreedTransferFee ==
+                clubOffer.transferFee,
+        "La sesion debe conservar la identidad "
+        "y el precio acordado del traspaso."
+    );
+
+    expect(
+        session.requestedTerms.wage > 0 &&
+            session.requestedTerms.signingBonus > 0 &&
+            session.requestedTerms.agentFee > 0 &&
+            session.requestedTerms.loyaltyBonus > 0 &&
+            session.requestedTerms.appearanceBonus > 0 &&
+            session.requestedTerms.releaseClause > 0 &&
+            session.requestedTerms.contractWeeks >= 26 &&
+            session.requestedTerms.contractWeeks <= 260 &&
+            !session.requestedTerms.promisedRole.empty(),
+        "El representante debe presentar "
+        "condiciones contractuales completas."
+    );
+
+    expect(
+        session.lastOffer.wage == 0 &&
+            session.agreedTerms.wage == 0 &&
+            !session.transferCompleted,
+        "Iniciar la sesion no debe presentar "
+        "ofertas ni completar el fichaje."
+    );
+
+    ClubTransferNegotiationSession notAccepted =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    PlayerTransferNegotiationSession invalid =
+        beginPlayerTransferNegotiation(
+            career,
+            buyer,
+            seller,
+            player,
+            notAccepted,
+            NegotiationProfile::Balanced,
+            NegotiationPromise::Starter
+        );
+
+    expect(
+        invalid.completed &&
+            !invalid.accepted &&
+            !invalid.rejectionReason.empty(),
+        "No debe negociarse el contrato "
+        "sin acuerdo previo con el vendedor."
+    );
+
+    expect(
+        buyer.budget == buyerBudget &&
+            seller.budget == sellerBudget &&
+            buyer.players.size() == buyerPlayers &&
+            seller.players.size() == sellerPlayers,
+        "Preparar un contrato no debe mover "
+        "dinero ni jugadores."
+    );
+}
+
+void testClubTransferNegotiationRoundLifecycle() {
+    Career career;
+    career.currentSeason = 3;
+    career.currentWeek = 2;
+
+    Team buyer = makeTeam(
+        "Comprador Rondas",
+        "primera division",
+        70, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        100000000
+    );
+
+    Team seller = makeTeam(
+        "Vendedor Rondas",
+        "primera division",
+        68, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        8000000
+    );
+
+    buyer.budget = 100000000;
+
+    expect(
+        !seller.players.empty(),
+        "La prueba necesita un jugador vendedor."
+    );
+
+    const Player& player = seller.players.front();
+
+    ClubTransferNegotiationSession session =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    TransferOffer lowOffer;
+    lowOffer.transferFee = max(
+        1LL,
+        session.sellerDemand.transferFee / 2
+    );
+
+    TransferOffer acceptableOffer;
+    acceptableOffer.transferFee =
+        session.sellerDemand.transferFee;
+
+    expect(
+        acceptableOffer.transferFee > 0 &&
+            acceptableOffer.transferFee <= buyer.budget,
+        "La prueba necesita presupuesto suficiente."
+    );
+
+    const long long buyerBudget = buyer.budget;
+    const long long sellerBudget = seller.budget;
+    const size_t buyerPlayers = buyer.players.size();
+    const size_t sellerPlayers = seller.players.size();
+
+    // Una oferta invalida no consume rondas.
+    TransferOffer invalidOffer;
+    invalidOffer.transferFee = 0;
+
+    const ClubTransferNegotiationResponse invalid =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, invalidOffer
+        );
+
+    expect(
+        invalid.decision ==
+            ClubTransferNegotiationDecision::Rejected &&
+            session.round == 0 &&
+            !session.completed,
+        "Una oferta invalida no debe consumir rondas."
+    );
+
+    TransferOffer unsupported = acceptableOffer;
+    unsupported.sellOnPercentage = 20;
+
+    const ClubTransferNegotiationResponse unsupportedResult =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, unsupported
+        );
+
+    expect(
+        unsupportedResult.decision ==
+            ClubTransferNegotiationDecision::Rejected &&
+            session.round == 0,
+        "Una condicion no implementada no debe "
+        "consumir rondas."
+    );
+
+    // La primera oferta baja genera contraoferta.
+    const ClubTransferNegotiationResponse first =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, lowOffer
+        );
+
+    expect(
+        first.decision ==
+            ClubTransferNegotiationDecision::CounterOffer &&
+            session.round == 1 &&
+            !session.completed &&
+            session.lastOffer.transferFee ==
+                lowOffer.transferFee,
+        "La primera oferta debe registrar una ronda "
+        "y mantener la negociacion abierta."
+    );
+
+    expect(
+        first.counterOffer.transferFee >
+            lowOffer.transferFee,
+        "La contraoferta debe superar "
+        "la propuesta insuficiente."
+    );
+
+    // Una sesion nueva puede cerrarse por acuerdo.
+    ClubTransferNegotiationSession acceptedSession =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    const ClubTransferNegotiationResponse accepted =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            acceptedSession, acceptableOffer
+        );
+
+    expect(
+        accepted.decision ==
+            ClubTransferNegotiationDecision::Accepted &&
+            acceptedSession.completed &&
+            acceptedSession.accepted &&
+            acceptedSession.round == 1 &&
+            acceptedSession.agreedTerms.transferFee ==
+                acceptableOffer.transferFee,
+        "Una oferta aceptada debe registrar "
+        "el acuerdo y cerrar la sesion."
+    );
+
+    const ClubTransferNegotiationResponse repeated =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            acceptedSession, acceptableOffer
+        );
+
+    expect(
+        repeated.decision ==
+            ClubTransferNegotiationDecision::Rejected &&
+            acceptedSession.round == 1 &&
+            acceptedSession.accepted,
+        "Un acuerdo cerrado no puede "
+        "volver a consumir rondas."
+    );
+
+    // Agotar las cuatro rondas sin acuerdo.
+    ClubTransferNegotiationSession exhausted =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    for (int i = 0; i < 3; ++i) {
+        const ClubTransferNegotiationResponse response =
+            submitClubTransferNegotiationOffer(
+                career, buyer, seller, player,
+                exhausted, lowOffer
+            );
+
+        expect(
+            response.decision ==
+                ClubTransferNegotiationDecision::CounterOffer &&
+                exhausted.round == i + 1 &&
+                !exhausted.completed,
+            "Las primeras tres ofertas bajas "
+            "deben permitir contraofertas."
+        );
+    }
+
+    const ClubTransferNegotiationResponse last =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            exhausted, lowOffer
+        );
+
+    expect(
+        last.decision ==
+            ClubTransferNegotiationDecision::Rejected &&
+            exhausted.round == 4 &&
+            exhausted.completed &&
+            !exhausted.accepted,
+        "La cuarta oferta insuficiente "
+        "debe terminar la negociacion."
+    );
+
+    const ClubTransferNegotiationResponse afterExhaustion =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            exhausted, acceptableOffer
+        );
+
+    expect(
+        afterExhaustion.decision ==
+            ClubTransferNegotiationDecision::Rejected &&
+            exhausted.round == 4,
+        "No debe poder reabrirse una negociacion agotada."
+    );
+
+    // Retirarse cierra la negociacion sin firmar.
+    ClubTransferNegotiationSession withdrawn =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    withdrawClubTransferNegotiation(withdrawn);
+
+    expect(
+        withdrawn.withdrawn &&
+            withdrawn.completed &&
+            !withdrawn.accepted &&
+            withdrawn.round == 0,
+        "Retirarse debe cerrar la sesion "
+        "sin consumir rondas."
+    );
+
+    const ClubTransferNegotiationResponse afterWithdrawal =
+        submitClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            withdrawn, acceptableOffer
+        );
+
+    expect(
+        afterWithdrawal.decision ==
+            ClubTransferNegotiationDecision::Rejected &&
+            withdrawn.round == 0,
+        "Una sesion abandonada no puede reanudarse."
+    );
+
+    // Una sesion de otra semana tampoco puede avanzar.
+    ClubTransferNegotiationSession outdated =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    Career nextWeek = career;
+    ++nextWeek.currentWeek;
+
+    const ClubTransferNegotiationResponse stale =
+        submitClubTransferNegotiationOffer(
+            nextWeek, buyer, seller, player,
+            outdated, acceptableOffer
+        );
+
+    expect(
+        stale.decision ==
+            ClubTransferNegotiationDecision::Rejected &&
+            outdated.round == 0,
+        "Una negociacion de otra semana "
+        "no debe consumir rondas."
+    );
+
+    expect(
+        buyer.budget == buyerBudget &&
+            seller.budget == sellerBudget &&
+            buyer.players.size() == buyerPlayers &&
+            seller.players.size() == sellerPlayers,
+        "Negociar, aceptar o retirarse no debe "
+        "mover dinero ni jugadores."
+    );
+}
+
+void testClubTransferNegotiationOfferEvaluation() {
+    Career career;
+    career.currentSeason = 3;
+    career.currentWeek = 2;
+
+    Team buyer = makeTeam(
+        "Comprador Ofertas",
+        "primera division",
+        70, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        100000000
+    );
+
+    Team seller = makeTeam(
+        "Vendedor Ofertas",
+        "primera division",
+        68, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        8000000
+    );
+
+    buyer.budget = 100000000;
+
+    expect(
+        !seller.players.empty(),
+        "La prueba necesita un jugador vendedor."
+    );
+
+    const Player& player = seller.players.front();
+
+    ClubTransferNegotiationSession session =
+        beginClubTransferNegotiation(
+            career, buyer, seller, player
+        );
+
+    const long long buyerBudget = buyer.budget;
+    const long long sellerBudget = seller.budget;
+    const size_t buyerPlayers = buyer.players.size();
+    const size_t sellerPlayers = seller.players.size();
+
+    TransferOffer acceptedOffer;
+    acceptedOffer.transferFee =
+        session.sellerDemand.transferFee;
+
+    expect(
+        acceptedOffer.transferFee > 0 &&
+            acceptedOffer.transferFee <= buyer.budget,
+        "La prueba debe disponer de presupuesto "
+        "para una oferta aceptable."
+    );
+
+    const ClubTransferNegotiationResponse accepted =
+        evaluateClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, acceptedOffer
+        );
+
+    expect(
+        accepted.decision ==
+            ClubTransferNegotiationDecision::Accepted,
+        "El vendedor debe aceptar una oferta "
+        "que cubra su expectativa."
+    );
+
+    TransferOffer lowOffer;
+    lowOffer.transferFee = max(
+        1LL,
+        session.sellerDemand.transferFee / 2
+    );
+
+    const ClubTransferNegotiationResponse counter =
+        evaluateClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, lowOffer
+        );
+
+    expect(
+        counter.decision ==
+            ClubTransferNegotiationDecision::CounterOffer &&
+            counter.counterOffer.transferFee >
+                lowOffer.transferFee,
+        "Una propuesta baja debe generar "
+        "una contraoferta superior."
+    );
+
+    TransferOffer invalidOffer;
+    invalidOffer.transferFee = 0;
+
+    const ClubTransferNegotiationResponse invalid =
+        evaluateClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, invalidOffer
+        );
+
+    expect(
+        invalid.decision ==
+            ClubTransferNegotiationDecision::Rejected,
+        "Una oferta sin importe debe rechazarse."
+    );
+
+    TransferOffer unsupported = acceptedOffer;
+    unsupported.sellOnPercentage = 20;
+
+    const ClubTransferNegotiationResponse unsupportedResult =
+        evaluateClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            session, unsupported
+        );
+
+    expect(
+        unsupportedResult.decision ==
+            ClubTransferNegotiationDecision::Rejected,
+        "Las condiciones aun no implementadas "
+        "no deben aceptarse silenciosamente."
+    );
+
+    ClubTransferNegotiationSession finalRound = session;
+    finalRound.round = finalRound.maxRounds - 1;
+
+    const ClubTransferNegotiationResponse rejected =
+        evaluateClubTransferNegotiationOffer(
+            career, buyer, seller, player,
+            finalRound, lowOffer
+        );
+
+    expect(
+        rejected.decision ==
+            ClubTransferNegotiationDecision::Rejected,
+        "Una ultima oferta insuficiente "
+        "debe rechazarse."
+    );
+
+    Career nextSeason = career;
+    ++nextSeason.currentSeason;
+
+    const ClubTransferNegotiationResponse stale =
+        evaluateClubTransferNegotiationOffer(
+            nextSeason, buyer, seller, player,
+            session, acceptedOffer
+        );
+
+    expect(
+        stale.decision ==
+            ClubTransferNegotiationDecision::Rejected,
+        "Una sesion de otra temporada "
+        "no debe aceptar ofertas."
+    );
+
+    expect(
+        session.round == 0 &&
+            !session.completed &&
+            !session.accepted &&
+            buyer.budget == buyerBudget &&
+            seller.budget == sellerBudget &&
+            buyer.players.size() == buyerPlayers &&
+            seller.players.size() == sellerPlayers,
+        "Evaluar ofertas no debe modificar "
+        "la sesion, presupuestos ni plantillas."
+    );
+}
+
+void testClubTransferNegotiationInitialization() {
+    Career career;
+
+    career.currentSeason = 3;
+    career.currentWeek = 2;
+
+    Team buyer = makeTeam(
+        "Comprador Interactivo",
+        "primera division",
+        70, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        9000000
+    );
+
+    Team seller = makeTeam(
+        "Vendedor Interactivo",
+        "primera division",
+        68, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        8000000
+    );
+
+    expect(
+        !seller.players.empty(),
+        "La prueba necesita un jugador vendedor."
+    );
+
+    const Player& player = seller.players.front();
+
+    const long long buyerBudget = buyer.budget;
+    const long long sellerBudget = seller.budget;
+
+    const size_t buyerPlayers = buyer.players.size();
+    const size_t sellerPlayers = seller.players.size();
+
+    ClubTransferNegotiationSession session =
+        beginClubTransferNegotiation(
+            career,
+            buyer,
+            seller,
+            player
+        );
+
+    expect(
+        session.buyerClubName == buyer.name &&
+            session.sellerClubName == seller.name &&
+            session.playerName == player.name,
+        "La sesion debe identificar ambos clubes "
+        "y el jugador."
+    );
+
+    expect(
+        session.startSeason == 3 &&
+            session.startWeek == 2,
+        "La sesion debe registrar el momento "
+        "de inicio."
+    );
+
+    expect(
+        session.sellerDemand.transferFee > 0,
+        "El vendedor debe establecer "
+        "una expectativa economica positiva."
+    );
+
+    expect(
+        session.round == 0 &&
+            session.maxRounds == 4 &&
+            !session.completed &&
+            !session.accepted &&
+            !session.withdrawn,
+        "La negociacion debe comenzar abierta "
+        "y sin rondas consumidas."
+    );
+
+    expect(
+        session.lastOffer.transferFee == 0 &&
+            session.agreedTerms.transferFee == 0,
+        "No debe existir una oferta presentada "
+        "ni un acuerdo al iniciar."
+    );
+
+    expect(
+        buyer.budget == buyerBudget &&
+            seller.budget == sellerBudget &&
+            buyer.players.size() == buyerPlayers &&
+            seller.players.size() == sellerPlayers,
+        "Iniciar la negociacion no debe "
+        "modificar clubes ni presupuestos."
+    );
+
+    ClubTransferNegotiationSession invalid =
+        beginClubTransferNegotiation(
+            career,
+            buyer,
+            buyer,
+            player
+        );
+
+    expect(
+        invalid.completed &&
+            !invalid.accepted,
+        "No debe permitirse negociar "
+        "con el mismo club."
+    );
+}
+
+void testRenewalNegotiationRoundLifecycle() {
+    Team team = makeTeam(
+        "Club Rondas",
+        "primera division",
+        70, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        9000000
+    );
+
+    expect(!team.players.empty(),
+           "Se necesita un jugador para las pruebas de rondas.");
+
+    Player& player = team.players.front();
+    player.name = "Jugador Rondas";
+    player.age = 26;
+    player.wage = 25000;
+    player.value = 500000;
+    player.contractWeeks = 52;
+    player.happiness = 80;
+    player.wantsToLeave = false;
+    player.promisedRole.clear();
+
+    const NegotiationPromise promise =
+        NegotiationPromise::Starter;
+
+    const int currentWeek = 1;
+
+    RenewalNegotiationSession session =
+        beginRenewalNegotiation(
+            team, player, promise, currentWeek
+        );
+
+    const ContractOffer requested = session.requestedTerms;
+
+    ContractOffer negotiable = requested;
+    negotiable.wage =
+        max(1LL, requested.wage * 75 / 100);
+
+    const long long originalBudget = team.budget;
+    const long long originalWage = player.wage;
+    const int originalWeeks = player.contractWeeks;
+
+    const RenewalNegotiationResponse first =
+        submitRenewalNegotiationOffer(
+            team, player, session, negotiable,
+            promise, currentWeek
+        );
+
+    expect(first.decision ==
+               RenewalNegotiationDecision::CounterOffer,
+           "La primera propuesta debe generar una contraoferta.");
+
+    expect(session.round == 1 &&
+               !session.completed &&
+               session.lastOffer.wage == negotiable.wage,
+           "La primera oferta debe avanzar la negociacion una ronda.");
+
+    const RenewalNegotiationResponse second =
+        submitRenewalNegotiationOffer(
+            team, player, session, requested,
+            promise, currentWeek
+        );
+
+    expect(second.decision ==
+               RenewalNegotiationDecision::Accepted,
+           "Aceptar las exigencias debe cerrar el acuerdo.");
+
+    expect(session.round == 2 && session.completed && session.accepted,
+           "La aceptacion debe cerrar la sesion en la segunda ronda.");
+
+    const RenewalNegotiationResponse repeated =
+        submitRenewalNegotiationOffer(
+            team, player, session, requested,
+            promise, currentWeek
+        );
+
+    expect(repeated.decision ==
+               RenewalNegotiationDecision::Rejected &&
+               session.round == 2,
+           "Una sesion cerrada no debe admitir mas ofertas.");
+
+    RenewalNegotiationSession invalidSession =
+        beginRenewalNegotiation(
+            team, player, promise, currentWeek
+        );
+
+    ContractOffer invalid = requested;
+    invalid.wage = 0;
+
+    const RenewalNegotiationResponse invalidResult =
+        submitRenewalNegotiationOffer(
+            team, player, invalidSession, invalid,
+            promise, currentWeek
+        );
+
+    expect(invalidResult.decision ==
+               RenewalNegotiationDecision::Rejected &&
+               invalidSession.round == 0 &&
+               !invalidSession.completed &&
+               !invalidSession.accepted,
+           "Una oferta invalida no debe consumir rondas.");
+
+    RenewalNegotiationSession exhausted =
+        beginRenewalNegotiation(
+            team, player, promise, currentWeek
+        );
+
+    for (int i = 0; i < 3; ++i) {
+        const RenewalNegotiationResponse response =
+            submitRenewalNegotiationOffer(
+                team, player, exhausted, negotiable,
+                promise, currentWeek
+            );
+
+        expect(response.decision ==
+                   RenewalNegotiationDecision::CounterOffer,
+               "Las primeras tres rondas deben permitir contraofertas.");
+
+        expect(exhausted.round == i + 1 &&
+                   !exhausted.completed,
+               "Las rondas intermedias deben mantener la sesion abierta.");
+    }
+
+    const RenewalNegotiationResponse last =
+        submitRenewalNegotiationOffer(
+            team, player, exhausted, negotiable,
+            promise, currentWeek
+        );
+
+    expect(last.decision ==
+               RenewalNegotiationDecision::Rejected &&
+               exhausted.round == 4 &&
+               exhausted.completed &&
+               !exhausted.accepted,
+           "La cuarta ronda insuficiente debe terminar la negociacion.");
+
+    RenewalNegotiationSession withdrawn =
+        beginRenewalNegotiation(
+            team, player, promise, currentWeek
+        );
+
+    withdrawRenewalNegotiation(withdrawn);
+
+    expect(withdrawn.withdrawn &&
+               withdrawn.completed &&
+               !withdrawn.accepted &&
+               withdrawn.round == 0,
+           "Retirarse debe cerrar la sesion sin consumir rondas.");
+
+    const RenewalNegotiationResponse afterWithdrawal =
+        submitRenewalNegotiationOffer(
+            team, player, withdrawn, requested,
+            promise, currentWeek
+        );
+
+    expect(afterWithdrawal.decision ==
+               RenewalNegotiationDecision::Rejected &&
+               withdrawn.round == 0,
+           "Una sesion abandonada no debe poder reanudarse.");
+
+    expect(team.budget == originalBudget &&
+               player.wage == originalWage &&
+               player.contractWeeks == originalWeeks,
+           "Las rondas no deben modificar las finanzas ni el contrato.");
+}
+
+void testRenewalAvailableInNextSeason() {
+    const NegotiationPromise promise =
+        NegotiationPromise::Starter;
+
+    Career career;
+    career.currentSeason = 4;
+    career.currentWeek = 1;
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Club Nueva Temporada",
+            "primera division",
+            70, 3, 3,
+            "Balanced",
+            "Equilibrado",
+            100000000
+        )
+    );
+
+    career.setActiveDivision("primera division");
+
+    career.myTeam =
+        career.findTeamByName("Club Nueva Temporada");
+
+    expect(
+        career.myTeam != nullptr &&
+            !career.myTeam->players.empty(),
+        "La prueba necesita un club con jugadores."
+    );
+
+    Team& team = *career.myTeam;
+    team.budget = 100000000;
+
+    Player& player = team.players.front();
+
+    player.name = "Jugador Nueva Temporada";
+    player.age = 26;
+    player.value = 500000;
+    player.wage = 25000;
+    player.contractWeeks = 40;
+    player.happiness = 75;
+    player.wantsToLeave = false;
+    player.promisedRole.clear();
+
+    // El futbolista ya renovo en la temporada 4.
+    player.lastRenewedSeason = career.currentSeason;
+
+    const long long initialBudget = team.budget;
+    const long long initialWage = player.wage;
+    const int initialContract = player.contractWeeks;
+
+    const ServiceResult blocked =
+        renewPlayerContractService(
+            career,
+            player.name,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    expect(
+        !blocked.ok,
+        "La renovacion repetida debe rechazarse "
+        "durante la misma temporada."
+    );
+
+    expect(
+        team.budget == initialBudget &&
+            player.wage == initialWage &&
+            player.contractWeeks == initialContract,
+        "Un rechazo no debe alterar las finanzas "
+        "ni las condiciones del contrato."
+    );
+
+    // Reproducir el cambio de temporada del motor.
+    ++career.currentSeason;
+    career.currentWeek = 1;
+
+    expect(
+        career.currentSeason == 5 &&
+            player.lastRenewedSeason == 4,
+        "El historial debe conservar la temporada "
+        "anterior sin bloquear la nueva."
+    );
+
+    RenewalNegotiationSession newSession =
+        beginRenewalNegotiation(
+            team,
+            player,
+            promise,
+            career.currentWeek
+        );
+
+    const ContractOffer requested =
+        newSession.requestedTerms;
+
+    const RenewalNegotiationResponse accepted =
+        submitRenewalNegotiationOffer(
+            team,
+            player,
+            newSession,
+            requested,
+            promise,
+            career.currentWeek
+        );
+
+    expect(
+        accepted.decision ==
+            RenewalNegotiationDecision::Accepted &&
+            newSession.completed &&
+            newSession.accepted,
+        "El jugador debe poder aceptar una nueva "
+        "oferta durante la temporada siguiente."
+    );
+
+    const ServiceResult signedContract =
+        finalizeRenewalNegotiationService(
+            career,
+            newSession,
+            promise
+        );
+
+    expect(
+        signedContract.ok &&
+            newSession.contractSigned,
+        "La nueva renovacion debe poder formalizarse."
+    );
+
+    expect(
+        player.lastRenewedSeason == career.currentSeason,
+        "La nueva firma debe registrar "
+        "la temporada 5."
+    );
+
+    const long long budgetAfterSigning = team.budget;
+    const long long wageAfterSigning = player.wage;
+    const int contractAfterSigning = player.contractWeeks;
+    const long long clauseAfterSigning = player.releaseClause;
+
+    const ServiceResult repeated =
+        renewPlayerContractService(
+            career,
+            player.name,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    expect(
+        !repeated.ok,
+        "No debe permitirse una segunda renovacion "
+        "durante la temporada 5."
+    );
+
+    expect(
+        team.budget == budgetAfterSigning &&
+            player.wage == wageAfterSigning &&
+            player.contractWeeks == contractAfterSigning &&
+            player.releaseClause == clauseAfterSigning,
+        "Una segunda renovacion bloqueada no debe "
+        "modificar el contrato ni el presupuesto."
+    );
+}
+
+void testInteractiveRenewalSigningService() {
+    const NegotiationPromise promise =
+        NegotiationPromise::Starter;
+
+    Career career;
+    career.currentSeason = 1;
+    career.currentWeek = 1;
+
+    career.allTeams.push_back(
+        makeTeam(
+            "Club Firma",
+            "primera division",
+            70, 3, 3,
+            "Balanced",
+            "Equilibrado",
+            100000000
+        )
+    );
+
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Club Firma");
+
+    expect(career.myTeam != nullptr,
+           "La prueba necesita un club controlado.");
+
+    Team& team = *career.myTeam;
+    team.budget = 100000000;
+
+    expect(!team.players.empty(),
+           "La prueba necesita un jugador para renovar.");
+
+    Player& player = team.players.front();
+
+    player.name = "Jugador Firma";
+    player.age = 26;
+    player.value = 500000;
+    player.wage = 25000;
+    player.contractWeeks = 40;
+    player.happiness = 75;
+    player.wantsToLeave = false;
+    player.promisedRole.clear();
+
+    RenewalNegotiationSession session =
+        beginRenewalNegotiation(
+            team,
+            player,
+            promise,
+            career.currentWeek
+        );
+
+    const ContractOffer offer = session.requestedTerms;
+
+    const RenewalNegotiationResponse response =
+        submitRenewalNegotiationOffer(
+            team,
+            player,
+            session,
+            offer,
+            promise,
+            career.currentWeek
+        );
+
+    expect(response.decision ==
+               RenewalNegotiationDecision::Accepted &&
+               session.completed &&
+               session.accepted,
+           "La oferta completa debe generar un acuerdo aceptado.");
+
+    const long long originalBudget = team.budget;
+
+    const long long upfrontCost =
+        offer.signingBonus +
+        offer.agentFee +
+        offer.loyaltyBonus;
+
+    const size_t originalPromises =
+        career.activePromises.size();
+
+    ServiceResult signedResult =
+        finalizeRenewalNegotiationService(
+            career,
+            session,
+            promise
+        );
+
+    expect(signedResult.ok,
+           string("La firma debe completarse: ") +
+               joinLines(signedResult.messages));
+
+    expect(session.contractSigned,
+           "La sesion debe registrar que el contrato fue firmado.");
+
+    expect(player.lastRenewedSeason == career.currentSeason,
+           "La renovacion debe registrar la temporada actual.");
+
+    const long long budgetBeforeRepeatedRenewal = team.budget;
+
+    const ServiceResult repeatedRenewal =
+        renewPlayerContractService(
+            career,
+            player.name,
+            NegotiationProfile::Balanced,
+            promise
+        );
+
+    expect(!repeatedRenewal.ok &&
+               team.budget == budgetBeforeRepeatedRenewal,
+           "No se debe renovar dos veces al mismo jugador en una temporada.");
+
+    expect(player.wage == offer.wage &&
+               player.contractWeeks == offer.contractWeeks &&
+               player.releaseClause == offer.releaseClause,
+           "La firma debe aplicar las condiciones pactadas.");
+
+    expect(team.budget == originalBudget - upfrontCost,
+           "Las primas y comisiones deben descontarse una sola vez.");
+
+    expect(!player.wantsToLeave &&
+               player.happiness >= 75,
+           "La renovacion debe mejorar la situacion del jugador.");
+
+    expect(career.activePromises.size() ==
+               originalPromises + 1,
+           "La promesa de titularidad debe registrarse.");
+
+    const long long budgetAfterSigning = team.budget;
+    const long long wageAfterSigning = player.wage;
+    const int weeksAfterSigning = player.contractWeeks;
+    const size_t promisesAfterSigning =
+        career.activePromises.size();
+
+    ServiceResult duplicateResult =
+        finalizeRenewalNegotiationService(
+            career,
+            session,
+            promise
+        );
+
+    expect(!duplicateResult.ok,
+           "No se debe permitir una segunda firma.");
+
+    expect(team.budget == budgetAfterSigning &&
+               player.wage == wageAfterSigning &&
+               player.contractWeeks == weeksAfterSigning &&
+               career.activePromises.size() == promisesAfterSigning,
+           "La doble firma no debe alterar el presupuesto ni el contrato.");
+
+    Career poorCareer;
+    poorCareer.currentSeason = 1;
+    poorCareer.currentWeek = 1;
+
+    poorCareer.allTeams.push_back(
+        makeTeam(
+            "Club Sin Fondos",
+            "primera division",
+            70, 3, 3,
+            "Balanced",
+            "Equilibrado",
+            1000000
+        )
+    );
+
+    poorCareer.setActiveDivision("primera division");
+    poorCareer.myTeam =
+        poorCareer.findTeamByName("Club Sin Fondos");
+
+    expect(poorCareer.myTeam != nullptr,
+           "Se necesita el club de presupuesto insuficiente.");
+
+    Team& poorTeam = *poorCareer.myTeam;
+
+    expect(!poorTeam.players.empty(),
+           "El club sin fondos necesita un jugador.");
+
+    Player& poorPlayer = poorTeam.players.front();
+
+    poorPlayer.name = "Jugador Sin Fondos";
+    poorPlayer.age = 26;
+    poorPlayer.value = 500000;
+    poorPlayer.wage = 25000;
+    poorPlayer.contractWeeks = 40;
+    poorPlayer.happiness = 75;
+    poorPlayer.wantsToLeave = false;
+    poorPlayer.promisedRole.clear();
+
+    RenewalNegotiationSession poorSession =
+        beginRenewalNegotiation(
+            poorTeam,
+            poorPlayer,
+            promise,
+            poorCareer.currentWeek
+        );
+
+    const ContractOffer poorOffer =
+        poorSession.requestedTerms;
+
+    const RenewalNegotiationResponse poorAgreement =
+        submitRenewalNegotiationOffer(
+            poorTeam,
+            poorPlayer,
+            poorSession,
+            poorOffer,
+            promise,
+            poorCareer.currentWeek
+        );
+
+    expect(poorAgreement.decision ==
+               RenewalNegotiationDecision::Accepted,
+           "El representante puede aceptar antes de verificar fondos.");
+
+    const long long requiredBudget =
+        poorOffer.signingBonus +
+        poorOffer.agentFee +
+        poorOffer.loyaltyBonus +
+        poorOffer.wage * 6;
+
+    expect(requiredBudget > 0,
+           "La prueba necesita un compromiso financiero positivo.");
+
+    poorTeam.budget = requiredBudget - 1;
+
+    const long long insufficientBudget = poorTeam.budget;
+    const long long previousWage = poorPlayer.wage;
+    const int previousWeeks = poorPlayer.contractWeeks;
+    const long long previousClause = poorPlayer.releaseClause;
+    const size_t previousPromises =
+        poorCareer.activePromises.size();
+
+    ServiceResult insufficientResult =
+        finalizeRenewalNegotiationService(
+            poorCareer,
+            poorSession,
+            promise
+        );
+
+    expect(!insufficientResult.ok,
+           "Un presupuesto insuficiente debe impedir la firma.");
+
+    expect(poorTeam.budget == insufficientBudget &&
+               poorPlayer.wage == previousWage &&
+               poorPlayer.contractWeeks == previousWeeks &&
+               poorPlayer.releaseClause == previousClause &&
+               poorCareer.activePromises.size() == previousPromises &&
+               !poorSession.contractSigned &&
+               poorPlayer.lastRenewedSeason != poorCareer.currentSeason,
+           "La firma fallida no debe modificar contratos ni finanzas.");
+
+    // Una firma fallida debe poder reintentarse con fondos suficientes.
+    poorTeam.budget = requiredBudget + 100000;
+
+    ServiceResult recoveredResult =
+        finalizeRenewalNegotiationService(
+            poorCareer,
+            poorSession,
+            promise
+        );
+
+    expect(recoveredResult.ok && poorSession.contractSigned,
+           string("El acuerdo debe poder firmarse al recuperar fondos: ") +
+               joinLines(recoveredResult.messages));
+
+    expect(
+        poorPlayer.lastRenewedSeason == poorCareer.currentSeason,
+        "Una firma recuperada debe registrar la temporada."
+    );
+
+    // Una negociacion abandonada nunca puede formalizarse.
+    RenewalNegotiationSession withdrawn =
+        beginRenewalNegotiation(
+            poorTeam,
+            poorPlayer,
+            promise,
+            poorCareer.currentWeek
+        );
+
+    withdrawRenewalNegotiation(withdrawn);
+
+    const long long budgetBeforeWithdrawal = poorTeam.budget;
+
+    ServiceResult withdrawnResult =
+        finalizeRenewalNegotiationService(
+            poorCareer,
+            withdrawn,
+            promise
+        );
+
+    expect(!withdrawnResult.ok &&
+               !withdrawn.contractSigned &&
+               poorTeam.budget == budgetBeforeWithdrawal,
+           "Una negociacion abandonada no debe generar gastos.");
+}
+
 void testNegotiationTracksAgentCosts() {
     Career career;
     Team team = makeTeam("Club Grande", "primera division", 74, 4, 4, "Pressing", "Contra-presion", 1500000);
@@ -4332,6 +10749,38 @@ void testAnalyticsAndInboxServicesProduceUsefulBlocks() {
 
 void testGameSettingsCycleAndDifficultyImpact() {
     GameSettings settings;
+
+    const GameDifficulty previousDifficulty =
+        currentCareerRuntimeContext().difficulty;
+
+    {
+        CareerRuntimeContext context =
+            currentCareerRuntimeContext();
+
+        ScopedCareerRuntimeContext scopedContext(context);
+
+        setGameDifficulty(GameDifficulty::Realistic);
+
+        expect(
+            currentCareerRuntimeContext().difficulty ==
+                GameDifficulty::Realistic,
+            "El contexto debe transmitir dificultad realista."
+        );
+
+        setGameDifficulty(GameDifficulty::Accessible);
+
+        expect(
+            currentCareerRuntimeContext().difficulty ==
+                GameDifficulty::Accessible,
+            "El contexto debe permitir cambiar de dificultad."
+        );
+    }
+
+    expect(
+        currentCareerRuntimeContext().difficulty ==
+            previousDifficulty,
+        "Al cerrar el contexto debe restaurarse la dificultad anterior."
+    );
     settings.volume = 70;
     expect(game_settings::nextVolume(settings.volume) == 75,
            "El volumen debe ciclar al siguiente escalon previsto.");
@@ -4452,6 +10901,191 @@ void testLegacyDivisionIdentifiersCanonicalizeOnLoad() {
            "Los equipos del save legacy deben quedar normalizados al ID canonico.");
     expect(loaded.myTeam != nullptr && loaded.myTeam->division == "primera division",
            "El club usuario debe mantener la division canonica tras la migracion.");
+
+    // Regression: a valid unemployed career must survive serialization.
+    Career unemployed = original;
+    unemployed.myTeam = unemployed.findTeamByName("Audax Italiano");
+    expect(unemployed.myTeam != nullptr,
+           "La prueba de desempleo requiere un club inicial.");
+
+    unemployed.syncActiveHumanManager();
+    unemployed.myTeam = nullptr;
+    unemployed.syncActiveHumanManager();
+
+    if (unemployed.schedule.empty()) {
+        unemployed.schedule.resize(1);
+    }
+
+    expect(!unemployed.humanManagers.empty() &&
+               unemployed.humanManagers.front().teamName.empty(),
+           "El perfil desempleado debe conservar el club vacio.");
+
+    ostringstream unemployedEncoded;
+    expect(save_serialization::serializeCareer(unemployedEncoded, unemployed),
+           "La carrera desempleada debe poder serializarse.");
+
+    istringstream unemployedInput(unemployedEncoded.str());
+    Career unemployedLoaded;
+    expect(save_serialization::deserializeCareer(unemployedInput, unemployedLoaded),
+           "Una carrera valida sin club debe poder cargarse.");
+
+    expect(unemployedLoaded.myTeam == nullptr,
+           "Cargar una carrera desempleada no debe asignar un club.");
+
+    expect(!unemployedLoaded.humanManagers.empty() &&
+               unemployedLoaded.activeHumanManagerIndex >= 0 &&
+               unemployedLoaded.activeHumanManagerIndex <
+                   static_cast<int>(unemployedLoaded.humanManagers.size()) &&
+               unemployedLoaded.humanManagers[
+                   static_cast<size_t>(unemployedLoaded.activeHumanManagerIndex)
+               ].teamName.empty(),
+           "La carga debe conservar el perfil del entrenador sin club.");
+
+    expect(unemployedLoaded.managerName == unemployed.managerName &&
+               unemployedLoaded.managerReputation == unemployed.managerReputation,
+           "La carga debe conservar la identidad y reputacion del entrenador.");
+
+    expect(unemployedLoaded.currentSeason == unemployed.currentSeason &&
+               unemployedLoaded.currentWeek == unemployed.currentWeek,
+           "La carga sin club debe conservar temporada y semana.");
+}
+
+void testUnemployedCareerDiskRoundTrip() {
+    // Regression: saving a career without a club must preserve
+    // the unemployed manager and the career calendar on disk.
+    const string savePath = processScopedTestPath(
+        "build-ci/footballito_unemployed_roundtrip_test.txt"
+    );
+    const string resolvedPath = resolveProjectPath(savePath);
+
+    expect(
+        !pathExists(resolvedPath) &&
+        !pathExists(resolvedPath + ".bak") &&
+        !pathExists(resolvedPath + ".tmp"),
+        "La ruta exclusiva de la prueba debe estar libre."
+    );
+
+    // Only files belonging to this test can be deleted.
+    struct OwnedTestSaveCleanup {
+        string path;
+
+        ~OwnedTestSaveCleanup() {
+            std::remove(path.c_str());
+            std::remove((path + ".bak").c_str());
+            std::remove((path + ".tmp").c_str());
+        }
+    } cleanup{resolvedPath};
+
+    Career unemployed;
+    unemployed.currentSeason = 4;
+    unemployed.currentWeek = 3;
+    unemployed.currentDate =
+        footballito_calendar::Date{2026, 1, 19};
+    unemployed.currentDay = 1;
+    unemployed.managerName = "DT Laboral Ficticio";
+    unemployed.managerReputation = 73;
+
+    unemployed.allTeams.push_back(
+        makeTeam(
+            "Club Laboral Norte",
+            "primera division",
+            68, 3, 3,
+            "Balanced", "Equilibrado"
+        )
+    );
+
+    unemployed.allTeams.push_back(
+        makeTeam(
+            "Club Laboral Sur",
+            "primera division",
+            65, 3, 3,
+            "Balanced", "Equilibrado"
+        )
+    );
+
+    unemployed.setActiveDivision("primera division");
+    unemployed.myTeam =
+        unemployed.findTeamByName("Club Laboral Norte");
+
+    expect(
+        unemployed.myTeam != nullptr,
+        "La prueba necesita un club ficticio inicial."
+    );
+
+    unemployed.syncActiveHumanManager();
+
+    unemployed.schedule.assign(
+        8,
+        vector<pair<int, int>>{{0, 1}}
+    );
+
+    unemployed.myTeam = nullptr;
+    unemployed.syncActiveHumanManager();
+    unemployed.saveFile = savePath;
+
+    expect(
+        unemployed.activeHumanManagerIndex >= 0 &&
+        unemployed.activeHumanManagerIndex <
+            static_cast<int>(unemployed.humanManagers.size()) &&
+        unemployed.humanManagers[
+            static_cast<size_t>(
+                unemployed.activeHumanManagerIndex
+            )
+        ].teamName.empty(),
+        "El entrenador debe estar desempleado antes del guardado."
+    );
+
+    expect(
+        unemployed.saveCareer(),
+        "Debe guardarse una carrera ficticia sin club."
+    );
+
+    Career loaded;
+    loaded.saveFile = savePath;
+
+    expect(
+        loaded.loadCareer(),
+        "Debe cargarse una carrera desempleada desde disco."
+    );
+
+    expect(
+        loaded.myTeam == nullptr,
+        "La carga no debe contratar automaticamente al entrenador."
+    );
+
+    expect(
+        loaded.activeHumanManagerIndex >= 0 &&
+        loaded.activeHumanManagerIndex <
+            static_cast<int>(loaded.humanManagers.size()) &&
+        loaded.humanManagers[
+            static_cast<size_t>(
+                loaded.activeHumanManagerIndex
+            )
+        ].teamName.empty(),
+        "La carga debe conservar el perfil sin club."
+    );
+
+    expect(
+        loaded.managerName == unemployed.managerName &&
+        loaded.managerReputation == unemployed.managerReputation,
+        "La carga debe preservar identidad y reputacion."
+    );
+
+    expect(
+        loaded.currentSeason == unemployed.currentSeason &&
+        loaded.currentWeek == unemployed.currentWeek &&
+        loaded.currentDay == unemployed.currentDay &&
+        loaded.currentDate.year == unemployed.currentDate.year &&
+        loaded.currentDate.month == unemployed.currentDate.month &&
+        loaded.currentDate.day == unemployed.currentDate.day,
+        "La carga debe conservar el calendario completo."
+    );
+
+    expect(
+        loaded.getActiveTeamCount() > 0 &&
+        !loaded.schedule.empty(),
+        "La carrera cargada debe conservar una liga activa."
+    );
 }
 
 void testManagerHubDigestCombinesStaffAndAgenda() {
@@ -5034,6 +11668,929 @@ void testMatchInjuryTriggersRealReplacement() {
            "La cronologia debe reflejar el cambio obligado por lesion.");
 }
 
+void testAiSubstitutionsKeepInitialBench() {
+    Team team = makeTeam(
+        "Banquillo Estable IA", "primera division",
+        70, 4, 4, "Balanced", "Equilibrado", 800000
+    );
+
+    Team opponent = makeTeam(
+        "Rival Banquillo", "primera division",
+        69, 3, 3, "Balanced", "Equilibrado", 800000
+    );
+
+    const vector<int> startingXi =
+        team.getStartingXIIndices();
+
+    const vector<int> initialBench =
+        team.getBenchIndices(7);
+
+    expect(
+        startingXi.size() == 11 &&
+        initialBench.size() >= 2,
+        "Se necesitan titulares y suplentes iniciales."
+    );
+
+    for (int index : startingXi) {
+        Player& player =
+            team.players[static_cast<size_t>(index)];
+
+        player.fitness = 25;
+        player.currentForm = 20;
+        player.fatigueLoad = 90;
+    }
+
+    for (int index : initialBench) {
+        Player& player =
+            team.players[static_cast<size_t>(index)];
+
+        player.fitness = 95;
+        player.currentForm = 85;
+        player.fatigueLoad = 0;
+        player.injured = false;
+        player.matchesSuspended = 0;
+    }
+
+    vector<int> xi = startingXi;
+    vector<int> participants = startingXi;
+    vector<string> cautioned;
+    MatchTimeline timeline;
+
+    ai_match_manager::applyInMatchManagement(
+        team, opponent, xi, participants, cautioned,
+        60, 0, 1, 11, 0, timeline, &initialBench
+    );
+
+    expect(
+        participants.size() > startingXi.size(),
+        "La IA debe realizar un cambio con titulares agotados."
+    );
+
+    const int substitute = participants.back();
+
+    expect(
+        find(initialBench.begin(), initialBench.end(), substitute)
+            != initialBench.end(),
+        "El suplente debe pertenecer al banquillo inicial."
+    );
+
+    expect(
+        find(startingXi.begin(), startingXi.end(), substitute)
+            == startingXi.end(),
+        "Un titular inicial no debe reingresar."
+    );
+
+    ai_match_manager::applyInMatchManagement(
+        team, opponent, xi, participants, cautioned,
+        75, 0, 1, 11, 0, timeline, &initialBench
+    );
+
+    vector<int> observed;
+
+    for (int index : participants) {
+        expect(
+            find(observed.begin(), observed.end(), index)
+                == observed.end(),
+            "Un futbolista no puede ingresar dos veces."
+        );
+
+        observed.push_back(index);
+    }
+
+    for (size_t i = startingXi.size();
+         i < participants.size(); ++i) {
+        expect(
+            find(initialBench.begin(), initialBench.end(),
+                 participants[i]) != initialBench.end(),
+            "Todos los ingresos deben proceder del banquillo inicial."
+        );
+    }
+}
+void testAiDifficultyInMatchSubstitutions() {
+    Team originalCpu = makeTeam(
+        "IA Dificultad Cambios",
+        "primera division",
+        70, 4, 4,
+        "Balanced", "Equilibrado", 800000
+    );
+
+    Team human = makeTeam(
+        "Usuario Dificultad Cambios",
+        "primera division",
+        69, 3, 3,
+        "Balanced", "Equilibrado", 800000
+    );
+
+    const vector<int> startingXi =
+        originalCpu.getStartingXIIndices();
+
+    const vector<int> startingBench =
+        originalCpu.getBenchIndices(7);
+
+    expect(
+        startingXi.size() == 11 &&
+        startingBench.size() >= 2,
+        "La prueba necesita titulares y suplentes."
+    );
+
+    // El banquillo se fija antes del desgaste del encuentro.
+    for (int index : startingXi) {
+        Player& player =
+            originalCpu.players[static_cast<size_t>(index)];
+
+        player.fitness = 28;
+        player.currentForm = 20;
+        player.fatigueLoad = 90;
+    }
+
+    for (int index : startingBench) {
+        Player& player =
+            originalCpu.players[static_cast<size_t>(index)];
+
+        player.fitness = 94;
+        player.currentForm = 82;
+        player.fatigueLoad = 0;
+        player.injured = false;
+        player.matchesSuspended = 0;
+    }
+
+    auto substitutionsAt = [&](
+        GameDifficulty difficulty,
+        bool facingHuman,
+        int minute,
+        int goalsFor,
+        int goalsAgainst,
+        bool emergency
+    ) {
+        Team cpu = originalCpu;
+
+        vector<int> xi = startingXi;
+        vector<int> participants = startingXi;
+        vector<string> cautioned;
+        MatchTimeline timeline;
+
+        if (emergency) {
+            cpu.players[
+                static_cast<size_t>(xi.front())
+            ].injured = true;
+        }
+
+        CareerRuntimeContext context =
+            currentCareerRuntimeContext();
+
+        context.difficulty = difficulty;
+
+        ScopedCareerRuntimeContext scope(context);
+
+        ai_match_manager::applyInMatchManagement(
+            cpu,
+            human,
+            xi,
+            participants,
+            cautioned,
+            minute,
+            goalsFor,
+            goalsAgainst,
+            11,
+            0,
+            timeline,
+            &startingBench,
+            facingHuman
+        );
+
+        return static_cast<int>(count_if(
+            timeline.events.begin(),
+            timeline.events.end(),
+            [&](const MatchEvent& event) {
+                return event.type ==
+                           MatchEventType::Substitution &&
+                       event.teamName == cpu.name;
+            }
+        ));
+    };
+
+    // En Accesible se posponen los cambios planificados.
+    expect(
+        substitutionsAt(
+            GameDifficulty::Accessible,
+            true, 60, 0, 1, false
+        ) == 0,
+        "Accesible debe esperar antes de sustituir."
+    );
+
+    expect(
+        substitutionsAt(
+            GameDifficulty::Accessible,
+            true, 65, 0, 1, false
+        ) > 0,
+        "Accesible debe permitir cambios desde el minuto 65."
+    );
+
+    // Normal conserva la primera ventana original.
+    expect(
+        substitutionsAt(
+            GameDifficulty::Normal,
+            true, 53, 0, 1, false
+        ) == 0,
+        "Normal no debe adelantar la primera ventana."
+    );
+
+    expect(
+        substitutionsAt(
+            GameDifficulty::Normal,
+            true, 60, 0, 1, false
+        ) > 0,
+        "Normal debe conservar sus cambios desde el minuto 55."
+    );
+
+    // Desafiante reacciona antes cuando va perdiendo.
+    expect(
+        substitutionsAt(
+            GameDifficulty::Challenging,
+            true, 50, 0, 1, false
+        ) > 0,
+        "Desafiante debe reaccionar antes al marcador."
+    );
+
+    // Realista adelanta la sustitucion si existe desgaste.
+    expect(
+        substitutionsAt(
+            GameDifficulty::Realistic,
+            true, 53, 0, 1, false
+        ) > 0,
+        "Realista debe responder al desgaste colectivo."
+    );
+
+    // La atencion medica no depende de la dificultad.
+    expect(
+        substitutionsAt(
+            GameDifficulty::Accessible,
+            true, 30, 0, 1, true
+        ) > 0,
+        "Una lesion debe permitir cambios de emergencia."
+    );
+
+    // Los partidos sin rival humano no reciben ajustes.
+    expect(
+        substitutionsAt(
+            GameDifficulty::Challenging,
+            false, 50, 0, 1, false
+        ) == 0,
+        "CPU-CPU no debe anticipar cambios por dificultad."
+    );
+
+    const int accessibleCpuCpu = substitutionsAt(
+        GameDifficulty::Accessible,
+        false, 60, 0, 1, false
+    );
+
+    const int challengingCpuCpu = substitutionsAt(
+        GameDifficulty::Challenging,
+        false, 60, 0, 1, false
+    );
+
+    const int realisticCpuCpu = substitutionsAt(
+        GameDifficulty::Realistic,
+        false, 60, 0, 1, false
+    );
+
+    expect(
+        accessibleCpuCpu == challengingCpuCpu &&
+        challengingCpuCpu == realisticCpuCpu,
+        "La dificultad no debe alterar sustituciones CPU-CPU."
+    );
+}
+void testAiInMatchTacticsRespectDifficulty() {
+    Team originalCpu = makeTeam(
+        "IA Tactica Dificultad",
+        "primera division",
+        70, 3, 3,
+        "Balanced", "Equilibrado", 800000
+    );
+
+    Team human = makeTeam(
+        "Usuario Tactico",
+        "primera division",
+        70, 3, 3,
+        "Balanced", "Equilibrado", 800000
+    );
+
+    auto evaluate = [&](GameDifficulty difficulty,
+                        bool facingHuman,
+                        int fitness,
+                        int minute,
+                        int goalsFor,
+                        int goalsAgainst) {
+        Team cpu = originalCpu;
+
+        cpu.tactics = "Balanced";
+        cpu.matchInstruction = "Equilibrado";
+        cpu.pressingIntensity = 3;
+        cpu.tempo = 3;
+        cpu.defensiveLine = 3;
+        cpu.lastTacticalChangeMinute = -100;
+
+        for (Player& player : cpu.players) {
+            player.fitness = fitness;
+            player.injured = false;
+            player.matchesSuspended = 0;
+        }
+
+        CareerRuntimeContext runtime =
+            currentCareerRuntimeContext();
+
+        runtime.difficulty = difficulty;
+
+        ScopedCareerRuntimeContext scope(runtime);
+
+        vector<string> events;
+
+        team_ai::applyInMatchCpuAdjustment(
+            cpu,
+            human,
+            minute,
+            goalsFor,
+            goalsAgainst,
+            &events,
+            11,
+            0,
+            11,
+            0,
+            facingHuman
+        );
+
+        return cpu;
+    };
+
+    const Team normal = evaluate(
+        GameDifficulty::Normal,
+        true, 85, 60, 0, 1
+    );
+
+    const Team accessible = evaluate(
+        GameDifficulty::Accessible,
+        true, 85, 60, 0, 1
+    );
+
+    const Team challenging = evaluate(
+        GameDifficulty::Challenging,
+        true, 85, 60, 0, 1
+    );
+
+    expect(
+        accessible.pressingIntensity ==
+            max(1, normal.pressingIntensity - 1) &&
+        accessible.tempo ==
+            max(1, normal.tempo - 1),
+        "Accesible debe moderar presion y ritmo durante el partido."
+    );
+
+    expect(
+        challenging.pressingIntensity ==
+            min(5, normal.pressingIntensity + 1) &&
+        challenging.tempo ==
+            min(5, normal.tempo + 1),
+        "Desafiante debe incrementar la intensidad al remontar."
+    );
+
+    const Team normalTired = evaluate(
+        GameDifficulty::Normal,
+        true, 45, 70, 0, 0
+    );
+
+    const Team realisticTired = evaluate(
+        GameDifficulty::Realistic,
+        true, 45, 70, 0, 0
+    );
+
+    expect(
+        realisticTired.pressingIntensity ==
+            max(1, normalTired.pressingIntensity - 1) &&
+        realisticTired.tempo ==
+            max(1, normalTired.tempo - 1),
+        "Realista debe moderar la exigencia con jugadores agotados."
+    );
+
+    if (normalTired.tactics != "Defensive") {
+        expect(
+            realisticTired.matchInstruction == "Pausar juego",
+            "Realista debe gestionar la posesion con desgaste."
+        );
+    }
+
+    const Team normalLeading = evaluate(
+        GameDifficulty::Normal,
+        true, 85, 75, 1, 0
+    );
+
+    const Team challengingLeading = evaluate(
+        GameDifficulty::Challenging,
+        true, 85, 75, 1, 0
+    );
+
+    const Team realisticLeading = evaluate(
+        GameDifficulty::Realistic,
+        true, 85, 75, 1, 0
+    );
+
+    expect(
+        challengingLeading.defensiveLine ==
+            max(1, normalLeading.defensiveLine - 1),
+        "Desafiante debe proteger una ventaja en el cierre."
+    );
+
+    expect(
+        realisticLeading.defensiveLine ==
+            max(1, normalLeading.defensiveLine - 1),
+        "Realista debe gestionar defensivamente una ventaja."
+    );
+
+    // CPU-CPU: ninguna diferencia por dificultad.
+    const Team normalCpuCpu = evaluate(
+        GameDifficulty::Normal,
+        false, 85, 60, 0, 1
+    );
+
+    const Team accessibleCpuCpu = evaluate(
+        GameDifficulty::Accessible,
+        false, 85, 60, 0, 1
+    );
+
+    const Team challengingCpuCpu = evaluate(
+        GameDifficulty::Challenging,
+        false, 85, 60, 0, 1
+    );
+
+    const Team realisticCpuCpu = evaluate(
+        GameDifficulty::Realistic,
+        false, 85, 60, 0, 1
+    );
+
+    auto sameTacticalState = [](const Team& left,
+                                const Team& right) {
+        return left.tactics == right.tactics &&
+               left.matchInstruction == right.matchInstruction &&
+               left.pressingIntensity == right.pressingIntensity &&
+               left.tempo == right.tempo &&
+               left.defensiveLine == right.defensiveLine &&
+               left.width == right.width &&
+               left.markingStyle == right.markingStyle &&
+               left.lastTacticalChangeMinute ==
+                   right.lastTacticalChangeMinute;
+    };
+
+    expect(
+        sameTacticalState(normalCpuCpu, accessibleCpuCpu) &&
+        sameTacticalState(normalCpuCpu, challengingCpuCpu) &&
+        sameTacticalState(normalCpuCpu, realisticCpuCpu),
+        "Los duelos CPU-CPU deben conservar las mismas tacticas."
+    );
+}
+void testAiTacticalTimelineAndCooldown() {
+    Team originalCpu = makeTeam(
+        "IA Cronologia Tactica", "primera division",
+        70, 3, 3, "Balanced", "Equilibrado", 800000
+    );
+
+    Team human = makeTeam(
+        "Usuario Cronologia", "primera division",
+        70, 3, 3, "Balanced", "Equilibrado", 800000
+    );
+
+    struct Observation {
+        int firstDifficultyEvents = 0;
+        int secondDifficultyEvents = 0;
+        int pressing = 0;
+        int tempo = 0;
+        int defensiveLine = 0;
+        int tacticalChangeMinute = 0;
+        string tactics;
+        string instruction;
+        vector<string> tacticalEvents;
+    };
+
+    auto exercise = [&](GameDifficulty difficulty,
+                        bool facingHuman) {
+        Team cpu = originalCpu;
+
+        cpu.tactics = "Balanced";
+        cpu.matchInstruction = "Equilibrado";
+        cpu.pressingIntensity = 3;
+        cpu.tempo = 3;
+        cpu.defensiveLine = 3;
+        cpu.lastTacticalChangeMinute = -100;
+
+        for (Player& player : cpu.players) {
+            player.fitness = 85;
+            player.injured = false;
+            player.matchesSuspended = 0;
+        }
+
+        vector<int> xi = cpu.getStartingXIIndices();
+        vector<int> participants = xi;
+        vector<int> emptyBench;
+        vector<string> cautioned;
+        MatchTimeline timeline;
+
+        expect(
+            xi.size() == 11,
+            "La integracion necesita un XI completo."
+        );
+
+        CareerRuntimeContext context =
+            currentCareerRuntimeContext();
+
+        context.difficulty = difficulty;
+        ScopedCareerRuntimeContext scope(context);
+
+        auto applyAt = [&](int minute) {
+            ai_match_manager::applyInMatchManagement(
+                cpu, human,
+                xi, participants, cautioned,
+                minute,
+                0, 1,
+                11, 0,
+                timeline,
+                &emptyBench,
+                facingHuman
+            );
+        };
+
+        auto countDifficultyEvents = [&]() {
+            return static_cast<int>(count_if(
+                timeline.events.begin(),
+                timeline.events.end(),
+                [&](const MatchEvent& event) {
+                    return event.type ==
+                               MatchEventType::TacticalChange &&
+                           event.teamName == cpu.name &&
+                           event.description.find(
+                               "el rival intensifica la presion para remontar"
+                           ) != string::npos;
+                }
+            ));
+        };
+
+        applyAt(60);
+
+        Observation result;
+        result.firstDifficultyEvents = countDifficultyEvents();
+
+        // Tres minutos despues no debe repetirse la
+        // misma orden por dificultad.
+        applyAt(63);
+
+        result.secondDifficultyEvents = countDifficultyEvents();
+        result.pressing = cpu.pressingIntensity;
+        result.tempo = cpu.tempo;
+        result.defensiveLine = cpu.defensiveLine;
+        result.tacticalChangeMinute =
+            cpu.lastTacticalChangeMinute;
+        result.tactics = cpu.tactics;
+        result.instruction = cpu.matchInstruction;
+
+        for (const MatchEvent& event : timeline.events) {
+            if (event.type == MatchEventType::TacticalChange &&
+                event.teamName == cpu.name) {
+                result.tacticalEvents.push_back(event.description);
+            }
+        }
+
+        return result;
+    };
+
+    const Observation challenging = exercise(
+        GameDifficulty::Challenging, true
+    );
+
+    expect(
+        challenging.firstDifficultyEvents == 1,
+        "Desafiante debe registrar la reaccion tactica "
+        "en la cronologia."
+    );
+
+    expect(
+        challenging.secondDifficultyEvents ==
+            challenging.firstDifficultyEvents,
+        "La IA no debe repetir su ajuste de dificultad "
+        "antes del intervalo tactico."
+    );
+
+    const Observation normal = exercise(
+        GameDifficulty::Normal, true
+    );
+
+    expect(
+        normal.firstDifficultyEvents == 0 &&
+        normal.secondDifficultyEvents == 0,
+        "Normal no debe emitir eventos de intensidad "
+        "exclusivos de Desafiante."
+    );
+
+    const Observation normalCpuCpu = exercise(
+        GameDifficulty::Normal, false
+    );
+
+    const Observation challengingCpuCpu = exercise(
+        GameDifficulty::Challenging, false
+    );
+
+    expect(
+        normalCpuCpu.tactics ==
+            challengingCpuCpu.tactics &&
+        normalCpuCpu.instruction ==
+            challengingCpuCpu.instruction &&
+        normalCpuCpu.pressing ==
+            challengingCpuCpu.pressing &&
+        normalCpuCpu.tempo ==
+            challengingCpuCpu.tempo &&
+        normalCpuCpu.defensiveLine ==
+            challengingCpuCpu.defensiveLine &&
+        normalCpuCpu.tacticalChangeMinute ==
+            challengingCpuCpu.tacticalChangeMinute &&
+        normalCpuCpu.tacticalEvents ==
+            challengingCpuCpu.tacticalEvents,
+        "La cronologia y tacticas CPU-CPU deben ser "
+        "independientes de la dificultad."
+    );
+}
+
+void testFullMatchDifficultyIntegration() {
+    struct ResetRngOnExit {
+        ~ResetRngOnExit() {
+            resetRandomSeed();
+        }
+    } resetRngOnExit;
+
+    Team originalHome = makeTeam(
+        "Motor Dificultad Local",
+        "primera division",
+        72, 4, 4,
+        "Balanced", "Equilibrado", 850000
+    );
+
+    Team originalAway = makeTeam(
+        "Motor Dificultad Visitante",
+        "primera division",
+        71, 4, 4,
+        "Balanced", "Equilibrado", 830000
+    );
+
+    for (Player& player : originalHome.players) {
+        player.fitness = 77;
+        player.injured = false;
+        player.matchesSuspended = 0;
+    }
+
+    for (Player& player : originalAway.players) {
+        player.fitness = 77;
+        player.injured = false;
+        player.matchesSuspended = 0;
+    }
+
+    struct Observation {
+        vector<int> decisionMinutes;
+        vector<string> eventSignature;
+        int phases = 0;
+        int homeGoals = 0;
+        int awayGoals = 0;
+        int homeSubstitutions = 0;
+        int awaySubstitutions = 0;
+        int humanTacticalChanges = 0;
+        int rivalDifficultyNotes = 0;
+    };
+
+    auto runMatch = [&](
+        GameDifficulty difficulty,
+        bool interactive,
+        bool userControlsHome
+    ) {
+        Team home = originalHome;
+        Team away = originalAway;
+
+        CareerRuntimeContext context =
+            currentCareerRuntimeContext();
+
+        context.difficulty = difficulty;
+
+        ScopedCareerRuntimeContext scope(context);
+
+        setRandomSeed(1106001);
+
+        Observation observation;
+
+        auto managerDecision =
+            [&](const match_engine::InteractiveMatchState& state) {
+                observation.decisionMinutes.push_back(state.minute);
+                return match_engine::ManagerDecision{};
+            };
+
+        const match_engine::MatchSimulationData data =
+            interactive
+                ? match_engine::simulateInteractive(
+                    home,
+                    away,
+                    userControlsHome,
+                    managerDecision,
+                    false,
+                    false
+                )
+                : match_engine::simulate(
+                    home,
+                    away,
+                    false,
+                    false
+                );
+
+        const MatchResult& result = data.result;
+
+        observation.phases =
+            static_cast<int>(result.timeline.phases.size());
+
+        observation.homeGoals = result.homeGoals;
+        observation.awayGoals = result.awayGoals;
+        observation.homeSubstitutions =
+            result.homeSubstitutions;
+        observation.awaySubstitutions =
+            result.awaySubstitutions;
+
+        const string& humanName =
+            userControlsHome ? home.name : away.name;
+
+        const string& rivalName =
+            userControlsHome ? away.name : home.name;
+
+        for (const MatchEvent& event : result.timeline.events) {
+            observation.eventSignature.push_back(
+                to_string(static_cast<int>(event.type)) + "|" +
+                to_string(event.minute) + "|" +
+                event.teamName + "|" +
+                event.description
+            );
+
+            if (event.type != MatchEventType::TacticalChange) {
+                continue;
+            }
+
+            if (interactive && event.teamName == humanName) {
+                observation.humanTacticalChanges++;
+            }
+
+            if (interactive &&
+                event.teamName == rivalName &&
+                event.description.find("el rival ") !=
+                    string::npos) {
+                observation.rivalDifficultyNotes++;
+            }
+        }
+
+        return observation;
+    };
+
+    const GameDifficulty difficulties[] = {
+        GameDifficulty::Accessible,
+        GameDifficulty::Normal,
+        GameDifficulty::Challenging,
+        GameDifficulty::Realistic
+    };
+
+    const char* difficultyLabels[] = {
+        "Accesible",
+        "Normal",
+        "Desafiante",
+        "Realista"
+    };
+
+    const vector<int> expectedMinutes = {
+        15, 30, 45, 60, 75
+    };
+
+    // La prueba utiliza el motor real en ambas orientaciones.
+    for (bool userControlsHome : {true, false}) {
+        int normalDifficultyNotes = -1;
+
+        for (size_t index = 0; index < 4; ++index) {
+            const Observation observation = runMatch(
+                difficulties[index],
+                true,
+                userControlsHome
+            );
+
+            expect(
+                observation.decisionMinutes == expectedMinutes,
+                "Todas las dificultades deben conservar los "
+                "cinco puntos de decision del entrenador."
+            );
+
+            expect(
+                observation.phases == 6,
+                "El motor interactivo debe conservar "
+                "las seis fases del encuentro."
+            );
+
+            expect(
+                observation.humanTacticalChanges == 0,
+                "La IA no debe modificar automaticamente "
+                "las tacticas del equipo humano."
+            );
+
+            expect(
+                observation.homeSubstitutions >= 0 &&
+                observation.homeSubstitutions <= 5 &&
+                observation.awaySubstitutions >= 0 &&
+                observation.awaySubstitutions <= 5,
+                "Ningun equipo debe superar el limite "
+                "de cinco sustituciones."
+            );
+
+            if (difficulties[index] == GameDifficulty::Normal) {
+                normalDifficultyNotes =
+                    observation.rivalDifficultyNotes;
+            }
+
+            if (difficulties[index] == GameDifficulty::Realistic) {
+                expect(
+                    normalDifficultyNotes >= 0 &&
+                    observation.rivalDifficultyNotes >
+                        normalDifficultyNotes,
+                    "Realista debe generar mas ajustes "
+                    "especificos que Normal en el motor "
+                    "interactivo, independientemente de "
+                    "si el usuario juega de local o visitante."
+                );
+            }
+
+            cout
+                << "[ENGINE_DIFFICULTY] "
+                << difficultyLabels[index]
+                << " | Usuario "
+                << (userControlsHome ? "local" : "visitante")
+                << " | Decisiones "
+                << observation.decisionMinutes.size()
+                << " | Fases "
+                << observation.phases
+                << " | Ajustes especificos rivales "
+                << observation.rivalDifficultyNotes
+                << " | Marcador "
+                << observation.homeGoals
+                << "-"
+                << observation.awayGoals
+                << '\n';
+        }
+    }
+
+    // Misma semilla, mismos equipos, simulacion automatica:
+    // cambiar la dificultad no debe alterar sus resultados.
+    const Observation automaticNormal = runMatch(
+        GameDifficulty::Normal,
+        false,
+        true
+    );
+
+    expect(
+        automaticNormal.decisionMinutes.empty() &&
+        automaticNormal.phases == 6,
+        "La simulacion automatica no debe solicitar "
+        "decisiones humanas."
+    );
+
+    for (GameDifficulty difficulty : difficulties) {
+        const Observation automatic = runMatch(
+            difficulty,
+            false,
+            true
+        );
+
+        expect(
+            automatic.decisionMinutes.empty(),
+            "La simulacion automatica no debe activar "
+            "el modo interactivo."
+        );
+
+        expect(
+            automatic.phases ==
+                automaticNormal.phases &&
+            automatic.homeGoals ==
+                automaticNormal.homeGoals &&
+            automatic.awayGoals ==
+                automaticNormal.awayGoals &&
+            automatic.homeSubstitutions ==
+                automaticNormal.homeSubstitutions &&
+            automatic.awaySubstitutions ==
+                automaticNormal.awaySubstitutions &&
+            automatic.eventSignature ==
+                automaticNormal.eventSignature,
+            "La dificultad no debe cambiar resultados "
+            "ni eventos en simulaciones CPU-CPU."
+        );
+    }
+
+    cout
+        << "[ENGINE_DIFFICULTY] "
+        << "Simulaciones automaticas preservadas"
+        << '\n';
+}
+
 void testAiMatchManagerPerformsAndReportsSubstitution() {
     Team team = makeTeam(
         "IA Cambios FC",
@@ -5144,6 +12701,542 @@ void testTransferEvaluationPenalizesMedicalRisk() {
            "El mercado debe penalizar perfiles con mayor riesgo fisico.");
 }
 
+void testAiClubStyleTransferLimitsApplied() {
+    Career career;
+    career.currentSeason = 3;
+
+    Team ordered = makeTeam(
+        "Club de Control", "primera division",
+        70, 3, 3, "Balanced", "Equilibrado", 760000
+    );
+    ordered.clubStyle = "Control de posesion";
+
+    const ClubTransferStrategy strategy =
+        ai_transfer_manager::buildClubTransferStrategy(career, ordered);
+
+    const TeamPersonalityProfile profile =
+        buildTeamPersonalityProfile(ordered);
+
+    long long expectedWage = std::max(
+        20000LL,
+        finance_system::calculateWeeklyPayroll(ordered) / 4
+    );
+
+    expectedWage += expectedWage / 12;
+
+    if (profile.saleBias >= 72) {
+        expectedWage = expectedWage * 3 / 4;
+    } else if (profile.starterBias >= 72 &&
+               !strategy.needsLiquidity) {
+        expectedWage = expectedWage * 11 / 10;
+    }
+
+    expect(
+        strategy.maxWageBudget == expectedWage,
+        "La IA debe conservar el bonus salarial de su estilo."
+    );
+
+    Team vertical = ordered;
+    vertical.clubStyle = "Presion vertical";
+    vertical.headCoachStyle = "Intensidad";
+    vertical.transferPolicy = "Mercado de oportunidades";
+
+    const TeamPersonalityProfile verticalProfile =
+        buildTeamPersonalityProfile(vertical);
+
+    const ClubTransferStrategy verticalStrategy =
+        ai_transfer_manager::buildClubTransferStrategy(career, vertical);
+
+    int expectedTargets = verticalStrategy.promotionPush ? 6 : 4;
+
+    if (verticalProfile.riskAppetite >= 60) {
+        expectedTargets = std::max(expectedTargets, 6);
+    }
+
+    if (verticalProfile.riskAppetite >= 76 ||
+        verticalProfile.starterBias >= 76) {
+        expectedTargets = std::max(expectedTargets, 7);
+    }
+
+    if (verticalProfile.saleBias >= 72) {
+        expectedTargets = std::min(expectedTargets, 3);
+    }
+
+    expect(
+        verticalStrategy.maxTargets == expectedTargets,
+        "La IA debe conservar sus prioridades de fichajes."
+    );
+}
+
+void testAiHumanTeamTacticsRemainUnchanged() {
+    Team controlled = makeTeam(
+        "Club del Jugador", "primera division",
+        72, 3, 3, "Offensive", "Por bandas", 850000
+    );
+
+    Team opponent = makeTeam(
+        "Rival CPU", "primera division",
+        73, 4, 4, "Pressing", "Contra-presion", 860000
+    );
+
+    controlled.tactics = "Offensive";
+    controlled.matchInstruction = "Por bandas";
+    controlled.pressingIntensity = 2;
+    controlled.tempo = 5;
+    controlled.width = 4;
+    controlled.defensiveLine = 3;
+
+    team_ai::adjustCpuTactics(controlled, opponent, &controlled);
+
+    expect(
+        controlled.tactics == "Offensive" &&
+        controlled.matchInstruction == "Por bandas" &&
+        controlled.pressingIntensity == 2 &&
+        controlled.tempo == 5 &&
+        controlled.width == 4 &&
+        controlled.defensiveLine == 3,
+        "La IA no debe cambiar las tacticas del jugador."
+    );
+}
+
+void testAdministrativeMatchAnalysisIsNotDraw() {
+    Career career;
+
+    career.allTeams.push_back(makeTeam(
+        "Local administrativo",
+        "primera division",
+        70, 3, 3,
+        "Balanced", "Equilibrado", 700000
+    ));
+
+    career.allTeams.push_back(makeTeam(
+        "Visitante administrativo",
+        "primera division",
+        70, 3, 3,
+        "Balanced", "Equilibrado", 700000
+    ));
+
+    Team* home = career.findTeamByName(
+        "Local administrativo"
+    );
+
+    Team* away = career.findTeamByName(
+        "Visitante administrativo"
+    );
+
+    expect(home != nullptr && away != nullptr,
+           "Se necesitan ambos equipos.");
+
+    career.myTeam = home;
+
+    for (Team* team : {home, away}) {
+        for (size_t i = 0; i < team->players.size(); ++i) {
+            team->players[i].injured = i >= 6;
+            team->players[i].matchesSuspended = 0;
+        }
+    }
+
+    const MatchResult result =
+        simulateMatch(*home, *away, false, false);
+
+    expect(result.verdict == "Doble incomparecencia",
+           "La prueba requiere una doble incomparecencia.");
+
+    career_match_analysis::storeMatchAnalysis(
+        career, *home, *away, result, false
+    );
+
+    expect(
+        career.lastMatchAnalysis.find(
+            "Doble incomparecencia"
+        ) != string::npos,
+        "El informe debe identificar la doble incomparecencia."
+    );
+
+    expect(
+        career.lastMatchAnalysis.find(
+            "Empate cerrado"
+        ) == string::npos,
+        "La doble incomparecencia no debe considerarse empate."
+    );
+
+    expect(
+        career.lastMatchAnalysis.find(
+            "Resultado administrativo:"
+        ) != string::npos,
+        "El informe debe identificar el resultado administrativo."
+    );
+
+    expect(
+        !career.lastMatchReportLines.empty(),
+        "El motivo administrativo debe conservarse en el historial."
+    );
+
+    expect(
+        career.lastMatchPlayerOfTheMatch.empty(),
+        "Un partido no disputado no puede tener figura del partido."
+    );
+}
+void testInsufficientPlayersAdministrativeResults() {
+    auto restrictToSix = [](Team& team) {
+        for (size_t i = 0; i < team.players.size(); ++i) {
+            team.players[i].injured = i >= 6;
+            team.players[i].matchesSuspended = 0;
+        }
+    };
+
+    {
+        Team home = makeTeam(
+            "Local incompleto", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        Team away = makeTeam(
+            "Visita habilitada", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        restrictToSix(home);
+
+        expect(home.getStartingXIIndices().size() == 6,
+               "La prueba necesita seis jugadores habilitados.");
+
+        const MatchResult result =
+            simulateMatch(home, away, false, false);
+
+        expect(result.homeGoals == 0 && result.awayGoals == 3,
+               "El local sin jugadores suficientes debe perder 0-3.");
+
+        expect(home.losses == 1 && away.wins == 1 &&
+               home.points == 0 && away.points == 3,
+               "La incomparecencia debe actualizar la clasificacion.");
+
+        expect(result.timeline.phases.empty() &&
+               result.timeline.events.empty(),
+               "No deben simularse fases de un partido no disputado.");
+
+        for (const Player& player : home.players) {
+            expect(player.matchesPlayed == 0 &&
+                   player.startsThisSeason == 0 &&
+                   player.goals == 0,
+                   "No deben adjudicarse estadisticas al equipo ausente.");
+        }
+
+        for (const Player& player : away.players) {
+            expect(player.matchesPlayed == 0 &&
+                   player.startsThisSeason == 0 &&
+                   player.goals == 0,
+                   "No deben adjudicarse estadisticas al rival.");
+        }
+    }
+
+    {
+        Team home = makeTeam(
+            "Local habilitado", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        Team away = makeTeam(
+            "Visita incompleta", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        restrictToSix(away);
+
+        const MatchResult result = simulateMatch(
+            static_cast<Career*>(nullptr),
+            home,
+            away,
+            false,
+            false
+        );
+
+        expect(result.homeGoals == 3 && result.awayGoals == 0,
+               "La visita sin jugadores suficientes debe perder 3-0.");
+
+        expect(home.points == 3 && away.points == 0,
+               "El resultado administrativo debe dar puntos al local.");
+    }
+
+    {
+        Team home = makeTeam(
+            "Local sin jugadores", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        Team away = makeTeam(
+            "Visita sin jugadores", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        restrictToSix(home);
+        restrictToSix(away);
+
+        const MatchResult result =
+            simulateMatch(home, away, false, false);
+
+        expect(result.homeGoals == 0 && result.awayGoals == 0,
+               "La doble incomparecencia no debe asignar goles.");
+
+        expect(home.points == 0 && away.points == 0 &&
+               home.losses == 1 && away.losses == 1,
+               "La doble incomparecencia no debe repartir puntos.");
+
+        expect(result.timeline.phases.empty(),
+               "Una doble incomparecencia no debe simularse.");
+    }
+
+    {
+        Team home = makeTeam(
+            "Local interactivo", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        Team away = makeTeam(
+            "Rival interactivo", "primera division",
+            70, 3, 3, "Balanced", "Equilibrado", 700000
+        );
+
+        restrictToSix(away);
+
+        bool callbackCalled = false;
+
+        const MatchResult result = simulateInteractiveMatch(
+            nullptr,
+            home,
+            away,
+            true,
+            [&](const match_engine::InteractiveMatchState&) {
+                callbackCalled = true;
+                return match_engine::ManagerDecision{};
+            },
+            false,
+            false
+        );
+
+        expect(result.homeGoals == 3 && result.awayGoals == 0,
+               "El Match Center debe respetar la incomparecencia.");
+
+        expect(!callbackCalled,
+               "Un partido no disputado no debe solicitar decisiones.");
+
+        expect(result.timeline.phases.empty(),
+               "El Match Center no debe inventar fases de juego.");
+    }
+}
+
+void testStartingXiNeverSelectsUnavailablePlayers() {
+    Team team = makeTeam(
+        "Rival con bajas",
+        "primera division",
+        70, 3, 3,
+        "Balanced",
+        "Equilibrado",
+        800000
+    );
+
+    expect(
+        team.players.size() >= 11,
+        "La prueba necesita una plantilla de al menos 11 jugadores."
+    );
+
+    team.preferredXI.clear();
+
+    // Dejar solo siete futbolistas disponibles.
+    for (size_t i = 0; i < team.players.size(); ++i) {
+        team.players[i].injured = i >= 8;
+        team.players[i].matchesSuspended = 0;
+    }
+
+    team.players[0].matchesSuspended = 1;
+
+    // Ni siquiera una preferencia manual debe habilitar
+    // jugadores lesionados o suspendidos.
+    team.preferredXI.push_back(team.players[0].name);
+    team.preferredXI.push_back(team.players[8].name);
+
+    const std::vector<int> xi = team.getStartingXIIndices();
+
+    expect(
+        xi.size() <= 7,
+        "El motor no debe completar el once con futbolistas indisponibles."
+    );
+
+    std::vector<bool> used(team.players.size(), false);
+
+    for (int index : xi) {
+        expect(
+            index >= 0 &&
+            index < static_cast<int>(team.players.size()),
+            "La alineacion contiene un indice invalido."
+        );
+
+        expect(
+            !used[static_cast<size_t>(index)],
+            "La alineacion contiene jugadores duplicados."
+        );
+
+        used[static_cast<size_t>(index)] = true;
+
+        const Player& player =
+            team.players[static_cast<size_t>(index)];
+
+        expect(
+            !player.injured,
+            "Un jugador lesionado no puede integrar el once inicial."
+        );
+
+        expect(
+            player.matchesSuspended <= 0,
+            "Un jugador suspendido no puede integrar el once inicial."
+        );
+    }
+}
+
+void testCpuTacticsRespectGameDifficulty() {
+    Team originalCpu = makeTeam(
+        "Rival de dificultad",
+        "primera division",
+        70, 3, 3,
+        "Balanced", "Equilibrado", 700000
+    );
+
+    Team human = makeTeam(
+        "Usuario de dificultad",
+        "primera division",
+        70, 3, 3,
+        "Balanced", "Equilibrado", 700000
+    );
+
+    originalCpu.morale = 80;
+
+    for (Player& player : originalCpu.players) {
+        player.fitness = 85;
+        player.injured = false;
+        player.matchesSuspended = 0;
+    }
+
+    human.tactics = "Pressing";
+    human.pressingIntensity = 4;
+    human.defensiveLine = 2;
+    human.width = 4;
+
+    auto prepared = [&](GameDifficulty difficulty,
+                        bool facingHuman,
+                        const Team& source) {
+        Team cpu = source;
+
+        CareerRuntimeContext context =
+            currentCareerRuntimeContext();
+
+        context.difficulty = difficulty;
+
+        ScopedCareerRuntimeContext scope(context);
+
+        team_ai::adjustCpuTactics(
+            cpu,
+            human,
+            facingHuman ? &human : nullptr
+        );
+
+        return cpu;
+    };
+
+    const Team normal = prepared(
+        GameDifficulty::Normal, true, originalCpu
+    );
+
+    const Team accessible = prepared(
+        GameDifficulty::Accessible, true, originalCpu
+    );
+
+    const Team challenging = prepared(
+        GameDifficulty::Challenging, true, originalCpu
+    );
+
+    expect(
+        accessible.pressingIntensity ==
+            max(1, normal.pressingIntensity - 1),
+        "Accesible debe reducir la intensidad de presion."
+    );
+
+    expect(
+        accessible.tempo == max(1, normal.tempo - 1),
+        "Accesible debe reducir el ritmo del rival."
+    );
+
+    expect(
+        challenging.pressingIntensity ==
+            min(5, normal.pressingIntensity + 1),
+        "Desafiante debe aumentar la presion con buena condicion."
+    );
+
+    // La dificultad no debe desequilibrar los partidos CPU-CPU.
+    const Team normalCpuCpu = prepared(
+        GameDifficulty::Normal, false, originalCpu
+    );
+
+    const Team challengingCpuCpu = prepared(
+        GameDifficulty::Challenging, false, originalCpu
+    );
+
+    expect(
+        normalCpuCpu.tactics == challengingCpuCpu.tactics &&
+        normalCpuCpu.pressingIntensity ==
+            challengingCpuCpu.pressingIntensity &&
+        normalCpuCpu.tempo == challengingCpuCpu.tempo &&
+        normalCpuCpu.matchInstruction ==
+            challengingCpuCpu.matchInstruction,
+        "La dificultad no debe alterar duelos CPU contra CPU."
+    );
+
+    // Realista debe moderar la exigencia si hay cansancio.
+    Team tiredCpu = originalCpu;
+
+    for (Player& player : tiredCpu.players) {
+        player.fitness = 62;
+    }
+
+    const Team tiredNormal = prepared(
+        GameDifficulty::Normal, true, tiredCpu
+    );
+
+    const Team tiredRealistic = prepared(
+        GameDifficulty::Realistic, true, tiredCpu
+    );
+
+    expect(
+        tiredRealistic.pressingIntensity ==
+            max(1, tiredNormal.pressingIntensity - 1),
+        "Realista debe administrar la presion con cansancio."
+    );
+
+    // El ajuste prepartido nunca debe modificar al usuario.
+    Team controlled = human;
+    const Team before = controlled;
+
+    {
+        CareerRuntimeContext context =
+            currentCareerRuntimeContext();
+
+        context.difficulty = GameDifficulty::Challenging;
+
+        ScopedCareerRuntimeContext scope(context);
+
+        team_ai::adjustCpuTactics(
+            controlled, originalCpu, &controlled
+        );
+    }
+
+    expect(
+        controlled.tactics == before.tactics &&
+        controlled.pressingIntensity ==
+            before.pressingIntensity &&
+        controlled.matchInstruction ==
+            before.matchInstruction,
+        "La dificultad no debe modificar las tacticas humanas."
+    );
+}
 void testTeamPersonalityProfileShapesCpuTactics() {
     Team intense = makeTeam("Presion Identitaria", "primera division", 71, 3, 3, "Balanced", "Equilibrado", 760000);
     intense.headCoachStyle = "Intensidad";
@@ -5399,6 +13492,82 @@ void testClubPrestigeUsesCanonicalTerceraDivisionIds() {
 }
 
 #ifdef _WIN32
+void testScrollKeepsPartialPanelsVisible() {
+    using namespace gui_win32;
+    // La ventana queda oculta. Solo interesan las posiciones y regiones de Win32.
+    struct WindowOwner {
+        HWND handle;
+        ~WindowOwner() { if (handle) DestroyWindow(handle); }
+    } host{CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VSCROLL, 0, 0, 1600, 760,
+                            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr)};
+    expect(host.handle != nullptr, "Se necesita una ventana para medir el recorte.");
+
+    AppState state;
+    state.window = host.handle;
+    state.dpi = 96;
+    state.summaryEdit = CreateWindowExW(0, L"EDIT", L"Informe", WS_CHILD | WS_VISIBLE | ES_MULTILINE,
+                                        0, 0, 1, 1, state.window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    expect(state.summaryEdit != nullptr, "No se pudo crear el control de prueba.");
+
+    for (GuiPage page : {GuiPage::Squad, GuiPage::Tactics, GuiPage::Calendar, GuiPage::League,
+                         GuiPage::Transfers, GuiPage::Finances, GuiPage::Youth, GuiPage::Board, GuiPage::News}) {
+        state.currentPage = page;
+        state.pageScrollY = 0;
+        layoutWindow(state);
+        const RECT start = state.layout.summaryPanel.body;
+        const RECT viewport = state.layout.scrollViewport;
+        state.pageScrollY = static_cast<int>(start.top - viewport.top) + 20;
+        layoutWindow(state, true);
+
+        RECT region{};
+        const int kind = GetWindowRgnBox(state.summaryEdit, &region);
+        RECT bounds = childRectOnParent(state.summaryEdit, state.window);
+        OffsetRect(&region, bounds.left, bounds.top);
+        RECT expected{};
+        IntersectRect(&expected, &state.layout.summaryPanel.body, &viewport);
+        expect(kind == SIMPLEREGION && !IsRectEmpty(&expected) && EqualRect(&region, &expected),
+               pageTitleFor(page) + " debe mantener visible el resto del informe al cruzar el borde superior.");
+
+        state.pageScrollY = 0;
+        layoutWindow(state, true);
+        bounds = childRectOnParent(state.summaryEdit, state.window);
+        expect(EqualRect(&bounds, &start) && GetWindowRgnBox(state.summaryEdit, &region) == ERROR,
+               pageTitleFor(page) + " debe recuperar el informe completo al volver arriba.");
+    }
+}
+
+void testClubPageNavigationAndStyle() {
+    using namespace gui_win32;
+    const struct {
+        int control;
+        GuiPage page;
+        const char* title;
+    } sections[] = {
+        {IDC_PAGE_SQUAD_BUTTON, GuiPage::Squad, "Plantilla"},
+        {IDC_PAGE_TACTICS_BUTTON, GuiPage::Tactics, "Tacticas"},
+        {IDC_PAGE_CALENDAR_BUTTON, GuiPage::Calendar, "Calendario"},
+        {IDC_PAGE_LEAGUE_BUTTON, GuiPage::League, "Liga"},
+        {IDC_PAGE_TRANSFERS_BUTTON, GuiPage::Transfers, "Fichajes"},
+        {IDC_PAGE_FINANCES_BUTTON, GuiPage::Finances, "Finanzas"},
+        {IDC_PAGE_YOUTH_BUTTON, GuiPage::Youth, "Cantera"},
+        {IDC_PAGE_BOARD_BUTTON, GuiPage::Board, "Directiva"},
+        {IDC_PAGE_NEWS_BUTTON, GuiPage::News, "Noticias"}
+    };
+    for (const auto& section : sections) {
+        const GuiPage page = pageForControlId(section.control);
+        expect(isPageButtonId(section.control) && page == section.page &&
+                   usesClubPageStyle(page) && pageTitleFor(page) == section.title,
+               string("El boton, el estilo y la cabecera deben coincidir en ") + section.title);
+    }
+    expect(isCareerPage(GuiPage::Dashboard) && !usesClubPageStyle(GuiPage::Dashboard),
+           "Inicio comparte las tablas de la carrera y conserva su cabecera.");
+    for (GuiPage page : {GuiPage::MainMenu, GuiPage::Settings, GuiPage::Credits,
+                         GuiPage::Saves, GuiPage::NewCareer}) {
+        expect(!isCareerPage(page) && !usesClubPageStyle(page),
+               "Los menus y la creacion de carrera deben conservar su estilo.");
+    }
+}
+
 void testManagementViewFiltersChangeVisibleContent() {
     gui_win32::AppState state;
     state.currentPage = gui_win32::GuiPage::Finances;
@@ -5468,6 +13637,36 @@ void testManagementViewFiltersChangeVisibleContent() {
 }
 
 void testCalendarModelShowsMatchPreparationPreview() {
+    // FOOTBALLITO_CALENDAR_FULL_PHASE_CLUB_1454I6
+    {
+        gui_win32::AppState fullPhase;
+        fullPhase.currentPage = gui_win32::GuiPage::Calendar;
+        fullPhase.currentFilter = "Toda la fase";
+        fullPhase.career.allTeams.push_back(
+            makeTeam("Fase Local", "primera division", 68, 3, 3, "Balanced", "Equilibrado", 850000));
+        fullPhase.career.allTeams.push_back(
+            makeTeam("Fase Visitante", "primera division", 69, 3, 3, "Balanced", "Equilibrado", 850000));
+        fullPhase.career.setActiveDivision("primera division");
+        fullPhase.career.myTeam =
+            fullPhase.career.findTeamByName("Fase Local");
+        fullPhase.career.currentWeek = 1;
+        fullPhase.career.schedule.clear();
+        fullPhase.career.schedule.resize(26);
+        for (auto& week : fullPhase.career.schedule) {
+            week.push_back({0, 1});
+        }
+        expect(fullPhase.career.myTeam != nullptr,
+               "La regresion de fase completa requiere un club.");
+        const auto entire = gui_win32::buildCalendarModel(fullPhase);
+        expect(entire.primary.rows.size() == 26,
+               "Toda la fase debe mostrar los 26 encuentros restantes.");
+        fullPhase.currentFilter = "Proximos 10";
+        expect(gui_win32::buildCalendarModel(fullPhase).primary.rows.size() == 10,
+               "Proximos 10 debe seguir limitado a diez encuentros.");
+        fullPhase.currentFilter = "Proximos 5";
+        expect(gui_win32::buildCalendarModel(fullPhase).primary.rows.size() == 5,
+               "Proximos 5 debe seguir limitado a cinco encuentros.");
+    }
     gui_win32::AppState state;
     state.currentPage = gui_win32::GuiPage::Calendar;
     state.currentFilter = "Proximos 5";
@@ -5490,7 +13689,7 @@ void testCalendarModelShowsMatchPreparationPreview() {
 
     expect(model.primary.title == "FixtureListView",
            "Calendario debe conservar la lista de partidos como panel principal.");
-    expect(model.secondary.title == "MatchPrepPanel",
+    expect(model.secondary.title == "Preparación del partido",
            "Calendario debe priorizar la preparacion del proximo partido.");
     expect(model.summary.content.find("Previa:") != string::npos &&
                model.summary.content.find("Foco sugerido") != string::npos,
@@ -5503,6 +13702,255 @@ void testCalendarModelShowsMatchPreparationPreview() {
                model.detail.content.find("Informe rival") != string::npos &&
                model.detail.content.find("Checklist previo") != string::npos,
            "El detalle del calendario debe incluir informe rival y checklist previo.");
+    // FOOTBALLITO_STADIUM_TEST_1267
+    // Comprobar que el recinto siempre corresponde al club local.
+    gui_win32::AppState stadiumState;
+    stadiumState.currentPage = gui_win32::GuiPage::Calendar;
+    stadiumState.currentFilter = "Proximos 5";
+
+    Career& stadiumCareer = stadiumState.career;
+
+    stadiumCareer.allTeams.push_back(
+        makeTeam("CD Universidad Católica", "primera division",
+                 72, 3, 3, "Balanced", "Equilibrado", 850000)
+    );
+
+    stadiumCareer.allTeams.push_back(
+        makeTeam("CSD Colo-Colo", "primera division",
+                 75, 3, 3, "Balanced", "Equilibrado", 900000)
+    );
+
+    stadiumCareer.allTeams.push_back(
+        makeTeam("Coquimbo Unido", "primera division",
+                 70, 3, 3, "Balanced", "Equilibrado", 800000)
+    );
+
+    // FOOTBALLITO_STADIUM_TEST_1271
+    // Cobreloa ascendio desde Primera B.
+    stadiumCareer.allTeams.push_back(
+        makeTeam("CD Cobreloa", "primera division",
+                 71, 3, 3, "Balanced", "Equilibrado", 840000)
+    );
+
+    stadiumCareer.setActiveDivision("primera division");
+    stadiumCareer.myTeam =
+        stadiumCareer.findTeamByName("CD Universidad Católica");
+
+    stadiumCareer.currentWeek = 1;
+    stadiumCareer.schedule = {
+        {{0, 1}},
+        {{1, 0}},
+        {{2, 0}},
+        {{3, 0}}
+    };
+
+    expect(
+        stadiumCareer.myTeam != nullptr,
+        "La prueba de estadios requiere Universidad Catolica."
+    );
+
+    const gui_win32::GuiPageModel stadiumModel =
+        gui_win32::buildCalendarModel(stadiumState);
+
+    expect(
+        stadiumModel.primary.columns.size() == 5 &&
+        stadiumModel.primary.columns[3].first == L"Estadio",
+        "El calendario debe tener una columna Estadio."
+    );
+
+    expect(
+        stadiumModel.primary.rows.size() == 4,
+        "Deben existir cuatro partidos para comprobar sedes."
+    );
+
+    if (stadiumModel.primary.rows.size() == 4) {
+        expect(
+            stadiumModel.primary.rows[0][3] == "Claro Arena",
+            "Universidad Catolica local debe jugar en Claro Arena."
+        );
+
+        expect(
+            stadiumModel.primary.rows[1][3] ==
+                "Estadio Monumental David Arellano",
+            "Colo-Colo local debe determinar el estadio visitante."
+        );
+
+        expect(
+            stadiumModel.primary.rows[2][3] ==
+                "Estadio Municipal Francisco Sánchez Rumoroso",
+            "Los nombres largos de estadios deben conservarse completos."
+        );
+
+        expect(
+            stadiumModel.primary.rows[3][3] ==
+                "Estadio Zorros del Desierto",
+            "Cobreloa ascendido debe conservar su estadio de Primera B."
+        );
+    }
+
+}
+
+void testCalendarModelShowsUnemployedDivisionFixtures() {
+    gui_win32::AppState state;
+    state.currentPage = gui_win32::GuiPage::Calendar;
+    state.currentFilter = "Proximos 5";
+
+    Career& career = state.career;
+    career.currentSeason = 2;
+    career.currentWeek = 1;
+    career.currentDate =
+        footballito_calendar::Date{2026, 1, 30};
+    career.managerName = "DT Calendario Laboral Ficticio";
+    career.managerReputation = 65;
+
+    const string divisionId = "primera division";
+
+    for (int i = 0; i < 4; ++i) {
+        career.allTeams.push_back(
+            makeTeam(
+                "Calendario Laboral " + to_string(i + 1),
+                divisionId,
+                70 - i,
+                3, 3,
+                "Balanced", "Equilibrado",
+                600000
+            )
+        );
+    }
+
+    career.setActiveDivision(divisionId);
+    career.myTeam =
+        career.findTeamByName("Calendario Laboral 1");
+
+    expect(
+        career.myTeam != nullptr &&
+        career.getActiveTeamCount() == 4,
+        "La prueba necesita cuatro clubes ficticios."
+    );
+
+    if (!career.myTeam ||
+        career.getActiveTeamCount() != 4) {
+        return;
+    }
+
+    career.syncActiveHumanManager();
+
+    career.schedule = {
+        {{0, 1}, {2, 3}},
+        {{0, 2}, {1, 3}},
+        {{0, 3}, {1, 2}}
+    };
+
+    career.myTeam = nullptr;
+    career.syncActiveHumanManager();
+
+    const int profileIndex = career.activeHumanManagerIndex;
+
+    const bool unemployed =
+        career.myTeam == nullptr &&
+        profileIndex >= 0 &&
+        profileIndex < static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[
+            static_cast<size_t>(profileIndex)
+        ].teamName.empty();
+
+    expect(
+        unemployed,
+        "El entrenador ficticio debe estar desempleado."
+    );
+
+    if (!unemployed) return;
+
+    const gui_win32::GuiPageModel model =
+        gui_win32::buildCalendarModel(state);
+
+    expect(
+        model.primary.title == "FixtureListView",
+        "El calendario sin club debe mantener la tabla de partidos."
+    );
+
+    expect(
+        model.primary.columns.size() == 5 &&
+        model.primary.columns[2].first == L"Partido" &&
+        model.primary.columns[3].first == L"Estadio",
+        "El calendario sin club debe mostrar la columna Partido."
+    );
+
+    expect(
+        model.primary.rows.size() == 5,
+        "El filtro Proximos 5 debe mostrar cinco encuentros."
+    );
+
+    if (model.primary.rows.size() == 5) {
+        expect(
+            model.primary.rows[0][2] ==
+                "Calendario Laboral 1 vs Calendario Laboral 2",
+            "Debe mostrarse el primer encuentro completo."
+        );
+
+        expect(
+            model.primary.rows[1][2] ==
+                "Calendario Laboral 3 vs Calendario Laboral 4",
+            "Deben mostrarse partidos de otros clubes."
+        );
+
+        expect(
+            model.primary.rows[0][4] == "Jornada actual" &&
+            model.primary.rows[2][4] == "Programado",
+            "Deben distinguirse jornadas actuales y futuras."
+        );
+
+        for (const auto& row : model.primary.rows) {
+            expect(
+                row.size() == 5 &&
+                row[0].find("Dom ") != string::npos &&
+                row[2].find(" vs ") != string::npos &&
+                row[3] == "No registrado",
+                "Las filas deben incluir fecha, dos clubes y estadio no registrado."
+            );
+        }
+    }
+
+    expect(
+        model.summary.content.find("ENTRENADOR SIN CLUB") != string::npos &&
+        model.summary.content.find("No hay calendario cargado") == string::npos,
+        "El resumen debe reconocer la carrera desempleada."
+    );
+
+    expect(
+        model.secondary.title == "Situacion competitiva" &&
+        model.detail.content.find("CALENDARIO INFORMATIVO") != string::npos,
+        "El calendario debe ofrecer contexto informativo sin club."
+    );
+
+    state.currentFilter = "Proximos 10";
+
+    const gui_win32::GuiPageModel expanded =
+        gui_win32::buildCalendarModel(state);
+
+    expect(
+        expanded.primary.rows.size() == 6,
+        "Proximos 10 debe mostrar los seis partidos disponibles."
+    );
+
+    expect(
+        career.myTeam == nullptr &&
+        career.humanManagers[
+            static_cast<size_t>(profileIndex)
+        ].teamName.empty(),
+        "Consultar el calendario no debe contratar al entrenador."
+    );
+
+    // FOOTBALLITO_CALENDAR_FULL_PHASE_UNEMPLOYED_1454I6
+    const auto jornadaBase = career.schedule.front();
+    for (int extra = 0; extra < 30; ++extra) {
+        career.schedule.push_back(jornadaBase);
+    }
+    state.currentFilter = "Toda la fase";
+    const auto entireUnemployed =
+        gui_win32::buildCalendarModel(state);
+    expect(entireUnemployed.primary.rows.size() > 24,
+           "Toda la fase debe mostrar mas de 24 partidos sin club.");
 }
 
 void testBoardModelShowsInstitutionalPressurePanel() {
@@ -5743,12 +14191,121 @@ void testTransferTargetsUseSelectablePrimaryList() {
     expect(model.detail.content.find("Riesgo informe") != string::npos &&
                model.detail.content.find("Siguiente paso") != string::npos,
            "El detalle del objetivo debe explicar riesgo de scouting y siguiente accion.");
-    expect(model.detail.content.find("Mesa de negociacion") != string::npos &&
-               model.detail.content.find("Perfil Segura") != string::npos &&
-               model.detail.content.find("Perfil Agresiva") != string::npos,
+    expect(model.detail.content.find("MESA DE NEGOCIACION") != string::npos &&
+               model.detail.content.find("PERFIL Segura") != string::npos &&
+               model.detail.content.find("PERFIL Agresiva") != string::npos,
            "El detalle de mercado debe mostrar una mesa de negociacion con perfiles de oferta.");
 }
 
+#ifdef _WIN32
+// FOOTBALLITO_CAREER_SWITCH_TEST_1454P1B
+void testGuiSwitchCareersUpdatesDashboardAndSquad1454P1B() {
+    const string firstPath = processScopedTestPath("build-ci/footballito_switch_p1b_first.txt");
+    const string secondPath = processScopedTestPath("build-ci/footballito_switch_p1b_second.txt");
+    const string firstResolved = resolveProjectPath(firstPath);
+    const string secondResolved = resolveProjectPath(secondPath);
+
+    // No sobreescribir ni eliminar archivos previamente existentes.
+    for (const string& path : {firstResolved, secondResolved}) {
+        expect(!pathExists(path) && !pathExists(path + ".bak") &&
+                   !pathExists(path + ".tmp"),
+               "La ruta temporal exclusiva de la prueba debe estar libre.");
+    }
+
+    struct OwnedTemporaryCareerSaves {
+        std::vector<string> paths;
+        ~OwnedTemporaryCareerSaves() {
+            for (const string& path : paths) {
+                std::remove(path.c_str());
+                std::remove((path + ".bak").c_str());
+                std::remove((path + ".tmp").c_str());
+            }
+        }
+    } cleanup{{firstResolved, secondResolved}};
+
+    const string firstClub = "Club Sintetico Primero P1B";
+    const string secondClub = "Club Sintetico Segundo P1B";
+    const string firstPlayer = "Jugador Unico Primera P1B";
+    const string secondPlayer = "Jugador Unico Segunda P1B";
+
+    const auto saveSynthetic = [&](const string& path,
+                                   const string& club,
+                                   const string& player,
+                                   int season) {
+        Career career;
+        career.saveFile = path;
+        career.managerName = "Entrenador Ficticio P1B";
+        career.currentSeason = season;
+        career.currentWeek = 3;
+        career.allTeams.push_back(makeTeam(club, "primera division", 69, 3, 3,
+                                           "Balanced", "Equilibrado", 750000));
+        career.allTeams.push_back(makeTeam("Rival de " + club,
+                                           "primera division", 62, 3, 3,
+                                           "Balanced", "Equilibrado", 390000));
+        career.allTeams.front().addPlayer(makePlayer(player, "DEF", 67, 74, 22, 74, 76));
+        career.setActiveDivision("primera division");
+        career.myTeam = career.findTeamByName(club);
+        expect(career.myTeam != nullptr, "La carrera ficticia debe controlar su club.");
+        expect(career.saveCareer(), "La carrera ficticia debe guardarse fuera de saves/.");
+    };
+
+    saveSynthetic(firstPath, firstClub, firstPlayer, 2);
+    saveSynthetic(secondPath, secondClub, secondPlayer, 5);
+
+    // Verificar que las dos fuentes son validas antes de llamar a la interfaz.
+    for (const string& path : {firstPath, secondPath}) {
+        Career probe;
+        probe.saveFile = path;
+        expect(probe.loadCareer(), "El archivo ficticio debe cargarse antes de la prueba GUI.");
+    }
+
+    gui_win32::AppState state;
+    const auto verifyDisplayedCareer = [&](const string& club,
+                                           const string& ownPlayer,
+                                           const string& otherPlayer,
+                                           int season) {
+        expect(state.currentPage == gui_win32::GuiPage::Dashboard,
+               "Tras cargar debe abrirse el dashboard.");
+        expect(state.career.myTeam && state.career.myTeam->name == club,
+               "La carrera activa debe corresponder al archivo seleccionado.");
+        expect(state.gameSetup.club == club,
+               "La cabecera debe sincronizar el club cargado.");
+        expect(state.career.currentSeason == season,
+               "La temporada debe pertenecer a la carrera actual.");
+
+        bool ownFound = false;
+        bool otherFound = false;
+        for (const Player& player : state.career.myTeam->players) {
+            if (player.name == ownPlayer) ownFound = true;
+            if (player.name == otherPlayer) otherFound = true;
+        }
+        expect(ownFound && !otherFound,
+               "La plantilla debe pertenecer solamente a la carrera actual.");
+
+        string displayedClub;
+        for (const auto& metric : state.currentModel.metrics) {
+            if (metric.label == "Club") displayedClub = metric.value;
+        }
+        expect(displayedClub == club,
+               "El modelo visible del dashboard no puede conservar el club anterior.");
+    };
+
+    state.currentPage = gui_win32::GuiPage::Saves;
+    state.selectedSavePath = firstPath;
+    gui_win32::loadCareer(state);
+    verifyDisplayedCareer(firstClub, firstPlayer, secondPlayer, 2);
+
+    state.currentPage = gui_win32::GuiPage::Saves;
+    state.selectedSavePath = secondPath;
+    gui_win32::loadCareer(state);
+    verifyDisplayedCareer(secondClub, secondPlayer, firstPlayer, 5);
+
+    state.currentPage = gui_win32::GuiPage::Saves;
+    state.selectedSavePath = firstPath;
+    gui_win32::loadCareer(state);
+    verifyDisplayedCareer(firstClub, firstPlayer, secondPlayer, 2);
+}
+#endif
 void testDashboardMetricsExposeSquadKpis() {
     gui_win32::AppState state;
     state.currentPage = gui_win32::GuiPage::Dashboard;
@@ -5924,6 +14481,265 @@ void testNewCareersUseIndependentSaveFiles() {
     std::remove((firstResolved + ".bak").c_str());
     std::remove(secondResolved.c_str());
     std::remove((secondResolved + ".bak").c_str());
+}
+
+void testRecoverBackupIntoIndependentCopy() {
+    // FOOTBALLITO_RECOVERY_TEST_1453I
+    // Esta prueba utiliza exclusivamente build-ci.
+    const string primary =
+        processScopedTestPath("build-ci/footballito_recovery_1453I.txt");
+    const string absolutePrimary = resolveProjectPath(primary);
+    const string absoluteBackup = absolutePrimary + ".bak";
+
+    string stem = pathFilename(primary);
+    const size_t extension = stem.find_last_of('.');
+    if (extension != string::npos) stem.resize(extension);
+
+    const string first = "build-ci/" + stem + "_recuperada_1.txt";
+    const string second = "build-ci/" + stem + "_recuperada_2.txt";
+
+    const vector<string> files = {
+        absolutePrimary, absoluteBackup,
+        absolutePrimary + ".tmp", absoluteBackup + ".tmp",
+        resolveProjectPath(first), resolveProjectPath(second)
+    };
+
+    for (const string& path : files) {
+        expect(!pathExists(path), "El escenario sintetico debe estar libre.");
+    }
+
+    struct Cleanup {
+        vector<string> paths;
+        ~Cleanup() {
+            for (const string& path : paths) {
+                std::error_code error;
+                std::filesystem::remove(path, error);
+            }
+        }
+    } cleanup{files};
+
+    Career career;
+    career.currentSeason = 2;
+    career.currentWeek = 4;
+    career.allTeams.push_back(
+        makeTeam("Recuperable FC", "primera division",
+                 70, 3, 3, "Balanced", "Equilibrado", 700000));
+    career.allTeams.push_back(
+        makeTeam("Recuperable Rival", "primera division",
+                 67, 3, 3, "Balanced", "Equilibrado", 650000));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Recuperable FC");
+    expect(career.myTeam != nullptr, "Falta el equipo sintetico.");
+    career.saveFile = primary;
+
+    expect(career.saveCareer(), "Primer guardado sintetico.");
+    career.currentWeek = 5;
+    expect(career.saveCareer(), "Segundo guardado sintetico.");
+
+    auto readBytes = [](const string& path) {
+        ifstream input(path, ios::binary);
+        expect(input.is_open(), "No se pudo leer el archivo de prueba.");
+        ostringstream output;
+        output << input.rdbuf();
+        return output.str();
+    };
+
+    const string backupBefore = readBytes(absoluteBackup);
+
+    // FOOTBALLITO_GUI_QA_FIXTURE_1453L
+    // Solo generar la muestra cuando se solicite expresamente.
+    const char* fixtureRequest =
+        std::getenv("FOOTBALLITO_GUI_FIXTURE_1453L");
+
+    if (fixtureRequest && string(fixtureRequest) == "1") {
+        const string demoRelative =
+            "build-ci/footballito_gui_qa_1453L.txt";
+        const string demoPrimary = resolveProjectPath(demoRelative);
+        const string demoBackup = demoPrimary + ".bak";
+
+        expect(!pathExists(demoPrimary) && !pathExists(demoBackup),
+               "El escenario manual no debe sobrescribir archivos.");
+
+        {
+            ofstream output(demoPrimary, ios::binary | ios::trunc);
+            expect(output.is_open(), "No se pudo crear el save ficticio.");
+            output << "ARCHIVO SINTETICO DANADO 1453L\n";
+            output.flush();
+            expect(output.good(), "No se pudo escribir el save ficticio.");
+        }
+
+        {
+            ofstream output(demoBackup, ios::binary | ios::trunc);
+            expect(output.is_open(), "No se pudo crear el backup ficticio.");
+            output.write(
+                backupBefore.data(),
+                static_cast<std::streamsize>(backupBefore.size()));
+            output.flush();
+            expect(output.good(), "No se pudo escribir el backup valido.");
+        }
+
+        Career damaged;
+        damaged.saveFile = demoRelative;
+        expect(!damaged.loadCareer(),
+               "La muestra principal debe rechazarse.");
+
+        Career validBackup;
+        validBackup.saveFile = demoRelative + ".bak";
+        expect(validBackup.loadCareer(),
+               "El respaldo sintetico debe poder cargarse.");
+        expect(validBackup.currentWeek == 4,
+               "El respaldo debe conservar la semana ficticia 4.");
+    }
+
+    {
+        ofstream damaged(absolutePrimary, ios::binary | ios::trunc);
+        expect(damaged.is_open(), "Debe abrirse el archivo ficticio.");
+        damaged << "ARCHIVO CORRUPTO DE PRUEBA\n";
+        damaged.flush();
+        expect(damaged.good(), "Debe completarse la corrupcion ficticia.");
+    }
+
+    const string primaryBefore = readBytes(absolutePrimary);
+    Career invalid;
+    invalid.saveFile = primary;
+    expect(!invalid.loadCareer(), "El archivo ficticio corrupto debe rechazarse.");
+
+    string recovered;
+    expect(save_manager::recoverBackupCopy(primary, "build-ci", recovered),
+           "Debe crear la primera copia del respaldo.");
+    expect(std::filesystem::equivalent(
+               resolveProjectPath(recovered), resolveProjectPath(first)),
+           "La primera copia debe tener nombre unico.");
+    expect(readBytes(absolutePrimary) == primaryBefore,
+           "No se debe modificar el original danado.");
+    expect(readBytes(absoluteBackup) == backupBefore,
+           "No se debe modificar el respaldo original.");
+
+    Career restored;
+    restored.saveFile = recovered;
+    expect(restored.loadCareer(), "La copia debe ser cargable.");
+    expect(restored.currentWeek == 4,
+           "La copia debe conservar la semana anterior.");
+
+    string secondRecovered;
+    expect(save_manager::recoverBackupCopy(primary, "build-ci", secondRecovered),
+           "Debe permitirse otra copia independiente.");
+    expect(std::filesystem::equivalent(
+               resolveProjectPath(secondRecovered), resolveProjectPath(second)),
+           "La segunda recuperacion no debe sobrescribir la primera.");
+    expect(readBytes(resolveProjectPath(first)) == backupBefore,
+           "La primera copia debe permanecer intacta.");
+
+    {
+        ofstream invalidBackup(absoluteBackup, ios::binary | ios::trunc);
+        expect(invalidBackup.is_open(), "Debe abrirse el backup ficticio.");
+        invalidBackup << "BACKUP INVALIDO DE PRUEBA\n";
+        invalidBackup.flush();
+        expect(invalidBackup.good(), "Debe completarse el fallo ficticio.");
+    }
+
+    string rejected;
+    expect(!save_manager::recoverBackupCopy(primary, "build-ci", rejected),
+           "Un backup invalido no debe recuperarse.");
+    expect(rejected.empty(), "No debe devolverse una ruta falsa.");
+    expect(readBytes(absolutePrimary) == primaryBefore,
+           "El original debe seguir intacto.");
+}
+
+void testSaveCareerBackupFailurePreservesPrimary() {
+    // FOOTBALLITO_SAFE_SAVE_TEST_1453D
+    // Solo usa un archivo sintetico dentro de build-ci.
+    const string relativePath =
+        processScopedTestPath("build-ci/footballito_save_safety_1453D.txt");
+    const string actualPath = resolveProjectPath(relativePath);
+    const string backupPath = actualPath + ".bak";
+
+    expect(!pathExists(actualPath) && !pathExists(backupPath),
+           "El escenario sintetico debe comenzar sin archivos previos.");
+
+    struct Cleanup {
+        string path;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(path + ".bak.tmp", ec);
+            ec.clear();
+            std::filesystem::remove(path + ".bak", ec);
+            ec.clear();
+            std::filesystem::remove(path + ".tmp", ec);
+            ec.clear();
+            std::filesystem::remove(path, ec);
+        }
+    } cleanup{actualPath};
+
+    Career career;
+    career.currentSeason = 2;
+    career.currentWeek = 4;
+    career.allTeams.push_back(
+        makeTeam("Seguro FC", "primera division",
+                 70, 3, 3, "Balanced", "Equilibrado", 700000));
+    career.allTeams.push_back(
+        makeTeam("Seguro Rival", "primera division",
+                 66, 2, 2, "Balanced", "Equilibrado", 650000));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Seguro FC");
+    expect(career.myTeam != nullptr, "Debe existir el club ficticio.");
+    career.saveFile = relativePath;
+
+    expect(career.saveCareer(), "El primer guardado debe funcionar.");
+
+    auto readBytes = [&](const string& path) {
+        ifstream input(path, ios::binary);
+        expect(input.is_open(), "El archivo sintetico debe poder leerse.");
+        ostringstream buffer;
+        buffer << input.rdbuf();
+        return buffer.str();
+    };
+
+    const string originalContents = readBytes(actualPath);
+    expect(!originalContents.empty(), "El save inicial no debe estar vacio.");
+
+    // Bloquear el destino del backup con un directorio sintetico.
+    // Esto debe hacer fallar el segundo guardado sin tocar el principal.
+    std::error_code createError;
+    const bool directoryCreated =
+        std::filesystem::create_directory(backupPath, createError);
+
+    expect(directoryCreated && !createError,
+           "Debe poderse preparar el fallo controlado de backup.");
+
+    career.currentWeek = 5;
+    expect(!career.saveCareer(),
+           "El guardado debe fallar si no puede actualizar el backup.");
+
+    expect(readBytes(actualPath) == originalContents,
+           "El save principal debe mantenerse identico tras el fallo.");
+
+    std::error_code removeError;
+    const bool directoryRemoved =
+        std::filesystem::remove(backupPath, removeError);
+
+    expect(directoryRemoved && !removeError,
+           "Debe poder retirarse el bloqueo sintetico.");
+
+    expect(career.saveCareer(),
+           "El guardado debe funcionar al retirar el bloqueo.");
+
+    expect(pathExists(backupPath),
+           "El guardado exitoso debe crear el backup.");
+
+    Career previous;
+    previous.saveFile = relativePath + ".bak";
+    expect(previous.loadCareer(),
+           "El backup debe ser una carrera realmente recuperable.");
+    expect(previous.currentWeek == 4,
+           "El backup debe conservar la version previa.");
+
+    Career current;
+    current.saveFile = relativePath;
+    expect(current.loadCareer(),
+           "El guardado nuevo debe poder cargarse.");
+    expect(current.currentWeek == 5,
+           "El principal debe conservar el progreso nuevo.");
 }
 
 void testSaveCareerCreatesBackup() {
@@ -6531,6 +15347,94 @@ void testBackgroundDivisionWeekRegressionBaseline() {
     }
     std::cout << '\n';
 }
+void testSeasonCupDoubleForfeitHasNoChampion() {
+    Career career;
+    career.currentSeason = 2;
+    career.currentWeek = 1;
+    career.managerName = "Manager Incomparecencias";
+
+    career.allTeams.push_back(makeTeam(
+        "Copa Local Ausente",
+        "primera division",
+        70, 3, 3,
+        "Balanced", "Equilibrado", 5000000
+    ));
+
+    career.allTeams.push_back(makeTeam(
+        "Copa Visita Ausente",
+        "primera division",
+        68, 3, 3,
+        "Balanced", "Equilibrado", 5000000
+    ));
+
+    career.setActiveDivision("primera division");
+
+    career.myTeam = career.findTeamByName(
+        "Copa Local Ausente"
+    );
+
+    expect(career.myTeam != nullptr,
+           "Debe existir el equipo controlado.");
+
+    career.schedule.assign(
+        2, vector<pair<int, int>>{}
+    );
+
+    career.cupActive = true;
+    career.cupRound = 0;
+    career.cupChampion.clear();
+
+    career.cupRemainingTeams = {
+        "Copa Local Ausente",
+        "Copa Visita Ausente"
+    };
+
+    for (auto& team : career.allTeams) {
+        for (size_t i = 0; i < team.players.size(); ++i) {
+            Player& player = team.players[i];
+
+            player.contractWeeks = 104;
+            player.wantsToLeave = false;
+            player.matchesSuspended = 0;
+            player.injured = i >= 6;
+            player.injuryWeeks = i >= 6 ? 52 : 0;
+        }
+
+        expect(team.getStartingXIIndices().size() == 6,
+               "Ambos equipos deben tener solo seis disponibles.");
+    }
+
+    CareerRuntimeContext runtime =
+        currentCareerRuntimeContext();
+
+    runtime.presentation =
+        WeekSimulationPresentation::Compact;
+
+    {
+        ScopedCareerRuntimeContext scope(runtime);
+        simulateCareerWeek(career);
+    }
+
+    expect(!career.cupActive,
+           "La copa debe finalizar sin equipos habilitados.");
+
+    expect(career.cupRemainingTeams.empty(),
+           "Una doble incomparecencia debe eliminar a ambos.");
+
+    expect(career.cupChampion.empty(),
+           "No debe inventarse un campeon.");
+
+    expect(career.cupRound == 1,
+           "Debe quedar registrada la ronda de copa.");
+
+    expect(
+        career.lastMatchAnalysis.find(
+            "Doble incomparecencia"
+        ) != string::npos,
+        "El informe debe identificar la doble incomparecencia."
+    );
+}
+
 void testSeasonCupRegressionBaseline() {
     setRandomSeed(41);
     Career career;
@@ -7180,6 +16084,211 @@ void testLocalizationSupportsMultipleLanguages() {
     expect(loc.getText("unknown_key") == "unknown_key", "Debe retornar la clave si no existe traducciÃƒÂ³n.");
 }
 
+// FOOTBALLITO_INCOMING_OFFER_TESTS_1454Q14H93_BEGIN
+// Escenarios de carrera ficticia: ninguna partida en disco se carga ni se guarda.
+int g_incomingOfferBudgetMode1454H93 = 0;
+int g_incomingOfferBudgetCalls1454H93 = 0;
+long long g_incomingOfferObserved1454H93 = 0;
+long long g_incomingOfferMaximum1454H93 = 0;
+Team* g_incomingOfferBuyerToDrain1454H93 = nullptr;
+
+IncomingOfferDecision incomingOfferBudgetDecision1454H93(
+    const Career&, const Player&, const Team&, long long offer, long long maximum) {
+    ++g_incomingOfferBudgetCalls1454H93;
+    g_incomingOfferObserved1454H93 = offer;
+    g_incomingOfferMaximum1454H93 = maximum;
+    IncomingOfferDecision decision;
+    decision.action = 3;
+    switch (g_incomingOfferBudgetMode1454H93) {
+        case 1:
+            decision.action = 1;
+            break;
+        case 2:
+            decision.action = 2;
+            decision.counterOffer = 0;
+            break;
+        case 3:
+            decision.action = 2;
+            decision.counterOffer = offer;
+            break;
+        case 4:
+            decision.action = 2;
+            decision.counterOffer = offer + 1;
+            break;
+        case 5:
+            decision.action = 1;
+            if (g_incomingOfferBuyerToDrain1454H93) {
+                g_incomingOfferBuyerToDrain1454H93->budget = offer - 1;
+            }
+            break;
+        default:
+            break;
+    }
+    return decision;
+}
+
+void configureIncomingOfferCareer1454H93(Career& career, long long buyerBudget) {
+    career.allTeams.push_back(makeTeam(
+        "Vendedor H93", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 2000000));
+    career.allTeams.push_back(makeTeam(
+        "Comprador H93", "primera division", 70, 3, 3, "Balanced", "Equilibrado", buyerBudget));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Vendedor H93");
+    career.managerName = "QA H93";
+    career.currentSeason = 1;
+    career.currentWeek = 1;
+    expect(career.myTeam != nullptr, "H93 necesita club vendedor.");
+    career.myTeam->addPlayer(makePlayer("Objetivo H93", "MED", 70, 80, 24, 74, 78));
+    for (auto& player : career.myTeam->players) {
+        const bool isTarget = player.name == "Objetivo H93";
+        player.injured = !isTarget;
+        player.wantsToLeave = isTarget;
+        player.contractWeeks = 104;
+    }
+    expect(career.myTeam->players.size() == 19, "H93 necesita exactamente 19 jugadores.");
+}
+
+struct IncomingOfferResetRandom1454H93 {
+    ~IncomingOfferResetRandom1454H93() { resetRandomSeed(); }
+};
+
+void runIncomingOfferCase1454H93(Career& career, unsigned int seed, int mode) {
+    g_incomingOfferBudgetMode1454H93 = mode;
+    g_incomingOfferBudgetCalls1454H93 = 0;
+    g_incomingOfferObserved1454H93 = 0;
+    g_incomingOfferMaximum1454H93 = 0;
+    g_incomingOfferBuyerToDrain1454H93 = career.findTeamByName("Comprador H93");
+    CareerRuntimeContext runtime = currentCareerRuntimeContext();
+    runtime.incomingOfferDecision = incomingOfferBudgetDecision1454H93;
+    runtime.presentation = WeekSimulationPresentation::Compact;
+    setRandomSeed(seed);
+    IncomingOfferResetRandom1454H93 randomGuard;
+    {
+        ScopedCareerRuntimeContext runtimeGuard(runtime);
+        CareerService(career).processIncomingOffers();
+    }
+    g_incomingOfferBuyerToDrain1454H93 = nullptr;
+}
+
+struct IncomingOfferSeed1454H93 {
+    unsigned int seed = 0;
+    long long offer = 0;
+    long long maximum = 0;
+};
+
+IncomingOfferSeed1454H93 findIncomingOfferSeed1454H93() {
+    for (unsigned int seed = 1; seed <= 400; ++seed) {
+        Career career;
+        configureIncomingOfferCareer1454H93(career, 50000000);
+        const long long threshold = career.myTeam->players.back().value * 9 / 10;
+        runIncomingOfferCase1454H93(career, seed, 0);
+        if (g_incomingOfferBudgetCalls1454H93 == 1 &&
+            g_incomingOfferObserved1454H93 > threshold + 1 &&
+            g_incomingOfferMaximum1454H93 > g_incomingOfferObserved1454H93 + 1) {
+            IncomingOfferSeed1454H93 found;
+            found.seed = seed;
+            found.offer = g_incomingOfferObserved1454H93;
+            found.maximum = g_incomingOfferMaximum1454H93;
+            return found;
+        }
+    }
+    throw runtime_error("H93 no encontro semilla reproducible para las ofertas.");
+}
+
+void expectIncomingOfferUnmoved1454H93(Career& career,
+                                      long long sellerBudget,
+                                      long long buyerBudget) {
+    Team* seller = career.findTeamByName("Vendedor H93");
+    Team* buyer = career.findTeamByName("Comprador H93");
+    expect(seller != nullptr && buyer != nullptr, "H93 necesita los dos clubes.");
+    expect(seller->budget == sellerBudget && buyer->budget == buyerBudget,
+           "Una oferta rechazada no debe transferir dinero.");
+    expect(seller->players.size() == 19 && buyer->players.size() == 18,
+           "Una oferta rechazada no debe mover jugadores.");
+    expect(any_of(seller->players.begin(), seller->players.end(),
+                  [](const Player& p) { return p.name == "Objetivo H93"; }),
+           "El vendedor debe conservar al futbolista rechazado.");
+}
+
+void testIncomingOfferAcceptFunded1454H93() {
+    const auto setup = findIncomingOfferSeed1454H93();
+    Career career;
+    configureIncomingOfferCareer1454H93(career, 50000000);
+    Team* seller = career.findTeamByName("Vendedor H93");
+    Team* buyer = career.findTeamByName("Comprador H93");
+    const long long oldSellerBudget = seller->budget;
+    const long long oldBuyerBudget = buyer->budget;
+    runIncomingOfferCase1454H93(career, setup.seed, 1);
+    expect(g_incomingOfferBudgetCalls1454H93 == 1 && g_incomingOfferObserved1454H93 == setup.offer,
+           "Debe presentarse exactamente la oferta financiable prevista.");
+    expect(seller->budget == oldSellerBudget + setup.offer &&
+           buyer->budget == oldBuyerBudget - setup.offer,
+           "La venta valida debe liquidarse por el importe exacto.");
+    expect(seller->players.size() == 18 && buyer->players.size() == 19,
+           "La venta valida debe mover exactamente un jugador.");
+}
+
+void testIncomingOfferRejectUnfunded1454H93() {
+    const auto setup = findIncomingOfferSeed1454H93();
+    Career career;
+    configureIncomingOfferCareer1454H93(career, setup.offer - 1);
+    Team* seller = career.findTeamByName("Vendedor H93");
+    Team* buyer = career.findTeamByName("Comprador H93");
+    expect(buyer->budget >= career.myTeam->players.back().value * 9 / 10,
+           "El comprador debe superar el filtro antiguo para probar el nuevo.");
+    const long long sellerBudget = seller->budget;
+    const long long buyerBudget = buyer->budget;
+    runIncomingOfferCase1454H93(career, setup.seed, 1);
+    expect(g_incomingOfferBudgetCalls1454H93 == 0,
+           "Una oferta sin fondos no debe llegar al callback.");
+    expectIncomingOfferUnmoved1454H93(career, sellerBudget, buyerBudget);
+}
+
+void testIncomingOfferRecheckBudget1454H93() {
+    const auto setup = findIncomingOfferSeed1454H93();
+    Career career;
+    configureIncomingOfferCareer1454H93(career, 50000000);
+    const long long sellerBudget = career.myTeam->budget;
+    runIncomingOfferCase1454H93(career, setup.seed, 5);
+    expect(g_incomingOfferBudgetCalls1454H93 == 1 && g_incomingOfferObserved1454H93 == setup.offer,
+           "La oferta financiable debe alcanzar la decision del usuario.");
+    expectIncomingOfferUnmoved1454H93(career, sellerBudget, setup.offer - 1);
+}
+
+void testIncomingOfferRejectBadCounter1454H93() {
+    const auto setup = findIncomingOfferSeed1454H93();
+    for (int mode : {2, 3}) {
+        Career career;
+        configureIncomingOfferCareer1454H93(career, 50000000);
+        const long long sellerBudget = career.myTeam->budget;
+        const long long buyerBudget = career.findTeamByName("Comprador H93")->budget;
+        runIncomingOfferCase1454H93(career, setup.seed, mode);
+        expect(g_incomingOfferBudgetCalls1454H93 == 1,
+               "La contraoferta de prueba debe llegar al motor.");
+        expectIncomingOfferUnmoved1454H93(career, sellerBudget, buyerBudget);
+    }
+}
+
+void testIncomingOfferAcceptGoodCounter1454H93() {
+    const auto setup = findIncomingOfferSeed1454H93();
+    Career career;
+    configureIncomingOfferCareer1454H93(career, 50000000);
+    Team* seller = career.findTeamByName("Vendedor H93");
+    Team* buyer = career.findTeamByName("Comprador H93");
+    const long long oldSellerBudget = seller->budget;
+    const long long oldBuyerBudget = buyer->budget;
+    runIncomingOfferCase1454H93(career, setup.seed, 4);
+    const long long counter = setup.offer + 1;
+    expect(g_incomingOfferBudgetCalls1454H93 == 1 && g_incomingOfferMaximum1454H93 >= counter,
+           "La contraoferta de prueba debe ser financiable y legal.");
+    expect(seller->budget == oldSellerBudget + counter &&
+           buyer->budget == oldBuyerBudget - counter,
+           "La contraoferta aceptada debe liquidarse por el importe exacto.");
+    expect(seller->players.size() == 18 && buyer->players.size() == 19,
+           "La contraoferta aceptada debe mover exactamente un jugador.");
+}
+// FOOTBALLITO_INCOMING_OFFER_TESTS_1454Q14H93_END
+
 void testWeeklyTransferRecordsNotification() {
     bool transferRecorded = false;
 
@@ -7366,6 +16475,330 @@ void testNewCareerNavigationGuardsShortcutsAndKeepsFrontendAudioScope() {
                string::npos,
            "Nueva carrera debe pertenecer al alcance de audio del frontend.");
 }
+// FOOTBALLITO_CONTAINER_V1_REGRESSION_1454Q14H102
+void testFootballitoV1ContainerRejectsCorruption1454Q14H102() {
+    const std::string payload = "CARRERA FICTICIA V19\nSEMANA 4\n";
+    std::ostringstream encoded(std::ios::out | std::ios::binary);
+    expect(footballito_save_container::write(encoded, payload),
+           "El contenedor V1 debe aceptar el contenido valido de prueba.");
+    const std::string original = encoded.str();
+    const std::size_t beginPayload = original.find("\n\n");
+    expect(beginPayload != std::string::npos && beginPayload + 2 < original.size(),
+           "La cabecera V1 debe terminar en una linea vacia.");
+
+    auto readValid = [&](const std::string& bytes) {
+        std::istringstream input(bytes, std::ios::in | std::ios::binary);
+        std::string decoded;
+        return footballito_save_container::read(input, decoded) && decoded == payload;
+    };
+    auto reject = [&](const std::string& bytes, const char* message) {
+        std::istringstream input(bytes, std::ios::in | std::ios::binary);
+        std::string decoded;
+        expect(!footballito_save_container::read(input, decoded), message);
+    };
+
+    expect(readValid(original), "El contenedor V1 valido debe cargarse sin perdida.");
+    std::string changed = original;
+    changed[beginPayload + 2] = changed[beginPayload + 2] == 'X' ? 'Y' : 'X';
+    reject(changed, "Un byte del contenido cambiado debe invalidar SHA256.");
+
+    changed = original.substr(0, original.size() - 1);
+    reject(changed, "Un archivo V1 truncado debe ser rechazado.");
+    changed = original + "X";
+    reject(changed, "Un archivo V1 con bytes sobrantes debe ser rechazado.");
+
+    changed = original;
+    changed.replace(0, std::string("FOOTBALLITO 1").size(), "FOOTBALLITO 2");
+    reject(changed, "Una version V1 no reconocida debe rechazarse.");
+
+    const std::size_t lengthStart = original.find("LENGTH ");
+    expect(lengthStart != std::string::npos, "La cabecera debe contener LENGTH.");
+    const std::size_t lengthEnd = original.find('\n', lengthStart);
+    expect(lengthEnd != std::string::npos, "La cabecera LENGTH debe terminar en salto.");
+    changed = original;
+    changed.replace(lengthStart, lengthEnd - lengthStart, "LENGTH 999999999999999");
+    reject(changed, "Una longitud desmesurada debe rechazarse sin reservarla.");
+    changed = original;
+    changed.replace(lengthStart, lengthEnd - lengthStart, "LENGTH 0");
+    reject(changed, "Una longitud cero debe rechazarse.");
+
+    const std::size_t hashStart = original.find("SHA256 ");
+    expect(hashStart != std::string::npos, "La cabecera debe contener SHA256.");
+    changed = original;
+    changed[hashStart + 7] = 'G';
+    reject(changed, "Una huella SHA256 malformada debe rechazarse.");
+
+    std::ostringstream empty;
+    expect(!footballito_save_container::write(empty, ""),
+           "El contenedor no debe escribir un contenido vacio.");
+}
+
+void testFootballitoV1DiskLoadRejectsCorruption1454Q14H102() {
+    const std::string valid = processScopedTestPath("build-ci/footballito_v1_valid_1454Q14H102.footballito");
+    const std::string damaged = processScopedTestPath("build-ci/footballito_v1_damaged_1454Q14H102.footballito");
+    const std::string absoluteValid = resolveProjectPath(valid);
+    const std::string absoluteDamaged = resolveProjectPath(damaged);
+    const std::vector<std::string> paths = {
+        absoluteValid, absoluteValid + ".tmp", absoluteValid + ".bak",
+        absoluteValid + ".bak.tmp", absoluteDamaged,
+        absoluteDamaged + ".tmp", absoluteDamaged + ".bak"
+    };
+    for (const auto& path : paths) expect(!pathExists(path), "La prueba V1 requiere rutas ficticias libres.");
+    struct Cleanup {
+        std::vector<std::string> paths;
+        ~Cleanup() {
+            for (const auto& path : paths) {
+                std::error_code ec;
+                std::filesystem::remove(path, ec);
+            }
+        }
+    } cleanup{paths};
+
+    Career career;
+    career.currentSeason = 2;
+    career.currentWeek = 4;
+    career.allTeams.push_back(makeTeam("V1 Valido FC", "primera division", 71, 3, 3, "Balanced", "Equilibrado", 700000));
+    career.allTeams.push_back(makeTeam("V1 Rival FC", "primera division", 67, 3, 3, "Balanced", "Equilibrado", 650000));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("V1 Valido FC");
+    expect(career.myTeam != nullptr, "La carrera V1 ficticia necesita club usuario.");
+    career.saveFile = valid;
+    expect(career.saveCareer(), "El guardado ficticio V1 debe completarse.");
+
+    auto bytesOf = [](const std::string& path) {
+        std::ifstream input(path, std::ios::binary);
+        expect(input.is_open(), "No se puede leer la ruta ficticia V1.");
+        std::ostringstream out;
+        out << input.rdbuf();
+        return out.str();
+    };
+    const std::string original = bytesOf(absoluteValid);
+    expect(original.rfind("FOOTBALLITO 1\n", 0) == 0,
+           "El archivo .footballito debe comenzar con la cabecera V1.");
+
+    Career loaded;
+    loaded.saveFile = valid;
+    expect(loaded.loadCareer() && loaded.currentWeek == 4,
+           "Una carrera ficticia .footballito valida debe poder cargarse.");
+
+    const std::size_t payloadStart = original.find("\n\n");
+    expect(payloadStart != std::string::npos && payloadStart + 2 < original.size(),
+           "La prueba de corrupcion necesita contenido V1.");
+    std::string corrupt = original;
+    corrupt[payloadStart + 2] = corrupt[payloadStart + 2] == 'X' ? 'Y' : 'X';
+    {
+        std::ofstream output(absoluteDamaged, std::ios::binary | std::ios::trunc);
+        expect(output.is_open(), "No se puede crear el archivo ficticio alterado.");
+        output.write(corrupt.data(), static_cast<std::streamsize>(corrupt.size()));
+        output.close();
+        expect(output.good(), "El fixture ficticio corrupto debe quedar escrito.");
+    }
+    Career rejected;
+    rejected.currentWeek = 77;
+    rejected.saveFile = damaged;
+    expect(!rejected.loadCareer(), "La carga real debe rechazar un archivo .footballito alterado.");
+    expect(rejected.currentWeek == 77, "La carga fallida no debe modificar la carrera activa.");
+    expect(bytesOf(absoluteValid) == original, "El save V1 valido debe conservarse byte por byte.");
+}
+
+void testFootballitoV1BackupFailurePreservesPrimary1454Q14H102() {
+    const std::string relative = processScopedTestPath("build-ci/footballito_v1_backup_1454Q14H102.footballito");
+    const std::string absolute = resolveProjectPath(relative);
+    const std::string backup = absolute + ".bak";
+    const std::vector<std::string> paths = {
+        absolute, absolute + ".tmp", backup, backup + ".tmp"
+    };
+    for (const auto& path : paths) expect(!pathExists(path), "La prueba de respaldo V1 requiere rutas libres.");
+    struct Cleanup {
+        std::vector<std::string> paths;
+        ~Cleanup() {
+            for (const auto& path : paths) {
+                std::error_code ec;
+                std::filesystem::remove(path, ec);
+            }
+        }
+    } cleanup{paths};
+
+    Career career;
+    career.currentSeason = 3;
+    career.currentWeek = 4;
+    career.allTeams.push_back(makeTeam("V1 Respaldo FC", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 700000));
+    career.allTeams.push_back(makeTeam("V1 Respaldo Rival", "primera division", 66, 3, 3, "Balanced", "Equilibrado", 650000));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("V1 Respaldo FC");
+    expect(career.myTeam != nullptr, "La prueba V1 de respaldo necesita club usuario.");
+    career.saveFile = relative;
+    expect(career.saveCareer(), "El primer guardado .footballito debe funcionar.");
+
+    auto readBytes = [](const std::string& path) {
+        std::ifstream input(path, std::ios::binary);
+        expect(input.is_open(), "El archivo ficticio debe ser legible.");
+        std::ostringstream out;
+        out << input.rdbuf();
+        return out.str();
+    };
+    const std::string original = readBytes(absolute);
+    expect(original.rfind("FOOTBALLITO 1\n", 0) == 0, "El respaldo debe operar sobre un contenedor V1 real.");
+
+    std::error_code ec;
+    expect(std::filesystem::create_directory(backup, ec) && !ec,
+           "No fue posible crear el bloqueo ficticio de respaldo V1.");
+    career.currentWeek = 5;
+    expect(!career.saveCareer(), "Debe fallar el guardado V1 cuando el respaldo esta bloqueado.");
+    expect(readBytes(absolute) == original,
+           "El save principal V1 debe permanecer identico ante fallo de respaldo.");
+    expect(!pathExists(absolute + ".tmp"),
+           "El guardado fallido no debe dejar un temporal principal V1.");
+
+    ec.clear();
+    expect(std::filesystem::remove(backup, ec) && !ec,
+           "Debe retirarse el bloqueo ficticio de respaldo.");
+    expect(career.saveCareer(), "El siguiente guardado V1 debe funcionar sin el bloqueo.");
+    Career previous;
+    previous.saveFile = relative + ".bak";
+    expect(previous.loadCareer() && previous.currentWeek == 4,
+           "El backup .footballito.bak debe cargar la version anterior.");
+    Career current;
+    current.saveFile = relative;
+    expect(current.loadCareer() && current.currentWeek == 5,
+           "El save V1 principal debe contener el nuevo progreso.");
+}
+
+// FOOTBALLITO_TRANSFER_PURCHASE_PERSISTENCE_1454Q14H114
+void testTransferPurchaseV1DiskRoundTrip1454Q14H114() {
+    const std::string relative = processScopedTestPath(
+        "build-ci/footballito_transfer_purchase_1454Q14H114.footballito");
+    const std::string absolute = resolveProjectPath(relative);
+    const std::vector<std::string> paths = {
+        absolute, absolute + ".tmp", absolute + ".bak", absolute + ".bak.tmp"
+    };
+    for (const auto& path : paths) {
+        expect(!pathExists(path), "La prueba de compra V1 requiere rutas ficticias libres.");
+    }
+    struct Cleanup {
+        std::vector<std::string> paths;
+        ~Cleanup() {
+            for (const auto& path : paths) {
+                std::error_code ec;
+                std::filesystem::remove(path, ec);
+            }
+        }
+    } cleanup{paths};
+
+    Career career;
+    career.currentSeason = 2;
+    career.currentWeek = 1;
+    career.managerReputation = 95;
+    career.allTeams.push_back(makeTeam(
+        "Mercado Local", "primera division", 72, 3, 3,
+        "Balanced", "Equilibrado", 8000000));
+    career.allTeams.push_back(makeTeam(
+        "Mercado Vendedor", "primera b", 68, 3, 3,
+        "Balanced", "Equilibrado", 900000));
+    career.allTeams.push_back(makeTeam(
+        "Mercado Destino", "primera b", 64, 2, 3,
+        "Balanced", "Equilibrado", 800000));
+    career.allTeams[0].sponsorWeekly = 140000;
+    career.allTeams[0].fanBase = 80;
+    career.allTeams[0].trainingFacilityLevel = 5;
+    career.allTeams[0].youthFacilityLevel = 5;
+    career.allTeams[0].assistantCoach = 84;
+    career.allTeams[0].performanceAnalyst = 84;
+    career.allTeams[1].fanBase = 12;
+    career.allTeams[1].trainingFacilityLevel = 1;
+    career.allTeams[1].youthFacilityLevel = 1;
+    career.allTeams[1].sponsorWeekly = 35000;
+    career.allTeams[1].players[0].wantsToLeave = true;
+    career.allTeams[1].players[0].ambition = 35;
+    career.allTeams[1].players[0].professionalism = 80;
+    career.allTeams[1].players[0].adaptation = 80;
+    ensureTeamIdentity(career.allTeams[0]);
+    ensureTeamIdentity(career.allTeams[1]);
+    career.allTeams[1].addPlayer(makePlayer(
+        "Mercado Vendedor_Extra1", "MED", 66, 74, 22, 74, 76));
+    career.allTeams[1].addPlayer(makePlayer(
+        "Mercado Vendedor_Extra2", "DEL", 65, 73, 23, 72, 75));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Mercado Local");
+    Team* seller = career.findTeamByName("Mercado Vendedor");
+    expect(career.myTeam != nullptr && seller != nullptr,
+           "Se requieren comprador y vendedor ficticios.");
+    expect(seller->players.size() > 18,
+           "El vendedor ficticio debe cumplir la plantilla minima.");
+
+    career.saveFile = relative;
+    expect(career.saveCareer(),
+           "El guardado V1 previo a la compra debe completarse.");
+    const std::string playerName = "Mercado Vendedor_P1";
+    const long long buyerBefore = career.myTeam->budget;
+    const long long sellerBefore = seller->budget;
+    ServiceResult purchase = buyTransferTargetService(
+        career, "Mercado Vendedor", playerName,
+        NegotiationProfile::Safe, NegotiationPromise::Starter);
+    expect(purchase.ok, "Debe poder comprarse el jugador ficticio: " +
+                        joinLines(purchase.messages));
+    expect(career.myTeam->budget < buyerBefore && seller->budget > sellerBefore,
+           "El fichaje debe cobrar al comprador y pagar al vendedor.");
+    const long long buyerAfter = career.myTeam->budget;
+    const long long sellerAfter = seller->budget;
+    const auto found = std::find_if(
+        career.myTeam->players.begin(), career.myTeam->players.end(),
+        [&](const Player& candidate) { return candidate.name == playerName; });
+    expect(found != career.myTeam->players.end(),
+           "El futbolista comprado debe figurar en el equipo comprador.");
+    const Player signedPlayer = *found;
+
+    const ServiceResult saved = saveCareerService(career);
+    expect(saved.ok && pathExists(absolute),
+           "El servicio real debe guardar el fichaje en disco.");
+    {
+        std::ifstream file(absolute, std::ios::binary);
+        std::string header;
+        expect(file.is_open() && static_cast<bool>(std::getline(file, header)) &&
+                   header == "FOOTBALLITO 1",
+               "El guardado del fichaje debe utilizar el contenedor V1.");
+    }
+    expect(pathExists(absolute + ".bak"),
+           "La compra guardada debe preservar el estado anterior en .bak.");
+
+    Career loaded;
+    loaded.saveFile = relative;
+    expect(loaded.loadCareer(),
+           "La carrera ficticia V1 con el fichaje debe volver a cargar.");
+    Team* loadedBuyer = loaded.findTeamByName("Mercado Local");
+    Team* loadedSeller = loaded.findTeamByName("Mercado Vendedor");
+    expect(loadedBuyer != nullptr && loadedSeller != nullptr &&
+               loaded.myTeam == loadedBuyer,
+           "La carga debe restaurar los clubes y el manager activo.");
+    expect(loadedBuyer->budget == buyerAfter && loadedSeller->budget == sellerAfter,
+           "Los presupuestos deben permanecer iguales despues de cargar.");
+    const auto countPlayer = [&](const Team* team) {
+        return std::count_if(team->players.begin(), team->players.end(),
+            [&](const Player& candidate) { return candidate.name == playerName; });
+    };
+    expect(countPlayer(loadedBuyer) == 1 && countPlayer(loadedSeller) == 0,
+           "El jugador debe aparecer exactamente una vez y no regresar al vendedor.");
+    const auto loadedSigned = std::find_if(
+        loadedBuyer->players.begin(), loadedBuyer->players.end(),
+        [&](const Player& candidate) { return candidate.name == playerName; });
+    expect(loadedSigned != loadedBuyer->players.end() &&
+               loadedSigned->wage == signedPlayer.wage &&
+               loadedSigned->contractWeeks == signedPlayer.contractWeeks &&
+               loadedSigned->releaseClause == signedPlayer.releaseClause &&
+               loadedSigned->promisedPosition == signedPlayer.promisedPosition &&
+               !loadedSigned->onLoan,
+           "El contrato y la propiedad del jugador deben persistir.");
+
+    ServiceResult repeated = buyTransferTargetService(
+        loaded, "Mercado Vendedor", playerName,
+        NegotiationProfile::Safe, NegotiationPromise::Starter);
+    expect(!repeated.ok &&
+               loadedBuyer->budget == buyerAfter &&
+               loadedSeller->budget == sellerAfter &&
+               countPlayer(loadedBuyer) == 1 && countPlayer(loadedSeller) == 0,
+           "Una compra repetida tras cargar debe rechazarse sin cargos duplicados.");
+}
+
 }  // namespace
 
 int main() {
@@ -7407,6 +16840,11 @@ int main() {
         {"squad_sale_candidates", testSquadPlannerFlagsUnusedSeniorSaleCandidates},
         {"transfer_negotiation", testTransferNegotiationBuildsStructuredDeal},
         {"season_transition", testSeasonTransitionAdvancesCareerWithoutUiDependencies},
+                                {"simulated_week_save_load_roundtrip", testSimulatedLeagueWeekRoundTripPreservesResults},
+{"full_season_simulated_five_divisions", testFullSeasonSimulatedFiveDivisions},
+{"five_division_consecutive_seasons", testFiveDivisionConsecutiveSeasonsPreserveStructure},
+{"five_consecutive_season_transitions", testFiveConsecutiveSeasonTransitionsPreserveCareer},
+{"unemployed_season_transition", testUnemployedCareerSurvivesSeasonEnd},
         {"season_transition_standings", testSeasonTransitionPromotesByStandingsNotSquadValue},
         {"segunda_tercera_a_promotion_sync", testSegundaUsesTerceraAChampionAndPlayoffWinner},
         {"segunda_tercera_a_relegation_sync", testSegundaTerceraARelegationConsistency},
@@ -7448,6 +16886,11 @@ int main() {
         {"transfer_window_rules", testTransferWindowBlocksImmediateDeals},
         {"transfer_buy_and_loans", testTransferServicesMoveBoughtAndLoanedPlayers},
         {"weekly_transfer_notification", testWeeklyTransferRecordsNotification},
+        {"incoming_offer_accept_funded", testIncomingOfferAcceptFunded1454H93},
+        {"incoming_offer_reject_unfunded", testIncomingOfferRejectUnfunded1454H93},
+        {"incoming_offer_recheck_budget", testIncomingOfferRecheckBudget1454H93},
+        {"incoming_offer_reject_bad_counter", testIncomingOfferRejectBadCounter1454H93},
+        {"incoming_offer_accept_good_counter", testIncomingOfferAcceptGoodCounter1454H93},
         {"market_pulse_window", testMarketPulseReflectsClosedWindow},
         {"career_runtime_scope", testCareerRuntimeScopeRestoresContext},
         {"season_service_runtime_forwarding", testSeasonServiceForwardsRuntimeMessages},
@@ -7455,6 +16898,7 @@ int main() {
         {"weekly_contract_regression", testWeeklyContractRegressionBaseline},
         {"weekly_physical_regression", testWeeklyPhysicalStateRegressionBaseline},
         {"background_division_regression", testBackgroundDivisionWeekRegressionBaseline},
+        {"season_cup_double_forfeit", testSeasonCupDoubleForfeitHasNoChampion},
         {"season_cup_regression", testSeasonCupRegressionBaseline},
         {"active_match_regression", testActiveDivisionMatchRegressionBaseline},
         {"post_week_action_digest", testPostWeekSimulationAddsActionableDigest},
@@ -7465,6 +16909,12 @@ int main() {
         {"debt_infrastructure_consequences", testDebtAndInfrastructureConsequencesAreEnforced},
         {"match_center_weekly_decision_loop", testMatchCenterRecommendationsFeedWeeklyDecisionLoop},
         {"auto_weekly_decision_match_context", testAutoWeeklyDecisionUsesMatchCenterContext},
+        {"ai_club_style_transfer_limits", testAiClubStyleTransferLimitsApplied},
+        {"ai_human_tactics_unchanged", testAiHumanTeamTacticsRemainUnchanged},
+        {"match_administrative_analysis", testAdministrativeMatchAnalysisIsNotDraw},
+        {"match_insufficient_players", testInsufficientPlayersAdministrativeResults},
+        {"ai_starting_xi_availability", testStartingXiNeverSelectsUnavailablePlayers},
+        {"ai_difficulty_tactics", testCpuTacticsRespectGameDifficulty},
         {"personality_cpu_tactics", testTeamPersonalityProfileShapesCpuTactics},
         {"personality_transfer_eval", testTransferEvaluationReflectsClubPersonality},
         {"opponent_personality_report", testOpponentReportIncludesCompetitivePersonality},
@@ -7473,15 +16923,43 @@ int main() {
         {"late_match_urgency", testLateDeficitRaisesUrgencyInMatchPhase},
         {"instruction_chance_profiles", testMatchInstructionsShapeChanceProfiles},
         {"injury_replacement", testMatchInjuryTriggersRealReplacement},
+        {"ai_fixed_match_bench", testAiSubstitutionsKeepInitialBench},
+        {"ai_in_match_difficulty_tactics", testAiInMatchTacticsRespectDifficulty},
+        {"ai_tactical_timeline_cooldown", testAiTacticalTimelineAndCooldown},
+        {"ai_full_match_difficulty_integration", testFullMatchDifficultyIntegration},
+        {"ai_difficulty_substitutions", testAiDifficultyInMatchSubstitutions},
         {"ai_match_substitution", testAiMatchManagerPerformsAndReportsSubstitution},
         {"transfer_medical_risk", testTransferEvaluationPenalizesMedicalRisk},
         {"monthly_development", testMonthlyDevelopmentCycleImprovesStableProspects},
         {"match_center_adjustments", testMatchCenterAddsRecommendedAdjustments},
         {"ignored_archived_folders", testIgnoredArchivedFoldersConfigSuppressesKnownWarnings},
         {"teams_txt_folder_aliases", testTeamsTxtFolderAliasesDoNotTriggerOrphanWarnings},
+        {"interactive_renewal_negotiation", testInteractiveRenewalNegotiationOutcomes},
+        {"renewal_negotiation_rounds", testRenewalNegotiationRoundLifecycle},
+        {"club_transfer_initialization", testClubTransferNegotiationInitialization},
+        {"club_transfer_offer_evaluation", testClubTransferNegotiationOfferEvaluation},
+        {"club_transfer_round_lifecycle", testClubTransferNegotiationRoundLifecycle},
+        {"player_transfer_initialization", testPlayerTransferNegotiationInitialization},
+        {"player_transfer_offer_evaluation", testPlayerTransferNegotiationOfferEvaluation},
+        {"player_transfer_round_lifecycle", testPlayerTransferNegotiationRoundLifecycle},
+        {"interactive_transfer_finalization", testInteractiveTransferFinalization},
+        {"career_daily_calendar_defaults", testCareerDailyCalendarDefaults},
+        {"career_daily_save_compatibility", testCareerDailyCalendarSaveCompatibility},
+        {"career_real_calendar_dates", testCareerRealCalendarDates},
+        {"career_daily_advance_service", testCareerDailyAdvanceService},
+        {"career_daily_sunday_close", testCareerDailySundayWeeklyClose},
+        {"career_preplayed_week_no_duplicates", testCareerAlreadyPlayedWeekNotRepeated},
+        {"career_play_scheduled_match", testCareerScheduledMatchCanBePlayedSeparately},
+        {"career_projected_fixture_dates", testCareerProjectedLeagueFixtureDates},
+        {"interactive_renewal_signing", testInteractiveRenewalSigningService},
+        {"renewal_next_season", testRenewalAvailableInNextSeason},
         {"negotiation_agent_costs", testNegotiationTracksAgentCosts},
         {"multiple_save_games", testNewCareersUseIndependentSaveFiles},
+        {"fixtures_2026_14_clubs", testFootballito2026LeagueSchedules},
+        {"legacy_real_careers_2026", testFootballitoLegacyCareerLoad2026},
         {"save_backup", testSaveCareerCreatesBackup},
+        {"save_backup_failure_preserves_primary", testSaveCareerBackupFailurePreservesPrimary},
+        {"save_backup_independent_recovery", testRecoverBackupIntoIndependentCopy},
         {"save_overwrite_structure", testSaveCareerOverwriteDoesNotKeepTrailingBlocks},
         {"save_nested_directory", testSaveCareerCreatesNestedDirectory},
         {"app_services_report_split", testAppServiceReportsAreSeparatedFromMainOrchestrator},
@@ -7497,27 +16975,43 @@ int main() {
         {"gui_player_context_menu", testGuiPlayerContextMenuIsIntegrated},
         {"project_root_paths", testProjectPathsResolveFromNestedWorkingDirectory},
         {"simulate_match_state", testSimulateMatchAppliesPostProcessState},
+        {"world_legacy_report_stats", testWorldLegacyReportStatistics1454N8},
         {"save_load_roundtrip", testSaveLoadRoundTripPreservesCareerState},
         {"save_schema_integrity", testSaveSchemaAndIntegrityRejectCorruptPayload},
+        {"save_v1_container_corruption", testFootballitoV1ContainerRejectsCorruption1454Q14H102},
+        {"save_v1_disk_corruption", testFootballitoV1DiskLoadRejectsCorruption1454Q14H102},
+        {"save_v1_backup_failure", testFootballitoV1BackupFailurePreservesPrimary1454Q14H102},
+        {"transfer_purchase_v1_roundtrip", testTransferPurchaseV1DiskRoundTrip1454Q14H114},
+        {"legacy_renewal_season", testLegacyRenewalSeasonFieldCompatibility},
         {"external_json_mod_loader", testExternalJsonLoaderAddsModLeagueAndAdvancedPlayers},
+        {"unemployed_disk_roundtrip", testUnemployedCareerDiskRoundTrip},
         {"legacy_division_ids", testLegacyDivisionIdentifiersCanonicalizeOnLoad},
         {"loader_fallback", testLoadTeamFromDirectoryFallsBackAndResolvesRawPositions},
         {"fair_play_revenue_salary_cap", testFairPlaySalaryCapFollowsRevenueLimit},
 #ifdef _WIN32
+        {"scroll_partial_panels", testScrollKeepsPartialPanelsVisible},
+        {"club_page_navigation_style", testClubPageNavigationAndStyle},
         {"management_view_filters", testManagementViewFiltersChangeVisibleContent},
         {"calendar_match_preview", testCalendarModelShowsMatchPreparationPreview},
+        {"calendar_unemployed_fixtures", testCalendarModelShowsUnemployedDivisionFixtures},
         {"board_pressure_panel", testBoardModelShowsInstitutionalPressurePanel},
         {"finance_fair_play", testFinancesModelShowsFairPlayPressure},
         {"player_profile_staff_report", testPlayerProfileShowsFmStyleStaffReport},
         {"transfer_feed_focus", testTransferFeedStaysMarketFocusedAcrossFilters},
         {"transfer_selection_source", testTransferTargetsUseSelectablePrimaryList},
+        {"gui_career_switch_session", testGuiSwitchCareersUpdatesDashboardAndSquad1454P1B},
         {"dashboard_metrics_kpis", testDashboardMetricsExposeSquadKpis},
         {"dashboard_action_cue", testDashboardActionCueHighlightsHardRisks},
 #endif
     };
 
+    const char* requestedTest = std::getenv("FOOTBALLITO_TEST_FILTER");
+    const bool onlySelected = requestedTest && requestedTest[0] != '\0';
+    bool foundSelected = false;
     int failures = 0;
     for (const auto& test : tests) {
+        if (onlySelected && test.first != requestedTest) continue;
+        foundSelected = true;
         try {
             test.second();
             cout << "[PASS] " << test.first << '\n';
@@ -7525,6 +17019,11 @@ int main() {
             ++failures;
             cerr << "[FAIL] " << test.first << ": " << ex.what() << '\n';
         }
+    }
+
+    if (onlySelected && !foundSelected) {
+        cerr << "[FAIL] Prueba no encontrada: " << requestedTest << endl;
+        return 2;
     }
 
     if (failures == 0) {

@@ -39,6 +39,40 @@ struct TransferOffer {
     bool triggerReleaseClause = false;
 };
 
+enum class ClubTransferNegotiationDecision {
+    Accepted,
+    CounterOffer,
+    Rejected
+};
+
+struct ClubTransferNegotiationSession {
+    std::string buyerClubName;
+    std::string sellerClubName;
+    std::string playerName;
+
+    int startSeason = 0;
+    int startWeek = 0;
+
+    TransferOffer sellerDemand;
+    TransferOffer lastOffer;
+    TransferOffer agreedTerms;
+
+    int round = 0;
+    int maxRounds = 4;
+
+    bool completed = false;
+    bool accepted = false;
+    bool withdrawn = false;
+};
+
+struct ClubTransferNegotiationResponse {
+    ClubTransferNegotiationDecision decision =
+        ClubTransferNegotiationDecision::Rejected;
+
+    TransferOffer counterOffer;
+    int agreementScore = 0;
+    std::string message;
+};
 struct ContractOffer {
     long long wage = 0;
     long long signingBonus = 0;
@@ -71,6 +105,72 @@ struct NegotiationState {
     std::vector<std::string> roundSummaries;
 };
 
+enum class RenewalNegotiationDecision {
+    Accepted,
+    CounterOffer,
+    Rejected
+};
+
+struct PlayerTransferNegotiationSession {
+    std::string buyerClubName;
+    std::string sellerClubName;
+    std::string playerName;
+
+    int startSeason = 0;
+    int startWeek = 0;
+
+    long long agreedTransferFee = 0;
+
+    ContractOffer requestedTerms;
+    ContractOffer lastOffer;
+    ContractOffer agreedTerms;
+
+    int round = 0;
+    int maxRounds = 4;
+
+    bool completed = false;
+    bool accepted = false;
+    bool withdrawn = false;
+    bool transferCompleted = false;
+
+    std::string rejectionReason;
+};
+
+enum class PlayerTransferNegotiationDecision {
+    Accepted,
+    CounterOffer,
+    Rejected
+};
+
+struct PlayerTransferNegotiationResponse {
+    PlayerTransferNegotiationDecision decision =
+        PlayerTransferNegotiationDecision::Rejected;
+
+    ContractOffer counterOffer;
+    int agreementScore = 0;
+    std::string message;
+};
+
+struct RenewalNegotiationSession {
+    std::string playerName;
+    std::string clubName;
+    ContractOffer requestedTerms;
+    ContractOffer lastOffer;
+    int round = 0;
+    int maxRounds = 4;
+    bool completed = false;
+    bool accepted = false;
+    bool contractSigned = false;
+    bool withdrawn = false;
+};
+
+struct RenewalNegotiationResponse {
+    RenewalNegotiationDecision decision =
+        RenewalNegotiationDecision::Rejected;
+    ContractOffer counterOffer;
+    int agreementScore = 0;
+    std::string message;
+};
 struct ClubTransferStrategy {
     std::string weakestPosition;
     std::string surplusPosition;

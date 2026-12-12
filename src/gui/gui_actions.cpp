@@ -1,3 +1,17 @@
+#include "gui/footballito_world_legacy_report_1454n8.h"
+#include <map>
+#include <cwctype>
+#include <set>
+#include <fstream>
+#include "footballito_final_dashboard.h"
+#ifdef _WIN32
+#ifndef _WIN32_IE
+#define _WIN32_IE 0x0700
+#endif
+#endif
+
+#include "career/league_fixture_dates.h"
+#include "io/save_manager.h"
 #include "gui/gui_internal.h"
 #include "gui/gui_audio.h"
 
@@ -10,6 +24,11 @@
 #include "simulation/match_engine.h"
 #include "transfers/negotiation_system.h"
 #include "utils/utils.h"
+
+#include <objbase.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <chrono>
@@ -36,6 +55,14 @@ struct IncomingOfferDecisionBridge {
     std::mutex mutex;
     std::condition_variable condition;
     IncomingOfferDecision decision{};
+    bool decisionReady = false;
+    bool cancelled = false;
+};
+
+struct ManagerJobDecisionBridge {
+    std::mutex mutex;
+    std::condition_variable condition;
+    int selectedIndex = -1;
     bool decisionReady = false;
     bool cancelled = false;
 };
@@ -226,6 +253,7 @@ struct SimulationThreadArgs {
     GameSettings settings;
     std::shared_ptr<LiveMatchDecisionBridge> liveMatchDecisionBridge;
     std::shared_ptr<IncomingOfferDecisionBridge> incomingOfferDecisionBridge;
+    std::shared_ptr<ManagerJobDecisionBridge> managerJobDecisionBridge;
 };
 
 struct SimulationJobResult {
@@ -435,6 +463,241 @@ INT_PTR CALLBACK incomingOfferDialogProc(
     return FALSE;
 }
 
+struct ManagerJobPayload {
+    std::string dismissedClub;
+    std::vector<std::string> clubNames;
+    std::vector<std::string> divisionNames;
+};
+
+struct ManagerJobDialogState {
+    const ManagerJobPayload* payload = nullptr;
+    HWND list = nullptr;
+    int selectedIndex = -1;
+};
+
+enum {
+    kManagerJobListId = 7451,
+    kManagerJobAcceptId = 7452,
+    kManagerJobRejectId = 7453
+};
+
+INT_PTR CALLBACK managerJobDialogProc(
+    HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+
+    if (message == WM_INITDIALOG) {
+        auto* data = reinterpret_cast<ManagerJobDialogState*>(lParam);
+
+        SetWindowLongPtrW(
+            dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(data));
+
+        if (!data || !data->payload) {
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        SetWindowTextW(dialog, L"Ofertas de trabajo - Footballito");
+
+        RECT client{};
+        GetClientRect(dialog, &client);
+
+        const int width = client.right - client.left;
+        const int height = client.bottom - client.top;
+
+        HINSTANCE instance = reinterpret_cast<HINSTANCE>(
+            GetWindowLongPtrW(dialog, GWLP_HINSTANCE));
+
+        auto addControl = [&](LPCWSTR controlClass,
+                              const std::wstring& label,
+                              DWORD style,
+                              int x, int y, int w, int h,
+                              int id) -> HWND {
+            return CreateWindowExW(
+                0,
+                controlClass,
+                label.c_str(),
+                WS_CHILD | WS_VISIBLE | style,
+                x, y, w, h,
+                dialog,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                instance,
+                nullptr
+            );
+        };
+
+        addControl(
+            L"STATIC",
+            data->payload->dismissedClub.empty()
+                ? std::wstring(L"Sigues sin club. Estas son las nuevas ofertas de trabajo.")
+                : std::wstring(L"La directiva de ") +
+                      utf8ToWide(data->payload->dismissedClub) +
+                      L" ha decidido despedirte.",
+            SS_LEFT,
+            18, 15, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Selecciona el club donde deseas continuar tu carrera:",
+            SS_LEFT,
+            18, 44, width - 36, 23, 0
+        );
+
+        data->list = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            L"LISTBOX",
+            L"",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP |
+                WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+            18, 75,
+            width - 36,
+            height - 145,
+            dialog,
+            reinterpret_cast<HMENU>(
+                static_cast<INT_PTR>(kManagerJobListId)),
+            instance,
+            nullptr
+        );
+
+        if (!data->list) {
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        for (size_t i = 0;
+             i < data->payload->clubNames.size();
+             ++i) {
+
+            std::wstring division = L"Division no indicada";
+
+            if (i < data->payload->divisionNames.size()) {
+                division = utf8ToWide(
+                    data->payload->divisionNames[i]);
+            }
+
+            const std::wstring label =
+                utf8ToWide(data->payload->clubNames[i]) +
+                L" (" + division + L")";
+
+            SendMessageW(
+                data->list,
+                LB_ADDSTRING,
+                0,
+                reinterpret_cast<LPARAM>(label.c_str())
+            );
+        }
+
+        if (!data->payload->clubNames.empty()) {
+            SendMessageW(
+                data->list,
+                LB_SETCURSEL,
+                0,
+                0
+            );
+        }
+
+        const int buttonWidth = (width - 46) / 2;
+        const int buttonY = height - 52;
+
+        HWND acceptButton = addControl(
+            L"BUTTON",
+            L"Elegir club",
+            BS_DEFPUSHBUTTON | WS_TABSTOP,
+            18, buttonY,
+            buttonWidth, 32,
+            kManagerJobAcceptId
+        );
+
+        addControl(
+            L"BUTTON",
+            L"Rechazar todas",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            28 + buttonWidth, buttonY,
+            buttonWidth, 32,
+            kManagerJobRejectId
+        );
+
+        if (data->payload->clubNames.empty() && acceptButton) {
+            EnableWindow(acceptButton, FALSE);
+        }
+
+        return TRUE;
+    }
+
+    auto* data = reinterpret_cast<ManagerJobDialogState*>(
+        GetWindowLongPtrW(dialog, DWLP_USER));
+
+    if (message == WM_COMMAND && data) {
+        const int id = LOWORD(wParam);
+        const int notification = HIWORD(wParam);
+
+        const bool accept =
+            id == kManagerJobAcceptId ||
+            (id == kManagerJobListId &&
+             notification == LBN_DBLCLK);
+
+        if (accept && data->list) {
+            const LRESULT selected = SendMessageW(
+                data->list, LB_GETCURSEL, 0, 0);
+
+            if (selected != LB_ERR &&
+                selected >= 0 &&
+                selected < static_cast<LRESULT>(
+                    data->payload->clubNames.size())) {
+
+                data->selectedIndex = static_cast<int>(selected);
+                EndDialog(dialog, IDOK);
+            }
+
+            return TRUE;
+        }
+
+        if (id == kManagerJobRejectId || id == IDCANCEL) {
+            data->selectedIndex = -1;
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+    }
+
+    if (message == WM_CLOSE) {
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+int showManagerJobDialog(
+    AppState& state, const ManagerJobPayload& payload) {
+
+    struct alignas(DWORD) DialogTemplate {
+        DLGTEMPLATE header{};
+        WORD menu = 0;
+        WORD windowClass = 0;
+        WORD title = 0;
+    };
+
+    DialogTemplate layout{};
+    layout.header.style =
+        WS_POPUP | WS_CAPTION | WS_SYSMENU |
+        DS_MODALFRAME | DS_CENTER;
+
+    layout.header.cdit = 0;
+    layout.header.cx = 390;
+    layout.header.cy = 270;
+
+    ManagerJobDialogState data;
+    data.payload = &payload;
+
+    const INT_PTR result = DialogBoxIndirectParamW(
+        state.instance,
+        &layout.header,
+        state.window,
+        managerJobDialogProc,
+        reinterpret_cast<LPARAM>(&data)
+    );
+
+    return result == IDOK ? data.selectedIndex : -1;
+}
 IncomingOfferDecision showIncomingOfferDialog(
     AppState& state, const IncomingOfferPayload& offer) {
 
@@ -466,6 +729,1576 @@ IncomingOfferDecision showIncomingOfferDialog(
     return data.decision;
 }
 
+enum {
+    kRenewalSubmitButton = 7501,
+    kRenewalCounterButton = 7502,
+    kRenewalCancelButton = 7503,
+    kRenewalEditBase = 7520
+};
+
+struct RenewalContractDialogState {
+    Career* career = nullptr;
+    Team* team = nullptr;
+    Player* player = nullptr;
+    NegotiationPromise promise = NegotiationPromise::None;
+    RenewalNegotiationSession session;
+    RenewalNegotiationResponse lastResponse;
+    HWND edits[7]{};
+    HWND requestedLabels[7]{};
+    HWND statusLabel = nullptr;
+    HWND counterButton = nullptr;
+    bool hasCounter = false;
+    bool signedContract = false;
+    ServiceResult result;
+};
+
+void fillRenewalContractEdits(
+    RenewalContractDialogState& data,
+    const ContractOffer& offer) {
+
+    const long long values[7] = {
+        offer.wage,
+        offer.contractWeeks,
+        offer.signingBonus,
+        offer.agentFee,
+        offer.loyaltyBonus,
+        offer.appearanceBonus,
+        offer.releaseClause
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        if (data.edits[i]) {
+            SetWindowTextW(
+                data.edits[i],
+                std::to_wstring(values[i]).c_str()
+            );
+        }
+    }
+}
+
+bool readRenewalContractEdit(
+    HWND edit,
+    long long& value) {
+
+    wchar_t buffer[64]{};
+    GetWindowTextW(edit, buffer, 64);
+
+    try {
+        const std::wstring input(buffer);
+        size_t parsed = 0;
+
+        value = std::stoll(input, &parsed, 10);
+
+        return !input.empty() &&
+               parsed == input.size() &&
+               value >= 0;
+    } catch (...) {
+        return false;
+    }
+}
+
+INT_PTR CALLBACK renewalContractDialogProc(
+    HWND dialog,
+    UINT message,
+    WPARAM wParam,
+    LPARAM lParam) {
+
+    auto* data = reinterpret_cast<RenewalContractDialogState*>(
+        GetWindowLongPtrW(dialog, DWLP_USER)
+    );
+
+    if (message == WM_INITDIALOG) {
+        data = reinterpret_cast<RenewalContractDialogState*>(lParam);
+
+        if (!data || !data->career ||
+            !data->team || !data->player) {
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        SetWindowLongPtrW(
+            dialog,
+            DWLP_USER,
+            reinterpret_cast<LONG_PTR>(data)
+        );
+
+        SetWindowTextW(
+            dialog,
+            L"Footballito - Negociacion de renovacion"
+        );
+
+        RECT client{};
+        GetClientRect(dialog, &client);
+
+        const int width = client.right - client.left;
+        const int height = client.bottom - client.top;
+
+        HFONT font = static_cast<HFONT>(
+            GetStockObject(DEFAULT_GUI_FONT)
+        );
+
+        auto addControl = [&](const wchar_t* className,
+                              const std::wstring& title,
+                              DWORD style,
+                              int x, int y,
+                              int w, int h,
+                              int id) -> HWND {
+
+            HWND child = CreateWindowExW(
+                0,
+                className,
+                title.c_str(),
+                WS_CHILD | WS_VISIBLE | style,
+                x, y, w, h,
+                dialog,
+                id
+                    ? reinterpret_cast<HMENU>(
+                          static_cast<INT_PTR>(id))
+                    : nullptr,
+                reinterpret_cast<HINSTANCE>(
+                    GetWindowLongPtrW(
+                        dialog, GWLP_HINSTANCE)),
+                nullptr
+            );
+
+            if (child) {
+                SendMessageW(
+                    child,
+                    WM_SETFONT,
+                    reinterpret_cast<WPARAM>(font),
+                    TRUE
+                );
+            }
+
+            return child;
+        };
+
+        addControl(
+            L"STATIC",
+            L"Jugador: " + utf8ToWide(data->player->name),
+            SS_LEFT,
+            18, 15, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Club: " + utf8ToWide(data->team->name),
+            SS_LEFT,
+            18, 43, width - 36, 24, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Rol prometido: " +
+                utf8ToWide(data->session.requestedTerms.promisedRole),
+            SS_LEFT,
+            18, 71, width - 36, 24, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Condicion",
+            SS_LEFT,
+            18, 103, 170, 22, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Tu oferta",
+            SS_LEFT,
+            205, 103, 150, 22, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Exigencia del agente",
+            SS_LEFT,
+            385, 103, width - 400, 22, 0
+        );
+
+        const wchar_t* labels[7] = {
+            L"Salario semanal",
+            L"Duracion (semanas)",
+            L"Prima de firma",
+            L"Comision del agente",
+            L"Prima de fidelidad",
+            L"Bonus por partido",
+            L"Clausula de salida"
+        };
+
+        const ContractOffer& requested =
+            data->session.requestedTerms;
+
+        const long long values[7] = {
+            requested.wage,
+            requested.contractWeeks,
+            requested.signingBonus,
+            requested.agentFee,
+            requested.loyaltyBonus,
+            requested.appearanceBonus,
+            requested.releaseClause
+        };
+
+        for (int i = 0; i < 7; ++i) {
+            const int y = 133 + i * 35;
+
+            addControl(
+                L"STATIC",
+                labels[i],
+                SS_LEFT,
+                18, y + 4, 175, 24, 0
+            );
+
+            data->edits[i] = addControl(
+                L"EDIT",
+                std::to_wstring(values[i]),
+                WS_BORDER |
+                    ES_NUMBER |
+                    ES_AUTOHSCROLL |
+                    WS_TABSTOP,
+                205, y, 155, 27,
+                kRenewalEditBase + i
+            );
+
+            data->requestedLabels[i] = addControl(
+                L"STATIC",
+                std::to_wstring(values[i]),
+                SS_LEFT,
+                385, y + 4, width - 400, 24, 0
+            );
+        }
+
+        data->statusLabel = addControl(
+            L"STATIC",
+            L"Ronda 1 de 4. Modifica las condiciones "
+            L"y presenta tu primera oferta.",
+            SS_LEFT,
+            18, height - 112, width - 36, 56, 0
+        );
+
+        const int gap = 8;
+        const int buttonWidth = (width - 36 - gap * 2) / 3;
+        const int buttonY = height - 47;
+
+        addControl(
+            L"BUTTON",
+            L"Presentar oferta",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18, buttonY, buttonWidth, 30,
+            kRenewalSubmitButton
+        );
+
+        data->counterButton = addControl(
+            L"BUTTON",
+            L"Aceptar contraoferta",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18 + buttonWidth + gap,
+            buttonY,
+            buttonWidth,
+            30,
+            kRenewalCounterButton
+        );
+
+        addControl(
+            L"BUTTON",
+            L"Retirarse",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18 + (buttonWidth + gap) * 2,
+            buttonY,
+            buttonWidth,
+            30,
+            kRenewalCancelButton
+        );
+
+        EnableWindow(data->counterButton, FALSE);
+
+        return TRUE;
+    }
+
+    if (!data) return FALSE;
+
+    if (message == WM_COMMAND) {
+        const int id = LOWORD(wParam);
+
+        if (id == kRenewalCancelButton || id == IDCANCEL) {
+            withdrawRenewalNegotiation(data->session);
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        if (id == kRenewalSubmitButton ||
+            id == kRenewalCounterButton) {
+
+            ContractOffer offer = data->session.requestedTerms;
+
+            if (id == kRenewalCounterButton) {
+                if (!data->hasCounter) return TRUE;
+                offer = data->lastResponse.counterOffer;
+            } else {
+                long long values[7]{};
+
+                for (int i = 0; i < 7; ++i) {
+                    if (!readRenewalContractEdit(
+                            data->edits[i], values[i])) {
+                        MessageBoxW(
+                            dialog,
+                            L"Introduce cantidades enteras "
+                            L"y no negativas.",
+                            L"Oferta no valida",
+                            MB_OK | MB_ICONWARNING
+                        );
+                        return TRUE;
+                    }
+                }
+
+                if (values[1] < 26 || values[1] > 260) {
+                    MessageBoxW(
+                        dialog,
+                        L"La duracion debe estar entre "
+                        L"26 y 260 semanas.",
+                        L"Duracion no valida",
+                        MB_OK | MB_ICONWARNING
+                    );
+                    return TRUE;
+                }
+
+                offer.wage = values[0];
+                offer.contractWeeks = static_cast<int>(values[1]);
+                offer.signingBonus = values[2];
+                offer.agentFee = values[3];
+                offer.loyaltyBonus = values[4];
+                offer.appearanceBonus = values[5];
+                offer.releaseClause = values[6];
+            }
+
+            const RenewalNegotiationResponse response =
+                submitRenewalNegotiationOffer(
+                    *data->team,
+                    *data->player,
+                    data->session,
+                    offer,
+                    data->promise,
+                    data->career->currentWeek
+                );
+
+            data->lastResponse = response;
+
+            if (response.decision ==
+                RenewalNegotiationDecision::Accepted) {
+
+                data->result =
+                    finalizeRenewalNegotiationService(
+                        *data->career,
+                        data->session,
+                        data->promise
+                    );
+
+                if (data->result.ok) {
+                    data->signedContract = true;
+                    EndDialog(dialog, IDOK);
+                    return TRUE;
+                }
+
+                std::string errorText;
+
+                for (const std::string& line :
+                     data->result.messages) {
+                    if (!errorText.empty()) errorText += "\n";
+                    errorText += line;
+                }
+
+                MessageBoxW(
+                    dialog,
+                    utf8ToWide(errorText).c_str(),
+                    L"No se pudo firmar el contrato",
+                    MB_OK | MB_ICONWARNING
+                );
+
+                SetWindowTextW(
+                    data->statusLabel,
+                    L"Acuerdo aceptado, pero la firma no "
+                    L"se pudo completar. Puedes retirarte."
+                );
+
+                EnableWindow(
+                    GetDlgItem(dialog, kRenewalSubmitButton),
+                    FALSE
+                );
+
+                EnableWindow(data->counterButton, FALSE);
+
+                return TRUE;
+            }
+
+            if (response.decision ==
+                RenewalNegotiationDecision::CounterOffer) {
+
+                data->hasCounter = true;
+
+                fillRenewalContractEdits(
+                    *data,
+                    response.counterOffer
+                );
+
+                EnableWindow(data->counterButton, TRUE);
+
+                const std::wstring status =
+                    L"Siguiente ronda " +
+                    std::to_wstring(data->session.round + 1) +
+                    L" de " +
+                    std::to_wstring(data->session.maxRounds) +
+                    L". " +
+                    utf8ToWide(response.message) +
+                    L"\nSalario propuesto por el agente: $" +
+                    std::to_wstring(
+                        response.counterOffer.wage
+                    );
+
+                SetWindowTextW(
+                    data->statusLabel,
+                    status.c_str()
+                );
+
+                return TRUE;
+            }
+
+            if (!data->session.completed) {
+                MessageBoxW(
+                    dialog,
+                    utf8ToWide(response.message).c_str(),
+                    L"Oferta no valida",
+                    MB_OK | MB_ICONWARNING
+                );
+                return TRUE;
+            }
+
+            MessageBoxW(
+                dialog,
+                utf8ToWide(response.message).c_str(),
+                L"Negociacion terminada",
+                MB_OK | MB_ICONINFORMATION
+            );
+
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+    }
+
+    if (message == WM_CLOSE) {
+        withdrawRenewalNegotiation(data->session);
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+struct RenewalContractDialogResult {
+    bool signedContract = false;
+    ServiceResult service;
+};
+
+RenewalContractDialogResult showRenewalContractDialog(
+    AppState& state,
+    Team& team,
+    Player& player,
+    NegotiationPromise promise) {
+
+    struct alignas(DWORD) DialogTemplate {
+        DLGTEMPLATE header{};
+        WORD menu = 0;
+        WORD windowClass = 0;
+        WORD title = 0;
+    };
+
+    DialogTemplate layout{};
+
+    layout.header.style =
+        WS_POPUP |
+        WS_CAPTION |
+        WS_SYSMENU |
+        DS_MODALFRAME |
+        DS_CENTER;
+
+    layout.header.cdit = 0;
+    // Las dimensiones del dialogo se expresan en unidades
+    // de dialogo de Windows, no en pixeles.
+    layout.header.cx = 330;
+    layout.header.cy = 255;
+
+    RenewalContractDialogState data;
+    data.career = &state.career;
+    data.team = &team;
+    data.player = &player;
+    data.promise = promise;
+
+    data.session = beginRenewalNegotiation(
+        team,
+        player,
+        promise,
+        state.career.currentWeek
+    );
+
+    const INT_PTR dialogResult = DialogBoxIndirectParamW(
+        state.instance,
+        &layout.header,
+        state.window,
+        renewalContractDialogProc,
+        reinterpret_cast<LPARAM>(&data)
+    );
+
+    if (dialogResult == -1) {
+        MessageBoxW(
+            state.window,
+            L"No se pudo abrir la ventana de negociacion.",
+            L"Error de interfaz",
+            MB_OK | MB_ICONERROR
+        );
+    }
+
+    RenewalContractDialogResult outcome;
+    outcome.signedContract = data.signedContract;
+    outcome.service = data.result;
+
+    return outcome;
+}
+
+enum {
+    kClubTransferOfferButton = 7741,
+    kClubTransferCounterButton = 7742,
+    kClubTransferCancelButton = 7743,
+    kClubTransferFeeEdit = 7750
+};
+
+struct ClubTransferDialogState {
+    Career* career = nullptr;
+    Team* buyer = nullptr;
+    Team* seller = nullptr;
+    const Player* player = nullptr;
+
+    ClubTransferNegotiationSession session;
+    ClubTransferNegotiationResponse lastResponse;
+
+    HWND feeEdit = nullptr;
+    HWND statusLabel = nullptr;
+    HWND counterButton = nullptr;
+
+    bool hasCounter = false;
+    bool accepted = false;
+};
+
+INT_PTR CALLBACK clubTransferDialogProc(
+    HWND dialog,
+    UINT message,
+    WPARAM wParam,
+    LPARAM lParam) {
+
+    auto* data = reinterpret_cast<ClubTransferDialogState*>(
+        GetWindowLongPtrW(dialog, DWLP_USER)
+    );
+
+    if (message == WM_INITDIALOG) {
+        data = reinterpret_cast<ClubTransferDialogState*>(
+            lParam
+        );
+
+        if (!data ||
+            !data->career ||
+            !data->buyer ||
+            !data->seller ||
+            !data->player) {
+
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        SetWindowLongPtrW(
+            dialog,
+            DWLP_USER,
+            reinterpret_cast<LONG_PTR>(data)
+        );
+
+        SetWindowTextW(
+            dialog,
+            L"Footballito - Negociacion de traspaso"
+        );
+
+        RECT client{};
+        GetClientRect(dialog, &client);
+
+        const int width = client.right - client.left;
+        const int height = client.bottom - client.top;
+
+        HFONT font = static_cast<HFONT>(
+            GetStockObject(DEFAULT_GUI_FONT)
+        );
+
+        auto addControl = [&](
+            const wchar_t* className,
+            const std::wstring& title,
+            DWORD style,
+            int x,
+            int y,
+            int w,
+            int h,
+            int id) -> HWND {
+
+            HWND child = CreateWindowExW(
+                0,
+                className,
+                title.c_str(),
+                WS_CHILD | WS_VISIBLE | style,
+                x, y, w, h,
+                dialog,
+                id
+                    ? reinterpret_cast<HMENU>(
+                          static_cast<INT_PTR>(id))
+                    : nullptr,
+                reinterpret_cast<HINSTANCE>(
+                    GetWindowLongPtrW(
+                        dialog, GWLP_HINSTANCE)),
+                nullptr
+            );
+
+            if (child) {
+                SendMessageW(
+                    child,
+                    WM_SETFONT,
+                    reinterpret_cast<WPARAM>(font),
+                    TRUE
+                );
+            }
+
+            return child;
+        };
+
+        addControl(
+            L"STATIC",
+            L"Jugador: " +
+                utf8ToWide(data->player->name),
+            SS_LEFT,
+            18, 15, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Club vendedor: " +
+                utf8ToWide(data->seller->name),
+            SS_LEFT,
+            18, 43, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Precio solicitado: $" +
+                std::to_wstring(
+                    data->session.sellerDemand.transferFee),
+            SS_LEFT,
+            18, 72, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Presupuesto disponible: $" +
+                std::to_wstring(data->buyer->budget),
+            SS_LEFT,
+            18, 100, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Tu oferta por el traspaso:",
+            SS_LEFT,
+            18, 138, 195, 26, 0
+        );
+
+        const long long openingFee =
+            data->session.sellerDemand.transferFee -
+            data->session.sellerDemand.transferFee / 4;
+
+        data->feeEdit = addControl(
+            L"EDIT",
+            std::to_wstring(openingFee),
+            WS_BORDER |
+                ES_NUMBER |
+                ES_AUTOHSCROLL |
+                WS_TABSTOP,
+            225, 133, width - 243, 28,
+            kClubTransferFeeEdit
+        );
+
+        data->statusLabel = addControl(
+            L"STATIC",
+            L"Ronda 1 de 4. Presenta tu oferta "
+            L"para comenzar la negociacion.",
+            SS_LEFT,
+            18, height - 123,
+            width - 36, 66, 0
+        );
+
+        const int gap = 8;
+        const int buttonWidth =
+            (width - 36 - gap * 2) / 3;
+        const int buttonY = height - 47;
+
+        addControl(
+            L"BUTTON",
+            L"Presentar oferta",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18, buttonY, buttonWidth, 30,
+            kClubTransferOfferButton
+        );
+
+        data->counterButton = addControl(
+            L"BUTTON",
+            L"Aceptar contraoferta",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18 + buttonWidth + gap,
+            buttonY, buttonWidth, 30,
+            kClubTransferCounterButton
+        );
+
+        addControl(
+            L"BUTTON",
+            L"Retirarse",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18 + (buttonWidth + gap) * 2,
+            buttonY, buttonWidth, 30,
+            kClubTransferCancelButton
+        );
+
+        EnableWindow(data->counterButton, FALSE);
+
+        return TRUE;
+    }
+
+    if (!data) {
+        return FALSE;
+    }
+
+    if (message == WM_COMMAND) {
+        const int id = LOWORD(wParam);
+
+        if (id == kClubTransferCancelButton ||
+            id == IDCANCEL) {
+
+            withdrawClubTransferNegotiation(
+                data->session
+            );
+
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        if (id == kClubTransferOfferButton ||
+            id == kClubTransferCounterButton) {
+
+            long long amount = 0;
+
+            if (id == kClubTransferCounterButton) {
+                if (!data->hasCounter) {
+                    return TRUE;
+                }
+
+                amount = data->lastResponse
+                    .counterOffer.transferFee;
+
+            } else {
+                if (!readRenewalContractEdit(
+                        data->feeEdit, amount) ||
+                    amount <= 0) {
+
+                    MessageBoxW(
+                        dialog,
+                        L"Introduce un importe entero "
+                        L"y mayor que cero.",
+                        L"Oferta no valida",
+                        MB_OK | MB_ICONWARNING
+                    );
+
+                    return TRUE;
+                }
+            }
+
+            TransferOffer offer;
+            offer.transferFee = amount;
+
+            const ClubTransferNegotiationResponse response =
+                submitClubTransferNegotiationOffer(
+                    *data->career,
+                    *data->buyer,
+                    *data->seller,
+                    *data->player,
+                    data->session,
+                    offer
+                );
+
+            data->lastResponse = response;
+
+            if (response.decision ==
+                ClubTransferNegotiationDecision::Accepted) {
+
+                data->accepted = true;
+
+                const std::wstring acceptedText =
+                    L"El club " +
+                    utf8ToWide(data->seller->name) +
+                    L" acepto tu oferta de $" +
+                    std::to_wstring(
+                        data->session.agreedTerms.transferFee
+                    ) +
+                    L".\nAhora puedes negociar "
+                    L"el contrato del futbolista.";
+
+                MessageBoxW(
+                    dialog,
+                    acceptedText.c_str(),
+                    L"Oferta aceptada por el club",
+                    MB_OK | MB_ICONINFORMATION
+                );
+
+                EndDialog(dialog, IDOK);
+                return TRUE;
+            }
+
+            if (response.decision ==
+                ClubTransferNegotiationDecision::CounterOffer) {
+
+                data->hasCounter = true;
+
+                SetWindowTextW(
+                    data->feeEdit,
+                    std::to_wstring(
+                        response.counterOffer.transferFee
+                    ).c_str()
+                );
+
+                EnableWindow(
+                    data->counterButton, TRUE
+                );
+
+                const std::wstring status =
+                    L"Siguiente ronda " +
+                    std::to_wstring(data->session.round + 1) +
+                    L" de " +
+                    std::to_wstring(data->session.maxRounds) +
+                    L". " +
+                    utf8ToWide(response.message);
+
+                SetWindowTextW(
+                    data->statusLabel,
+                    status.c_str()
+                );
+
+                return TRUE;
+            }
+
+            if (!data->session.completed) {
+                MessageBoxW(
+                    dialog,
+                    utf8ToWide(response.message).c_str(),
+                    L"Oferta no valida",
+                    MB_OK | MB_ICONWARNING
+                );
+
+                return TRUE;
+            }
+
+            const std::wstring rejectionText =
+                L"El club vendedor rechazo la oferta.\n" +
+                utf8ToWide(response.message);
+
+            MessageBoxW(
+                dialog,
+                rejectionText.c_str(),
+                L"Oferta rechazada por el club",
+                MB_OK | MB_ICONWARNING
+            );
+
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+    }
+
+    if (message == WM_CLOSE) {
+        withdrawClubTransferNegotiation(
+            data->session
+        );
+
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+struct ClubTransferDialogResult {
+    bool accepted = false;
+    ClubTransferNegotiationSession session;
+};
+
+ClubTransferDialogResult showClubTransferDialog(
+    AppState& state,
+    Team& buyer,
+    Team& seller,
+    const Player& player) {
+
+    ClubTransferDialogResult outcome;
+
+    outcome.session = beginClubTransferNegotiation(
+        state.career,
+        buyer,
+        seller,
+        player
+    );
+
+    if (outcome.session.completed) {
+        MessageBoxW(
+            state.window,
+            L"No se puede iniciar la negociacion "
+            L"con este club.",
+            L"Traspaso no disponible",
+            MB_OK | MB_ICONWARNING
+        );
+
+        return outcome;
+    }
+
+    struct alignas(DWORD) DialogTemplate {
+        DLGTEMPLATE header{};
+        WORD menu = 0;
+        WORD windowClass = 0;
+        WORD title = 0;
+    };
+
+    DialogTemplate layout{};
+
+    layout.header.style =
+        WS_POPUP |
+        WS_CAPTION |
+        WS_SYSMENU |
+        DS_MODALFRAME |
+        DS_CENTER;
+
+    layout.header.cdit = 0;
+    layout.header.cx = 330;
+    layout.header.cy = 210;
+
+    ClubTransferDialogState data;
+
+    data.career = &state.career;
+    data.buyer = &buyer;
+    data.seller = &seller;
+    data.player = &player;
+    data.session = outcome.session;
+
+    const INT_PTR dialogResult =
+        DialogBoxIndirectParamW(
+            state.instance,
+            &layout.header,
+            state.window,
+            clubTransferDialogProc,
+            reinterpret_cast<LPARAM>(&data)
+        );
+
+    if (dialogResult == -1) {
+        MessageBoxW(
+            state.window,
+            L"No se pudo abrir la ventana "
+            L"de negociacion de traspaso.",
+            L"Error de interfaz",
+            MB_OK | MB_ICONERROR
+        );
+    }
+
+    outcome.accepted =
+        dialogResult == IDOK &&
+        data.accepted &&
+        data.session.completed &&
+        data.session.accepted;
+
+    outcome.session = data.session;
+
+    return outcome;
+}
+
+enum {
+    kPlayerTransferSubmitButton = 7801,
+    kPlayerTransferCounterButton = 7802,
+    kPlayerTransferCancelButton = 7803,
+    kPlayerTransferEditBase = 7820
+};
+
+struct PlayerTransferDialogState {
+    Career* career = nullptr;
+    Team* buyer = nullptr;
+    Team* seller = nullptr;
+    const Player* player = nullptr;
+
+    NegotiationPromise promise = NegotiationPromise::None;
+
+    PlayerTransferNegotiationSession session;
+    PlayerTransferNegotiationResponse lastResponse;
+
+    HWND edits[7]{};
+    HWND statusLabel = nullptr;
+    HWND counterButton = nullptr;
+
+    bool hasCounter = false;
+    bool accepted = false;
+};
+
+void fillPlayerTransferContractEdits(
+    PlayerTransferDialogState& data,
+    const ContractOffer& offer) {
+
+    const long long values[7] = {
+        offer.wage,
+        offer.contractWeeks,
+        offer.signingBonus,
+        offer.agentFee,
+        offer.loyaltyBonus,
+        offer.appearanceBonus,
+        offer.releaseClause
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        if (data.edits[i]) {
+            SetWindowTextW(
+                data.edits[i],
+                std::to_wstring(values[i]).c_str()
+            );
+        }
+    }
+}
+
+INT_PTR CALLBACK playerTransferDialogProc(
+    HWND dialog,
+    UINT message,
+    WPARAM wParam,
+    LPARAM lParam) {
+
+    auto* data = reinterpret_cast<PlayerTransferDialogState*>(
+        GetWindowLongPtrW(dialog, DWLP_USER)
+    );
+
+    if (message == WM_INITDIALOG) {
+        data = reinterpret_cast<PlayerTransferDialogState*>(
+            lParam
+        );
+
+        if (!data ||
+            !data->career ||
+            !data->buyer ||
+            !data->seller ||
+            !data->player ||
+            data->session.completed) {
+
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        SetWindowLongPtrW(
+            dialog,
+            DWLP_USER,
+            reinterpret_cast<LONG_PTR>(data)
+        );
+
+        SetWindowTextW(
+            dialog,
+            L"Footballito - Contrato del futbolista"
+        );
+
+        RECT client{};
+        GetClientRect(dialog, &client);
+
+        const int width = client.right - client.left;
+        const int height = client.bottom - client.top;
+
+        HFONT font = static_cast<HFONT>(
+            GetStockObject(DEFAULT_GUI_FONT)
+        );
+
+        auto addControl = [&](
+            const wchar_t* className,
+            const std::wstring& title,
+            DWORD style,
+            int x,
+            int y,
+            int w,
+            int h,
+            int id) -> HWND {
+
+            HWND child = CreateWindowExW(
+                0,
+                className,
+                title.c_str(),
+                WS_CHILD | WS_VISIBLE | style,
+                x, y, w, h,
+                dialog,
+                id
+                    ? reinterpret_cast<HMENU>(
+                          static_cast<INT_PTR>(id))
+                    : nullptr,
+                reinterpret_cast<HINSTANCE>(
+                    GetWindowLongPtrW(
+                        dialog, GWLP_HINSTANCE)),
+                nullptr
+            );
+
+            if (child) {
+                SendMessageW(
+                    child,
+                    WM_SETFONT,
+                    reinterpret_cast<WPARAM>(font),
+                    TRUE
+                );
+            }
+
+            return child;
+        };
+
+        addControl(
+            L"STATIC",
+            L"Jugador: " +
+                utf8ToWide(data->player->name),
+            SS_LEFT,
+            18, 15, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Procedencia: " +
+                utf8ToWide(data->seller->name),
+            SS_LEFT,
+            18, 43, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Rol prometido: " +
+                utf8ToWide(
+                    data->session.requestedTerms.promisedRole
+                ),
+            SS_LEFT,
+            18, 71, width - 36, 25, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Condicion",
+            SS_LEFT,
+            18, 104, 175, 24, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Tu oferta",
+            SS_LEFT,
+            205, 104, 150, 24, 0
+        );
+
+        addControl(
+            L"STATIC",
+            L"Exigencia del agente",
+            SS_LEFT,
+            385, 104, width - 400, 24, 0
+        );
+
+        const wchar_t* labels[7] = {
+            L"Salario semanal",
+            L"Duracion (semanas)",
+            L"Prima de firma",
+            L"Comision del agente",
+            L"Prima de fidelidad",
+            L"Bonus por partido",
+            L"Clausula de salida"
+        };
+
+        const ContractOffer& requested =
+            data->session.requestedTerms;
+
+        const long long values[7] = {
+            requested.wage,
+            requested.contractWeeks,
+            requested.signingBonus,
+            requested.agentFee,
+            requested.loyaltyBonus,
+            requested.appearanceBonus,
+            requested.releaseClause
+        };
+
+        for (int i = 0; i < 7; ++i) {
+            const int y = 132 + i * 35;
+
+            addControl(
+                L"STATIC",
+                labels[i],
+                SS_LEFT,
+                18, y + 4, 175, 24, 0
+            );
+
+            data->edits[i] = addControl(
+                L"EDIT",
+                std::to_wstring(values[i]),
+                WS_BORDER |
+                    ES_NUMBER |
+                    ES_AUTOHSCROLL |
+                    WS_TABSTOP,
+                205, y, 155, 27,
+                kPlayerTransferEditBase + i
+            );
+
+            addControl(
+                L"STATIC",
+                std::to_wstring(values[i]),
+                SS_LEFT,
+                385, y + 4, width - 400, 24, 0
+            );
+        }
+
+        data->statusLabel = addControl(
+            L"STATIC",
+            L"Ronda 1 de 4. Presenta tus condiciones "
+            L"al representante del jugador.",
+            SS_LEFT,
+            18, height - 112,
+            width - 36, 60, 0
+        );
+
+        const int gap = 8;
+        const int buttonWidth =
+            (width - 36 - gap * 2) / 3;
+        const int buttonY = height - 47;
+
+        addControl(
+            L"BUTTON",
+            L"Presentar oferta",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18, buttonY, buttonWidth, 30,
+            kPlayerTransferSubmitButton
+        );
+
+        data->counterButton = addControl(
+            L"BUTTON",
+            L"Aceptar contraoferta",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18 + buttonWidth + gap,
+            buttonY, buttonWidth, 30,
+            kPlayerTransferCounterButton
+        );
+
+        addControl(
+            L"BUTTON",
+            L"Retirarse",
+            BS_PUSHBUTTON | WS_TABSTOP,
+            18 + (buttonWidth + gap) * 2,
+            buttonY, buttonWidth, 30,
+            kPlayerTransferCancelButton
+        );
+
+        EnableWindow(data->counterButton, FALSE);
+
+        return TRUE;
+    }
+
+    if (!data) {
+        return FALSE;
+    }
+
+    if (message == WM_COMMAND) {
+        const int id = LOWORD(wParam);
+
+        if (id == kPlayerTransferCancelButton ||
+            id == IDCANCEL) {
+
+            withdrawPlayerTransferNegotiation(
+                data->session
+            );
+
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+
+        if (id == kPlayerTransferSubmitButton ||
+            id == kPlayerTransferCounterButton) {
+
+            ContractOffer offer =
+                data->session.requestedTerms;
+
+            if (id == kPlayerTransferCounterButton) {
+                if (!data->hasCounter) {
+                    return TRUE;
+                }
+
+                offer = data->lastResponse.counterOffer;
+
+            } else {
+                long long values[7]{};
+
+                for (int i = 0; i < 7; ++i) {
+                    if (!readRenewalContractEdit(
+                            data->edits[i], values[i])) {
+
+                        MessageBoxW(
+                            dialog,
+                            L"Introduce cantidades enteras "
+                            L"y no negativas.",
+                            L"Oferta no valida",
+                            MB_OK | MB_ICONWARNING
+                        );
+
+                        return TRUE;
+                    }
+                }
+
+                if (values[0] <= 0 ||
+                    values[1] < 26 ||
+                    values[1] > 260 ||
+                    values[6] <= 0) {
+
+                    MessageBoxW(
+                        dialog,
+                        L"El salario y la clausula deben "
+                        L"ser mayores que cero. "
+                        L"La duracion debe estar entre "
+                        L"26 y 260 semanas.",
+                        L"Condiciones no validas",
+                        MB_OK | MB_ICONWARNING
+                    );
+
+                    return TRUE;
+                }
+
+                offer.wage = values[0];
+                offer.contractWeeks =
+                    static_cast<int>(values[1]);
+                offer.signingBonus = values[2];
+                offer.agentFee = values[3];
+                offer.loyaltyBonus = values[4];
+                offer.appearanceBonus = values[5];
+                offer.releaseClause = values[6];
+            }
+
+            const PlayerTransferNegotiationResponse response =
+                submitPlayerTransferNegotiationOffer(
+                    *data->career,
+                    *data->buyer,
+                    *data->seller,
+                    *data->player,
+                    data->session,
+                    offer,
+                    data->promise
+                );
+
+            data->lastResponse = response;
+
+            if (response.decision ==
+                PlayerTransferNegotiationDecision::Accepted) {
+
+                data->accepted = true;
+
+                const std::wstring acceptedText =
+                    L"El representante de " +
+                    utf8ToWide(data->player->name) +
+                    L" acepto las condiciones.\n" +
+                    L"Salario semanal: $" +
+                    std::to_wstring(
+                        data->session.agreedTerms.wage
+                    ) +
+                    L"\nDuracion del contrato: " +
+                    std::to_wstring(
+                        data->session.agreedTerms.contractWeeks
+                    ) +
+                    L" semanas.\nEl fichaje se formalizara "
+                    L"despues de las validaciones finales.";
+
+                MessageBoxW(
+                    dialog,
+                    acceptedText.c_str(),
+                    L"Contrato aceptado por el jugador",
+                    MB_OK | MB_ICONINFORMATION
+                );
+
+                EndDialog(dialog, IDOK);
+                return TRUE;
+            }
+
+            if (response.decision ==
+                PlayerTransferNegotiationDecision::CounterOffer) {
+
+                data->hasCounter = true;
+
+                fillPlayerTransferContractEdits(
+                    *data,
+                    response.counterOffer
+                );
+
+                EnableWindow(
+                    data->counterButton,
+                    TRUE
+                );
+
+                const std::wstring status =
+                    L"Siguiente ronda " +
+                    std::to_wstring(data->session.round + 1) +
+                    L" de " +
+                    std::to_wstring(data->session.maxRounds) +
+                    L". " +
+                    utf8ToWide(response.message) +
+                    L"\nSalario solicitado: $" +
+                    std::to_wstring(
+                        response.counterOffer.wage
+                    );
+
+                SetWindowTextW(
+                    data->statusLabel,
+                    status.c_str()
+                );
+
+                return TRUE;
+            }
+
+            if (!data->session.completed) {
+                MessageBoxW(
+                    dialog,
+                    utf8ToWide(response.message).c_str(),
+                    L"Oferta no valida",
+                    MB_OK | MB_ICONWARNING
+                );
+
+                return TRUE;
+            }
+
+            const std::wstring rejectionText =
+                L"El representante rechazo el contrato.\n" +
+                utf8ToWide(response.message);
+
+            MessageBoxW(
+                dialog,
+                rejectionText.c_str(),
+                L"Contrato rechazado por el jugador",
+                MB_OK | MB_ICONWARNING
+            );
+
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+    }
+
+    if (message == WM_CLOSE) {
+        withdrawPlayerTransferNegotiation(
+            data->session
+        );
+
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+struct PlayerTransferDialogResult {
+    bool accepted = false;
+    PlayerTransferNegotiationSession session;
+};
+
+PlayerTransferDialogResult showPlayerTransferDialog(
+    AppState& state,
+    Team& buyer,
+    Team& seller,
+    const Player& player,
+    const ClubTransferNegotiationSession& clubSession,
+    NegotiationProfile profile,
+    NegotiationPromise promise) {
+
+    PlayerTransferDialogResult outcome;
+
+    outcome.session = beginPlayerTransferNegotiation(
+        state.career,
+        buyer,
+        seller,
+        player,
+        clubSession,
+        profile,
+        promise
+    );
+
+    if (outcome.session.completed) {
+        const std::string reason =
+            outcome.session.rejectionReason.empty()
+                ? "No es posible negociar el contrato."
+                : outcome.session.rejectionReason;
+
+        MessageBoxW(
+            state.window,
+            utf8ToWide(reason).c_str(),
+            L"Contrato no disponible",
+            MB_OK | MB_ICONWARNING
+        );
+
+        return outcome;
+    }
+
+    struct alignas(DWORD) DialogTemplate {
+        DLGTEMPLATE header{};
+        WORD menu = 0;
+        WORD windowClass = 0;
+        WORD title = 0;
+    };
+
+    DialogTemplate layout{};
+
+    layout.header.style =
+        WS_POPUP |
+        WS_CAPTION |
+        WS_SYSMENU |
+        DS_MODALFRAME |
+        DS_CENTER;
+
+    layout.header.cdit = 0;
+    layout.header.cx = 330;
+    layout.header.cy = 345;
+
+    PlayerTransferDialogState data;
+
+    data.career = &state.career;
+    data.buyer = &buyer;
+    data.seller = &seller;
+    data.player = &player;
+    data.promise = promise;
+    data.session = outcome.session;
+
+    const INT_PTR dialogResult =
+        DialogBoxIndirectParamW(
+            state.instance,
+            &layout.header,
+            state.window,
+            playerTransferDialogProc,
+            reinterpret_cast<LPARAM>(&data)
+        );
+
+    if (dialogResult == -1) {
+        MessageBoxW(
+            state.window,
+            L"No se pudo abrir la ventana "
+            L"de negociacion contractual.",
+            L"Error de interfaz",
+            MB_OK | MB_ICONERROR
+        );
+    }
+
+    outcome.accepted =
+        dialogResult == IDOK &&
+        data.accepted &&
+        data.session.completed &&
+        data.session.accepted;
+
+    outcome.session = data.session;
+
+    return outcome;
+}
+
 struct LiveMatchStatePayload {
     std::string homeTeam;
     std::string awayTeam;
@@ -485,6 +2318,7 @@ struct SimulationWorkerProgressContext {
     std::string liveAwayTeam;
     std::shared_ptr<LiveMatchDecisionBridge> liveMatchDecisionBridge;
     std::shared_ptr<IncomingOfferDecisionBridge> incomingOfferDecisionBridge;
+    std::shared_ptr<ManagerJobDecisionBridge> managerJobDecisionBridge;
 };
 
 thread_local SimulationWorkerProgressContext* g_workerProgressContext = nullptr;
@@ -653,15 +2487,6 @@ NegotiationProfile guiTransferProfileForTarget(const Career& career, const Team&
     return NegotiationProfile::Balanced;
 }
 
-NegotiationProfile guiRenewalProfileForPlayer(const Team& team, const Player& player) {
-    const bool keyPlayer = player.skill >= team.getAverageSkill() + 4 || player.potential >= 78;
-    if (player.contractWeeks <= 4 || player.wantsToLeave || (keyPlayer && player.happiness < 50)) {
-        return NegotiationProfile::Safe;
-    }
-    const long long projectedCost = std::max(player.wage, wageDemandFor(player)) * 12;
-    if (!keyPlayer && team.budget < projectedCost) return NegotiationProfile::Aggressive;
-    return NegotiationProfile::Balanced;
-}
 
 void prependNegotiationPlan(ServiceResult& result,
                             NegotiationProfile profile,
@@ -848,6 +2673,8 @@ struct LiveMatchTotals {
     int homeGoals = 0;
     int awayGoals = 0;
     int homeShots = 0;
+    int homeShotsOnTarget = 0;
+    int awayShotsOnTarget = 0;
     int awayShots = 0;
     int homeDangerousAttacks = 0;
     int awayDangerousAttacks = 0;
@@ -874,6 +2701,8 @@ LiveMatchTotals liveMatchTotalsAtMinute(
         totals.awayGoals += event.impact.awayGoalsDelta;
         totals.homeShots += event.impact.homeShotsDelta;
         totals.awayShots += event.impact.awayShotsDelta;
+        totals.homeShotsOnTarget += event.impact.homeShotsOnTargetDelta;
+        totals.awayShotsOnTarget += event.impact.awayShotsOnTargetDelta;
         totals.homeDangerousAttacks += event.impact.homeDangerousAttacksDelta;
         totals.awayDangerousAttacks += event.impact.awayDangerousAttacksDelta;
         totals.homeYellowCards += event.impact.homeYellowCardsDelta;
@@ -976,6 +2805,9 @@ void postWorkerLiveMatchState(
                << " | Tiros "
                << totals.homeShots << "-"
                << totals.awayShots
+               << " | Al arco "
+               << totals.homeShotsOnTarget << "-"
+               << totals.awayShotsOnTarget
                << " | xG "
                << std::fixed << std::setprecision(2)
                << totals.homeExpectedGoals << "-"
@@ -1052,6 +2884,77 @@ void postWorkerLiveMatchState(
 
             remainingDelayMs -=
                 sleepMs * playbackSpeed;
+        }
+    }
+
+    // FOOTBALLITO_ADDED_TIME_1454Q8
+    // Mostrar 45+N / 90+N si hubo incidencias recientes.
+    // No se generan goles ni eventos fuera del reloj del motor.
+    if (targetMinute == 45 || targetMinute == 90) {
+        int incidents = 0;
+        for (const MatchEvent& ev : state.timelineEventsDetailed) {
+            if (ev.minute < targetMinute - 14 || ev.minute > targetMinute) continue;
+            const auto& imp = ev.impact;
+            const int notable = imp.homeGoalsDelta + imp.awayGoalsDelta +
+                imp.homeYellowCardsDelta + imp.awayYellowCardsDelta +
+                imp.homeRedCardsDelta + imp.awayRedCardsDelta;
+            if (notable > 0) {
+                incidents += notable;
+            } else {
+                std::string description = ev.description;
+                for (char& ch : description)
+                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                if (description.find("lesion") != std::string::npos ||
+                    description.find("lesión") != std::string::npos ||
+                    description.find("sustit") != std::string::npos ||
+                    description.find("cambio") != std::string::npos) {
+                    ++incidents;
+                }
+            }
+        }
+        const int extraMinutes = std::min(4, (incidents + 1) / 2);
+        if (extraMinutes > 0) {
+            const LiveMatchTotals t = liveMatchTotalsAtMinute(
+                state.timelineEventsDetailed, targetMinute);
+            for (int extraMinute = 1; extraMinute <= extraMinutes; ++extraMinute) {
+                if (!progress.window || !IsWindow(progress.window)) return;
+                std::ostringstream clock;
+                clock << "EN VIVO | " << targetMinute << "+" << extraMinute
+                      << "' | " << homeTeamName << " " << t.homeGoals
+                      << " - " << t.awayGoals << " " << awayTeamName;
+                std::ostringstream detail;
+                detail << "TIEMPO ANADIDO (PRESENTACION) " << extraMinute
+                       << "/" << extraMinutes << " | Posesion "
+                       << state.homePossession << "%-" << state.awayPossession
+                       << "% | Tiros " << t.homeShots << "-" << t.awayShots
+                       << " | Al arco " << t.homeShotsOnTarget << "-"
+                       << t.awayShotsOnTarget << " | xG "
+                       << std::fixed << std::setprecision(2)
+                       << t.homeExpectedGoals << "-" << t.awayExpectedGoals
+                       << " | Corners " << t.homeCorners << "-" << t.awayCorners;
+                postSimulationProgress(progress.window, clock.str(), detail.str(),
+                    progress.lastPercent, progress.events);
+                // FOOTBALLITO_LATEPAUSE_1454Q12E: pausa real durante descuento visual.
+                int addedRemainingMs = delayMs;
+                while (addedRemainingMs > 0) {
+                    if (!progress.window || !IsWindow(progress.window)) return;
+                    bool paused = false;
+                    bool cancelled = false;
+                    int playbackSpeed = 1;
+                    if (progress.liveMatchDecisionBridge) {
+                        std::lock_guard<std::mutex> lock(progress.liveMatchDecisionBridge->mutex);
+                        paused = progress.liveMatchDecisionBridge->paused;
+                        cancelled = progress.liveMatchDecisionBridge->cancelled;
+                        playbackSpeed = clampValue(progress.liveMatchDecisionBridge->playbackSpeed, 1, 4);
+                    }
+                    if (cancelled) return;
+                    if (paused) { Sleep(40); continue; }
+                    const int step = std::min(40, std::max(1,
+                        (addedRemainingMs + playbackSpeed - 1) / playbackSpeed));
+                    Sleep(static_cast<DWORD>(step));
+                    addedRemainingMs -= step * playbackSpeed;
+                }
+            }
         }
     }
 
@@ -1134,6 +3037,82 @@ IncomingOfferDecision waitForWorkerIncomingOfferDecision(
     return decision;
 }
 
+int waitForWorkerManagerJobDecision(
+    const Career& career,
+    const std::vector<Team*>& jobs) {
+
+    if (!g_workerProgressContext || jobs.empty()) {
+        return -1;
+    }
+
+    SimulationWorkerProgressContext& progress =
+        *g_workerProgressContext;
+
+    auto bridge = progress.managerJobDecisionBridge;
+    HWND window = progress.window;
+
+    if (!bridge || !window || !IsWindow(window)) {
+        return -1;
+    }
+
+    auto* payload = new ManagerJobPayload{};
+
+    payload->dismissedClub =
+        career.myTeam ? career.myTeam->name : std::string();
+
+    for (Team* team : jobs) {
+        payload->clubNames.push_back(
+            team ? team->name : "Club no disponible");
+
+        payload->divisionNames.push_back(
+            team ? team->division : "");
+    }
+
+    std::unique_lock<std::mutex> lock(bridge->mutex);
+
+    if (bridge->cancelled) {
+        delete payload;
+        return -1;
+    }
+
+    bridge->selectedIndex = -1;
+    bridge->decisionReady = false;
+
+    if (!PostMessageW(
+            window,
+            kGuiManagerJobMessage,
+            0,
+            reinterpret_cast<LPARAM>(payload))) {
+        delete payload;
+        return -1;
+    }
+
+    while (!bridge->decisionReady && !bridge->cancelled) {
+        bridge->condition.wait_for(
+            lock,
+            std::chrono::milliseconds(100));
+
+        if (!IsWindow(window)) {
+            bridge->cancelled = true;
+            break;
+        }
+    }
+
+    if (bridge->cancelled || !bridge->decisionReady) {
+        return -1;
+    }
+
+    const int selectedIndex = bridge->selectedIndex;
+    bridge->decisionReady = false;
+
+    if (selectedIndex < 0 ||
+        selectedIndex >= static_cast<int>(jobs.size()) ||
+        !jobs[static_cast<size_t>(selectedIndex)]) {
+        return -1;
+    }
+
+    return selectedIndex;
+}
 match_engine::ManagerDecision waitForWorkerLiveMatchDecision(
     const match_engine::InteractiveMatchState& state) {
     if (!g_workerProgressContext) {
@@ -1148,8 +3127,34 @@ match_engine::ManagerDecision waitForWorkerLiveMatchDecision(
         return match_engine::ManagerDecision{};
     }
 
+    // FOOTBALLITO_TIMEFLOW_1454Q8
+    // Evitar detenciones obligatorias cada 15 minutos sin alterar el motor.
+    // El descanso del 45 se conserva; la pausa manual tiene prioridad.
+    // FOOTBALLITO_QUEUED_TACTICS_1454Q9
+    // Aplicar al llegar a un corte una orden configurada en pausa manual.
+    if (state.minute != 45) {
+        std::lock_guard<std::mutex> guard(bridge->mutex);
+        if (!bridge->paused) {
+            const bool staged = bridge->decision.changeTactics ||
+                bridge->decision.changeInstruction ||
+                bridge->decision.type == match_engine::ManagerDecisionType::Substitute;
+            if (staged) {
+                const auto queued = bridge->decision;
+                bridge->decision = match_engine::ManagerDecision{};
+                bridge->decisionReady = false;
+                return queued;
+            }
+            return match_engine::ManagerDecision{};
+        }
+    }
+
     std::unique_lock<std::mutex> lock(bridge->mutex);
-    bridge->decision = match_engine::ManagerDecision{};
+    // No descartar un ajuste realizado mientras el partido estaba pausado.
+    if (!bridge->decision.changeTactics &&
+        !bridge->decision.changeInstruction &&
+        bridge->decision.type != match_engine::ManagerDecisionType::Substitute) {
+        bridge->decision = match_engine::ManagerDecision{};
+    }
     bridge->decisionReady = false;
 
     postLiveMatchState(
@@ -1228,10 +3233,26 @@ DWORD WINAPI simulationThreadProc(LPVOID rawArgs) {
     progress.settings = args->settings;
     progress.liveMatchDecisionBridge = args->liveMatchDecisionBridge;
     progress.incomingOfferDecisionBridge = args->incomingOfferDecisionBridge;
+    progress.managerJobDecisionBridge = args->managerJobDecisionBridge;
     g_workerProgressContext = &progress;
-    postSimulationProgress(args->window, "Partidos", "Simulando partidos de la semana...", 35);
+    const bool playingMatch =
+        footballito_calendar::canPlayManagedLeagueMatchToday(
+            args->career
+        );
+
+    postSimulationProgress(
+        args->window,
+        playingMatch ? "Partido" : "Calendario",
+        playingMatch
+            ? (game_settings::isDetailedSimulation(args->settings)
+                   ? "Abriendo el Match Center..."
+                   : "Simulando partido con el modo seleccionado...")
+            : "Avanzando un dia del calendario...",
+        35
+    );
 
     CareerRuntimeContext runtime = currentCareerRuntimeContext();
+    runtime.difficulty = args->settings.difficulty;
     if (game_settings::isDetailedSimulation(args->settings)) {
         runtime.presentation = WeekSimulationPresentation::MatchCenter;
         runtime.liveMatchState = postWorkerLiveMatchState;
@@ -1244,13 +3265,23 @@ DWORD WINAPI simulationThreadProc(LPVOID rawArgs) {
     runtime.uiMessage = postWorkerSimulationEvent;
     runtime.idle = pumpWorkerSimulationProgress;
     runtime.incomingOfferDecision = waitForWorkerIncomingOfferDecision;
+    runtime.managerJobSelection = waitForWorkerManagerJobDecision;
     ScopedCareerRuntimeContext scopedRuntime(runtime);
-    ServiceResult result = simulateCareerWeekService(args->career, pumpWorkerSimulationProgress);
-    postSimulationProgress(args->window,
-                           "Tabla y noticias",
-                           "Actualizando finanzas, tabla e inbox semanal.",
-                           88,
-                           progress.events);
+    ServiceResult result = playingMatch
+        ? playScheduledCareerMatchService(args->career)
+        : simulateCareerDayService(
+              args->career,
+              pumpWorkerSimulationProgress
+          );
+    postSimulationProgress(
+        args->window,
+        playingMatch ? "Partido completado" : "Actualizacion diaria",
+        playingMatch
+            ? "Registrando el resultado del encuentro."
+            : "Actualizando los eventos correspondientes a la fecha.",
+        88,
+        progress.events
+    );
     g_workerProgressContext = nullptr;
 
     const std::string teamName = managedTeamName(args->career);
@@ -1317,25 +3348,128 @@ void startNewCareer(AppState& state) {
     }
 }
 
+bool hasActiveUnemployedCareer(const Career& career) {
+    const int profileIndex = career.activeHumanManagerIndex;
+
+    return !career.myTeam &&
+           profileIndex >= 0 &&
+           profileIndex < static_cast<int>(career.humanManagers.size()) &&
+           career.humanManagers[
+               static_cast<size_t>(profileIndex)
+           ].teamName.empty() &&
+           career.getActiveTeamCount() > 0 &&
+           !career.schedule.empty();
+}
+
 void continueCareer(AppState& state) {
-    if (state.career.myTeam) {
+    const Career& career = state.career;
+    const bool unemployedCareer = hasActiveUnemployedCareer(career);
+
+    if (career.myTeam || unemployedCareer) {
         pulseFrontendTiming(state);
         queuePageTransition(state, GuiPage::Dashboard);
-        setStatus(state, "Carrera activa retomada desde memoria.");
+        setStatus(
+            state,
+            unemployedCareer
+                ? "Carrera sin club retomada desde memoria."
+                : "Carrera activa retomada desde memoria."
+        );
         return;
     }
+
     loadCareer(state);
 }
 
 void loadCareer(AppState& state) {
     pulseFrontendTiming(state);
-    if (state.currentPage == GuiPage::Saves && !state.selectedSavePath.empty()) {
-        state.career.saveFile = state.selectedSavePath;
+
+    // FOOTBALLITO_SWITCH_CAREER_1454O5
+    // Probar la nueva carrera sin alterar la carrera activa.
+    const std::string originalPath =
+        state.currentPage == GuiPage::Saves &&
+        !state.selectedSavePath.empty()
+            ? state.selectedSavePath
+            : state.career.saveFile;
+
+    Career candidate;
+    candidate.saveFile = originalPath;
+
+    ServiceResult result = loadCareerService(candidate);
+
+    if (result.ok) {
+        state.career = std::move(candidate);
     }
-    ServiceResult result = loadCareerService(state.career);
+
+    bool recovered = false;
+    std::string recoveredPath;
+
+    // FOOTBALLITO_RECOVERY_GUI_1453K
     if (!result.ok) {
-        std::string message = result.messages.empty() ? "No se encontro una carrera guardada." : result.messages.front();
-        MessageBoxW(state.window, utf8ToWide(message).c_str(), L"Football Manager", MB_OK | MB_ICONINFORMATION);
+        Career backupProbe;
+        backupProbe.saveFile = originalPath + ".bak";
+
+        if (backupProbe.loadCareer()) {
+            const int decision = MessageBoxW(
+                state.window,
+                L"No se pudo cargar la partida principal.\n\n"
+                L"Se encontro un respaldo valido.\n\n"
+                L"Quieres recuperarlo en una partida nueva?\n\n"
+                L"La partida original y su .bak no se modificaran.",
+                L"Footballito - Recuperacion de partida",
+                MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
+            );
+
+            if (decision == IDYES) {
+                if (save_manager::recoverBackupCopy(
+                        originalPath, "saves", recoveredPath)) {
+
+                    Career recoveredCandidate;
+                    recoveredCandidate.saveFile = recoveredPath;
+
+                    ServiceResult recoveryResult =
+                        loadCareerService(recoveredCandidate);
+
+                    if (recoveryResult.ok) {
+                        state.career = std::move(recoveredCandidate);
+                        result = std::move(recoveryResult);
+                        state.selectedSavePath = recoveredPath;
+                        recovered = true;
+                    } else {
+                        MessageBoxW(
+                            state.window,
+                            L"Se creo una copia independiente, pero "
+                            L"no se pudo cargar. Los archivos originales "
+                            L"siguen intactos.",
+                            L"Footballito - Recuperacion",
+                            MB_OK | MB_ICONWARNING
+                        );
+                    }
+                } else {
+                    MessageBoxW(
+                        state.window,
+                        L"No se pudo crear la copia recuperada.\n"
+                        L"El archivo original y su respaldo no "
+                        L"se modificaron.",
+                        L"Footballito - Recuperacion",
+                        MB_OK | MB_ICONWARNING
+                    );
+                }
+            }
+        }
+    }
+
+    if (!result.ok) {
+        std::string message = result.messages.empty()
+            ? "No se pudo cargar la partida."
+            : result.messages.front();
+
+        MessageBoxW(
+            state.window,
+            utf8ToWide(message).c_str(),
+            L"Football Manager",
+            MB_OK | MB_ICONINFORMATION
+        );
+
         setStatus(state, message);
         fillDivisionCombo(state, state.gameSetup.division);
         fillTeamCombo(state, state.gameSetup.division, state.gameSetup.club);
@@ -1343,73 +3477,269 @@ void loadCareer(AppState& state) {
         return;
     }
 
+    // FOOTBALLITO_SWITCH_VIEW_SYNC_1454O9
+    // La carrera ya fue cargada: descartar modelos de la carrera anterior.
+    state.selectedSavePath = state.career.saveFile;
+    state.modelCache.clear();
+    state.modelCacheSignatures.clear();
+
+    // El club y la division de la nueva carrera deben sustituir la cabecera
+    // antes de inferir la division desde los controles Win32 antiguos.
+    if (state.career.myTeam) {
+        state.gameSetup.division = state.career.myTeam->division;
+        state.gameSetup.club = state.career.myTeam->name;
+    } else {
+        state.gameSetup.division = state.career.activeDivision;
+        state.gameSetup.club.clear();
+    }
+    fillDivisionCombo(state, state.gameSetup.division);
+    fillTeamCombo(state, state.gameSetup.division, state.gameSetup.club);
     syncCombosFromCareer(state);
     state.selectedPlayerName.clear();
     state.selectedTransferPlayer.clear();
+    state.selectedTransferClub.clear();
+
     queuePageTransition(state, GuiPage::Dashboard);
-    setStatus(state, result.messages.empty() ? "Carrera cargada." : result.messages.back());
+
+    setStatus(
+        state,
+        result.messages.empty()
+            ? "Carrera cargada."
+            : result.messages.back()
+    );
+
+    if (recovered) {
+        const std::string notice =
+            "Partida recuperada correctamente:\n\n" +
+            recoveredPath +
+            "\n\nEl guardado original y su .bak "
+            "permanecen intactos.";
+
+        MessageBoxW(
+            state.window,
+            utf8ToWide(notice).c_str(),
+            L"Footballito - Recuperacion completada",
+            MB_OK | MB_ICONINFORMATION
+        );
+    }
+
     if (!result.messages.empty() && result.messages.size() > 1) {
         showLoadMessagesCompact(state, result, "Carga de carrera");
     }
 }
 
 void saveCareer(AppState& state) {
-    if (!state.career.myTeam) return;
+    if (!state.career.myTeam &&
+        !hasActiveUnemployedCareer(state.career)) return;
     syncManagerNameFromUi(state);
     ServiceResult result = saveCareerService(state.career);
     refreshAll(state);
-    setStatus(state, result.messages.empty() ? "Carrera guardada." : result.messages.back());
+
+    // FOOTBALLITO_MANUAL_SAVE_FEEDBACK_1454Q14H177
+    const std::string saveFeedback = result.messages.empty()
+        ? (result.ok ? "Carrera guardada." : "No se pudo guardar la carrera.")
+        : result.messages.back();
+
+    setStatus(state, saveFeedback);
+
+    if (!result.ok) {
+        MessageBoxW(
+            state.window,
+            utf8ToWide(saveFeedback).c_str(),
+            L"Error al guardar la carrera",
+            MB_OK | MB_ICONWARNING
+        );
+    }
 }
 
 void deleteCareerSave(AppState& state) {
-    if (state.career.myTeam) {
-        MessageBoxW(state.window, L"No se puede borrar un guardado mientras hay una carrera activa.", L"Football Manager", MB_OK | MB_ICONWARNING);
+    if (state.career.myTeam ||
+        hasActiveUnemployedCareer(state.career)) {
+        MessageBoxW(state.window,
+                    L"No se puede borrar un guardado mientras hay una carrera activa.",
+                    L"Football Manager", MB_OK | MB_ICONWARNING);
         setStatus(state, "No se puede borrar un guardado con carrera activa.");
         return;
     }
 
-    std::string savePath = (state.currentPage == GuiPage::Saves && !state.selectedSavePath.empty())
-        ? state.selectedSavePath
-        : (state.career.saveFile.empty() ? std::string("saves/career_save.txt") : state.career.saveFile);
-    
-    if (!pathExists(savePath) && savePath == "saves/career_save.txt" && pathExists("career_save.txt")) {
-        savePath = "career_save.txt";
-    }
+    const bool validSelection =
+        state.currentPage == GuiPage::Saves &&
+        !state.selectedSavePath.empty() &&
+        std::find(state.saveSlotPaths.begin(),
+                  state.saveSlotPaths.end(),
+                  state.selectedSavePath) != state.saveSlotPaths.end();
 
-    if (!pathExists(savePath)) {
-        MessageBoxW(state.window, L"No hay un guardado para borrar.", L"Football Manager", MB_OK | MB_ICONINFORMATION);
-        setStatus(state, "No hay guardado disponible para borrar.");
+    if (!validSelection) {
+        MessageBoxW(state.window,
+                    L"Selecciona una partida valida antes de borrarla.",
+                    L"Football Manager", MB_OK | MB_ICONWARNING);
+        setStatus(state, "No hay una partida valida seleccionada.");
         return;
     }
 
-    int result = MessageBoxW(state.window, 
-                            utf8ToWide("¿Estás seguro de que deseas borrar el guardado?\n\n" + savePath).c_str(), 
-                            L"Confirmar borrado", 
-                            MB_YESNO | MB_ICONQUESTION);
-    
-    if (result == IDYES) {
-        try {
-            std::remove(savePath.c_str());
-            if (pathExists(savePath + ".bak")) {
-                std::remove((savePath + ".bak").c_str());
-            }
-            state.career.myTeam = nullptr;
-            state.selectedSavePath.clear();
-            state.saveSlotPaths.clear();
-            refreshAll(state);
-            setStatus(state, "Guardado eliminado correctamente.");
-            MessageBoxW(state.window, L"El guardado ha sido eliminado.", L"Football Manager", MB_OK | MB_ICONINFORMATION);
-        } catch (...) {
-            MessageBoxW(state.window, L"No se pudo eliminar el guardado.", L"Football Manager", MB_OK | MB_ICONERROR);
-            setStatus(state, "Error al eliminar el guardado.");
-        }
-    } else {
-        setStatus(state, "Borrado cancelado.");
+    const std::string savePath = state.selectedSavePath;
+    const std::string backupPath = savePath + ".bak";
+
+    if (!pathExists(savePath)) {
+        MessageBoxW(state.window, L"No se encontro el guardado seleccionado.",
+                    L"Football Manager", MB_OK | MB_ICONWARNING);
+        setStatus(state, "La partida seleccionada ya no existe.");
+        refreshAll(state);
+        return;
     }
+
+    const bool hasBackup = pathExists(backupPath);
+
+    const std::wstring confirmation = utf8ToWide(
+        "¿Enviar esta partida a la Papelera de reciclaje?\n\n" +
+        savePath +
+        (hasBackup ? "\n\nTambien se enviara su archivo .bak." : "") +
+        "\n\nPodras intentar restaurarla desde la Papelera."
+    );
+
+    const int answer = MessageBoxW(
+        state.window,
+        confirmation.c_str(),
+        L"Confirmar envio a la Papelera",
+        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
+    );
+
+    if (answer != IDYES) {
+        setStatus(state, "Borrado cancelado.");
+        return;
+    }
+
+    const HRESULT initResult =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    if (FAILED(initResult)) {
+        MessageBoxW(state.window,
+                    L"No se pudo iniciar la Papelera de Windows. No se eliminara la partida.",
+                    L"Football Manager", MB_OK | MB_ICONERROR);
+        setStatus(state, "No fue posible iniciar el reciclaje.");
+        return;
+    }
+
+    IFileOperation* operation = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_FileOperation,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_IFileOperation,
+        reinterpret_cast<void**>(&operation)
+    );
+
+    if (SUCCEEDED(hr)) {
+        hr = operation->SetOperationFlags(
+            FOFX_RECYCLEONDELETE |
+            FOF_ALLOWUNDO |
+            FOF_NOCONFIRMATION |
+            FOF_NOERRORUI |
+            FOF_SILENT
+        );
+    }
+
+    auto queueForRecycle = [&](const std::string& path) -> HRESULT {
+        const std::wstring absolutePath =
+            utf8ToWide(resolveProjectPath(path));
+
+        const DWORD attributes = GetFileAttributesW(absolutePath.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES ||
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return E_FAIL;
+        }
+
+        IShellItem* item = nullptr;
+        HRESULT itemResult = SHCreateItemFromParsingName(
+            absolutePath.c_str(),
+            nullptr,
+            IID_IShellItem,
+            reinterpret_cast<void**>(&item)
+        );
+
+        if (SUCCEEDED(itemResult)) {
+            itemResult = operation->DeleteItem(item, nullptr);
+            item->Release();
+        }
+
+        return itemResult;
+    };
+
+    if (SUCCEEDED(hr)) {
+        hr = queueForRecycle(savePath);
+    }
+
+    if (SUCCEEDED(hr) && hasBackup) {
+        hr = queueForRecycle(backupPath);
+    }
+
+    BOOL aborted = TRUE;
+
+    if (SUCCEEDED(hr)) {
+        hr = operation->PerformOperations();
+    }
+
+    if (SUCCEEDED(hr)) {
+        hr = operation->GetAnyOperationsAborted(&aborted);
+    }
+
+    if (operation) {
+        operation->Release();
+    }
+
+    CoUninitialize();
+
+    const bool complete =
+        SUCCEEDED(hr) &&
+        !aborted &&
+        !pathExists(savePath) &&
+        (!hasBackup || !pathExists(backupPath));
+
+    if (!complete) {
+        refreshAll(state);
+        setStatus(state, "No se completo el envio a la Papelera.");
+        MessageBoxW(
+            state.window,
+            L"No se completo el envio a la Papelera.\n\n"
+            L"Revisa los guardados y la Papelera de Windows. "
+            L"Si alguno se movio, puedes intentar restaurarlo.",
+            L"Football Manager",
+            MB_OK | MB_ICONERROR
+        );
+        return;
+    }
+
+    if (state.career.saveFile == savePath) {
+        state.career.saveFile.clear();
+    }
+
+    state.selectedSavePath.clear();
+    state.saveSlotPaths.clear();
+    refreshAll(state);
+    setStatus(state, "Partida enviada a la Papelera de Windows.");
+
+    MessageBoxW(
+        state.window,
+        L"La partida y su respaldo, si existia, se enviaron a la Papelera.",
+        L"Football Manager",
+        MB_OK | MB_ICONINFORMATION
+    );
 }
 
 void simulateWeek(AppState& state) {
-    if (!state.career.myTeam) return;
+    const Career& career = state.career;
+    const int managerIndex = career.activeHumanManagerIndex;
+    const bool unemployedCareer =
+        !career.myTeam &&
+        managerIndex >= 0 &&
+        managerIndex < static_cast<int>(career.humanManagers.size()) &&
+        career.humanManagers[
+            static_cast<size_t>(managerIndex)
+        ].teamName.empty() &&
+        career.getActiveTeamCount() > 0 &&
+        !career.schedule.empty();
+
+    if (!career.myTeam && !unemployedCareer) return;
     if (state.actionInProgress) return;
     syncManagerNameFromUi(state);
 
@@ -1453,14 +3783,17 @@ void simulateWeek(AppState& state) {
     relinkCareerPointers(workerCareer, teamName);
     auto liveMatchDecisionBridge = std::make_shared<LiveMatchDecisionBridge>();
     auto incomingOfferDecisionBridge = std::make_shared<IncomingOfferDecisionBridge>();
+    auto managerJobDecisionBridge = std::make_shared<ManagerJobDecisionBridge>();
     state.liveMatchDecisionBridge = liveMatchDecisionBridge;
     state.incomingOfferDecisionBridge = incomingOfferDecisionBridge;
+    state.managerJobDecisionBridge = managerJobDecisionBridge;
     auto* args = new SimulationThreadArgs{
         state.window,
         std::move(workerCareer),
         state.settings,
         liveMatchDecisionBridge,
-        incomingOfferDecisionBridge};
+        incomingOfferDecisionBridge,
+        managerJobDecisionBridge};
 
     state.actionInProgress = true;
     if (state.simulateButton) setWindowTextUtf8(state.simulateButton, "Simulando...");
@@ -1472,6 +3805,7 @@ void simulateWeek(AppState& state) {
         state.actionInProgress = false;
         state.liveMatchDecisionBridge.reset();
         state.incomingOfferDecisionBridge.reset();
+        state.managerJobDecisionBridge.reset();
         if (state.simulateButton) setWindowTextUtf8(state.simulateButton, "Simular");
         clearSimulationProgress(state);
         refreshAll(state);
@@ -1483,7 +3817,19 @@ void simulateWeek(AppState& state) {
         return;
     }
     CloseHandle(thread);
-    setSimulationProgress(state, "Partidos", "Simulacion semanal en progreso. La interfaz sigue disponible.", 34);
+    const bool playingMatch =
+        footballito_calendar::canPlayManagedLeagueMatchToday(
+            state.career
+        );
+
+    setSimulationProgress(
+        state,
+        playingMatch ? "Partido" : "Calendario",
+        playingMatch
+            ? "Preparando el partido segun el modo seleccionado..."
+            : "Avanzando al siguiente dia...",
+        34
+    );
 }
 
 void handleSimulationProgress(AppState& state, LPARAM payload) {
@@ -1527,13 +3873,56 @@ void handleIncomingOfferDecision(AppState& state, LPARAM rawPayload) {
     bridge->condition.notify_all();
 }
 
+void handleManagerJobDecision(AppState& state, LPARAM rawPayload) {
+    std::unique_ptr<ManagerJobPayload> payload(
+        reinterpret_cast<ManagerJobPayload*>(rawPayload));
+
+    if (!payload) return;
+
+    auto bridge = state.managerJobDecisionBridge;
+    if (!bridge) return;
+
+    bool canShow = false;
+    {
+        std::lock_guard<std::mutex> lock(bridge->mutex);
+        canShow = state.actionInProgress &&
+                  !bridge->cancelled &&
+                  !bridge->decisionReady;
+    }
+
+    int selectedIndex = -1;
+
+    if (canShow && IsWindow(state.window)) {
+        selectedIndex = showManagerJobDialog(state, *payload);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(bridge->mutex);
+
+        if (!bridge->cancelled) {
+            bridge->selectedIndex = selectedIndex;
+            bridge->decisionReady = true;
+        }
+    }
+
+    bridge->condition.notify_all();
+}
 void handleLiveMatchState(AppState& state, LPARAM payload) {
     std::unique_ptr<LiveMatchStatePayload> live(
         reinterpret_cast<LiveMatchStatePayload*>(payload));
     if (!live) return;
 
-    state.matchCenter.live = live->state.minute < 90;
+    // FOOTBALLITO_LATEPAUSE_1454Q12E: 90 motor no equivale a final visual.
+    // El cierre real queda controlado por simulationProgressActive.
+    state.matchCenter.live = state.simulationProgressActive;
     state.matchCenter.awaitingDecision = live->awaitingDecision;
+    // FOOTBALLITO_HALFTIME_1454Q9: se retiran del campo al terminar el 45.
+    if (live->state.minute == 45 && live->awaitingDecision) {
+        if (state.matchCenter.halftimeStartFrame < 0)
+            state.matchCenter.halftimeStartFrame = state.matchCenter.animationFrame;
+    } else {
+        state.matchCenter.halftimeStartFrame = -1;
+    }
     state.matchCenter.minute = live->state.minute;
     state.matchCenter.userIsHome = live->state.userIsHome;
     state.matchCenter.substitutionsUsed = live->state.substitutionsUsed;
@@ -1543,6 +3932,33 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
     state.matchCenter.currentInstruction = live->state.currentInstruction;
     state.matchCenter.activeXi = live->state.activeXi;
     state.matchCenter.availableBench = live->state.availableBench;
+    // FOOTBALLITO_EVENT2D_1454Q10B
+    // No interpretar texto de comentarios: son eventos del motor con tipo y zona.
+    state.matchCenter.visualActions.clear();
+    for (const MatchEvent& event : live->state.timelineEventsDetailed) {
+        if (!shouldShowLiveMatchEvent(event)) continue;
+        VisualMatchAction2D action;
+        action.minute = event.minute;
+        action.zone = static_cast<int>(event.zone);
+        action.away = !live->awayTeam.empty() && event.teamName == live->awayTeam;
+        switch (event.type) {
+            case MatchEventType::Shot: action.type=1; break;
+            case MatchEventType::BigChance: action.type=2; break;
+            case MatchEventType::Goal: action.type=3; break;
+            case MatchEventType::Miss: action.type=4; break;
+            case MatchEventType::Save: action.type=5; break;
+            case MatchEventType::Foul: action.type=6; break;
+            case MatchEventType::Corner: action.type=7; break;
+            case MatchEventType::Offside: action.type=8; break;
+            case MatchEventType::Counterattack: action.type=9; break;
+            case MatchEventType::Substitution: action.type=10; break;
+            case MatchEventType::RedCard: action.type=11; break;
+            case MatchEventType::YellowCard: action.type=12; break;
+            case MatchEventType::Injury: action.type=13; break;
+            default: action.type=14; break;
+        }
+        state.matchCenter.visualActions.push_back(action);
+    }
 
     if (state.liveMatchDecisionBridge) {
         std::lock_guard<std::mutex> lock(
@@ -1559,10 +3975,29 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
     }
 
     if (state.window && IsWindow(state.window)) {
+        // FOOTBALLITO_LIVE2D_1454Q6: activar solo durante el partido en vivo.
+        if (state.simulationProgressActive) SetTimer(state.window, 0x4D32, 100, nullptr);
+        else KillTimer(state.window, 0x4D32);
         InvalidateRect(state.window, nullptr, FALSE);
     }
 }
 
+// FOOTBALLITO_TACTIC_FEEDBACK_IMPLEMENTATION_1454Q13D
+// Esta implementacion reside junto a la definicion completa de LiveMatchDecisionBridge.
+void matchCenterReadPendingTactics(
+    const AppState& state,
+    std::string& tactic,
+    std::string& instruction) {
+    tactic.clear();
+    instruction.clear();
+    const auto bridge = state.liveMatchDecisionBridge;
+    if (!bridge) return;
+    std::lock_guard<std::mutex> guard(bridge->mutex);
+    if (bridge->cancelled) return;
+    const auto& decision = bridge->decision;
+    if (decision.changeTactics) tactic = decision.tactics;
+    if (decision.changeInstruction) instruction = decision.instruction;
+}
 bool handleMatchCenterClick(AppState& state, POINT point) {
     if (!state.simulationProgressActive ||
         !state.matchCenter.live ||
@@ -1627,7 +4062,9 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
         return true;
     }
 
-    if (!state.matchCenter.awaitingDecision) {
+    // FOOTBALLITO_MANUAL_TACTICS_1454Q9
+    // En pausa se pueden preparar mentalidad, instruccion y sustituciones.
+    if (!state.matchCenter.awaitingDecision && !state.matchCenter.paused) {
         return false;
     }
     const auto instructionAllowedForTactics =
@@ -1807,32 +4244,30 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
             "Pausar juego"
         }};
 
+                // FOOTBALLITO_INSTRUCTION_CLICK_1454Q13F
+        // Posiciones identicas a las cinco opciones dibujadas en gui_layout.
+        std::array<size_t, 5> available = {{0, 1, 3, 5, 6}}; // Balanced
+        const std::string& mentality = state.matchCenter.currentTactics;
+        if (mentality == "Defensive") available = {{0, 2, 3, 6, 8}};
+        else if (mentality == "Offensive") available = {{1, 3, 4, 5, 6}};
+        else if (mentality == "Pressing") available = {{1, 4, 5, 6, 7}};
+        else if (mentality == "Counter") available = {{2, 3, 6, 7, 8}};
         const int gap = scaleByDpi(state, 6);
         const int totalWidth =
-            state.matchCenter.instructionRect.right -
-            state.matchCenter.instructionRect.left;
+            state.matchCenter.instructionRect.right - state.matchCenter.instructionRect.left;
         const int totalHeight =
-            state.matchCenter.instructionRect.bottom -
-            state.matchCenter.instructionRect.top;
-        const int buttonWidth = (totalWidth - gap * 2) / 3;
-        const int buttonHeight = (totalHeight - gap * 2) / 3;
-
-        for (size_t i = 0; i < instructions.size(); ++i) {
-            const int row = static_cast<int>(i) / 3;
-            const int column = static_cast<int>(i) % 3;
-            RECT option{
-                state.matchCenter.instructionRect.left +
-                    column * (buttonWidth + gap),
-                state.matchCenter.instructionRect.top +
-                    row * (buttonHeight + gap),
-                state.matchCenter.instructionRect.left +
-                    column * (buttonWidth + gap) +
-                    buttonWidth,
-                state.matchCenter.instructionRect.top +
-                    row * (buttonHeight + gap) +
-                    buttonHeight
-            };
-
+            state.matchCenter.instructionRect.bottom - state.matchCenter.instructionRect.top;
+        const int buttonWidth = (totalWidth - gap * 4) / 5;
+        const int buttonHeight = std::min(totalHeight, scaleByDpi(state, 54));
+        const int top = state.matchCenter.instructionRect.top +
+            (totalHeight - buttonHeight) / 2;
+        if (buttonWidth <= scaleByDpi(state, 16) ||
+            buttonHeight <= scaleByDpi(state, 14)) return true;
+        for (size_t slot = 0; slot < available.size(); ++slot) {
+            const size_t i = available[slot];
+            const int left = state.matchCenter.instructionRect.left +
+                static_cast<int>(slot) * (buttonWidth + gap);
+            RECT option{left, top, left + buttonWidth, top + buttonHeight};
             if (!PtInRect(&option, point)) continue;
 
             if (!instructionAllowedForTactics(
@@ -1895,6 +4330,32 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
         return false;
     }
 
+    // FOOTBALLITO_MANUAL_RESUME_1454Q9C
+    // Si se pulsa CONTINUAR durante una pausa normal, solo reanudar.
+    // No enviar decisionReady al motor: aun no esta en un corte tactico.
+    if (!state.matchCenter.awaitingDecision && state.matchCenter.paused) {
+        auto bridge = state.liveMatchDecisionBridge;
+        {
+            std::lock_guard<std::mutex> lock(bridge->mutex);
+            if (bridge->cancelled) return true;
+            if (state.matchCenter.pendingPlayerOutIndex >= 0 &&
+                state.matchCenter.pendingPlayerInIndex >= 0) {
+                bridge->decision.type = match_engine::ManagerDecisionType::Substitute;
+                bridge->decision.playerOutIndex = state.matchCenter.pendingPlayerOutIndex;
+                bridge->decision.playerInIndex = state.matchCenter.pendingPlayerInIndex;
+            }
+            bridge->paused = false;
+        }
+        state.matchCenter.paused = false;
+        state.matchCenter.substitutionPanelOpen = false;
+        state.matchCenter.pendingPlayerOutIndex = -1;
+        state.matchCenter.pendingPlayerInIndex = -1;
+        bridge->condition.notify_all();
+        if (state.window && IsWindow(state.window))
+            InvalidateRect(state.window, nullptr, FALSE);
+        return true;
+    }
+
     auto bridge = state.liveMatchDecisionBridge;
     {
         std::lock_guard<std::mutex> lock(bridge->mutex);
@@ -1931,7 +4392,19 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
         bridge->decisionReady = true;
     }
 
+    // FOOTBALLITO_RESUME_HALFTIME_1454Q9C
+    // Salir de vestuarios al confirmar la decision de descanso.
     state.matchCenter.awaitingDecision = false;
+    state.matchCenter.halftimeStartFrame = -1;
+    if (state.matchCenter.paused) {
+        auto resumeBridge = state.liveMatchDecisionBridge;
+        {
+            std::lock_guard<std::mutex> lock(resumeBridge->mutex);
+            resumeBridge->paused = false;
+        }
+        state.matchCenter.paused = false;
+        resumeBridge->condition.notify_all();
+    }
     state.matchCenter.substitutionPanelOpen = false;
     state.matchCenter.pendingPlayerOutIndex = -1;
     state.matchCenter.pendingPlayerInIndex = -1;
@@ -1965,6 +4438,1993 @@ void cancelSimulationDecisionBridges(AppState& state) {
 
         offerBridge->condition.notify_all();
     }
+
+    auto managerBridge = state.managerJobDecisionBridge;
+
+    if (managerBridge) {
+        {
+            std::lock_guard<std::mutex> lock(managerBridge->mutex);
+            managerBridge->cancelled = true;
+        }
+
+        managerBridge->condition.notify_all();
+    }
+}
+struct FootballitoArchivePicker1411 {
+    // FOOTBALLITO_ARCHIVE_UI_1411
+    const Career* career = nullptr;
+    HWND list = nullptr;
+    HWND open = nullptr;
+    HWND close = nullptr;
+};
+
+static std::wstring footballitoArchiveClub1414(
+    const MatchArchiveEntry& item, const Career& career
+) {
+    // FOOTBALLITO_ARCHIVE_FIX_1414
+    if (!item.managedClub.empty()) {
+        return footballito_final_dashboard::asWide(
+            item.managedClub
+        );
+    }
+
+    if (career.myTeam) {
+        return footballito_final_dashboard::asWide(
+            career.myTeam->name
+        );
+    }
+
+    return L"Equipo sin identificar";
+}
+
+static std::wstring footballitoArchiveDate1414(
+    const MatchArchiveEntry& item, const Career& career
+) {
+    if (!item.playedDate.empty() &&
+        item.playedDate != "Fecha no registrada") {
+        return footballito_final_dashboard::asWide(
+            item.playedDate
+        );
+    }
+
+    // Los partidos anteriores al archivo persistente
+    // no conservaban su fecha original.
+    const auto& date = career.currentDate;
+
+    if (date.day < 1 || date.day > 31 ||
+        date.month < 1 || date.month > 12 ||
+        date.year < 1900) {
+        return L"Fecha no registrada";
+    }
+
+    std::wstring value = L"Fecha estimada: ";
+
+    if (date.day < 10) value += L"0";
+    value += std::to_wstring(date.day);
+    value += L"/";
+
+    if (date.month < 10) value += L"0";
+    value += std::to_wstring(date.month);
+    value += L"/";
+    value += std::to_wstring(date.year);
+
+    return value;
+}
+static std::vector<std::string> footballitoArchiveSplitCsv1415(
+    const std::string& line
+) {
+    std::vector<std::string> fields;
+    std::string current;
+    bool quoted = false;
+
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char ch = line[i];
+
+        if (ch == '"') {
+            if (quoted && i + 1 < line.size() && line[i + 1] == '"') {
+                current.push_back('"');
+                ++i;
+            } else {
+                quoted = !quoted;
+            }
+            continue;
+        }
+
+        if (ch == ',' && !quoted) {
+            fields.push_back(current);
+            current.clear();
+            continue;
+        }
+
+        current.push_back(ch);
+    }
+
+    fields.push_back(current);
+    return fields;
+}
+
+static std::string footballitoArchiveLookupStadium1415(
+    const std::string& divisionId,
+    const std::string& clubName
+) {
+    // FOOTBALLITO_ARCHIVE_STADIUM_1415
+    if (clubName.empty()) {
+        return "No registrado";
+    }
+
+    std::ifstream file(
+        resolveProjectPath("data/configs/stadium_registry.csv")
+    );
+
+    if (!file.is_open()) {
+        return "No registrado";
+    }
+
+    std::string line;
+    std::string fallback;
+
+    if (!std::getline(file, line)) {
+        return "No registrado";
+    }
+
+    while (std::getline(file, line)) {
+        const std::vector<std::string> fields =
+            footballitoArchiveSplitCsv1415(line);
+
+        if (fields.size() < 5) {
+            continue;
+        }
+
+        const std::string& division = fields[0];
+        const std::string& club = fields[2];
+        const std::string& stadium = fields[4];
+
+        if (club != clubName || stadium.empty()) {
+            continue;
+        }
+
+        if (division == divisionId) {
+            return stadium;
+        }
+
+        if (fallback.empty()) {
+            fallback = stadium;
+        }
+    }
+
+    return fallback.empty() ? "No registrado" : fallback;
+}
+
+static std::wstring footballitoArchiveStadium1415(
+    const MatchArchiveEntry& item,
+    const Career& career
+) {
+    const MatchCenterSnapshot& match = item.report;
+
+    const bool local = match.venueLabel == "Local" ||
+                       match.venueLabel == "local" ||
+                       match.venueLabel == "Casa";
+
+    std::string managedClub = item.managedClub;
+
+    if (managedClub.empty() && career.myTeam) {
+        managedClub = career.myTeam->name;
+    }
+
+    const std::string homeClub = local
+        ? managedClub
+        : match.opponentName;
+
+    const std::string stadium =
+        footballitoArchiveLookupStadium1415(
+            career.activeDivision,
+            homeClub
+        );
+
+    return footballito_final_dashboard::asWide(stadium);
+}
+static void footballitoShowArchivedMatch1411(
+    HWND parent, FootballitoArchivePicker1411& picker
+) {
+    if (!picker.career || !picker.list) return;
+
+    const LRESULT selected =
+        SendMessageW(picker.list, LB_GETCURSEL, 0, 0);
+
+    if (selected == LB_ERR) {
+        MessageBoxW(parent, L"Selecciona un partido.",
+                    L"Historial", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    const LRESULT data =
+        SendMessageW(picker.list, LB_GETITEMDATA, selected, 0);
+
+    if (data == LB_ERR || data < 0 ||
+        static_cast<size_t>(data) >= picker.career->matchArchive.size()) {
+        return;
+    }
+
+    const MatchArchiveEntry& item =
+        picker.career->matchArchive[static_cast<size_t>(data)];
+
+    const MatchCenterSnapshot& match = item.report;
+    const bool local = match.venueLabel == "Local" ||
+                       match.venueLabel == "local" ||
+                       match.venueLabel == "Casa";
+
+    const std::wstring club = footballitoArchiveClub1414(item, *picker.career);
+
+    const std::wstring opponent =
+        footballito_final_dashboard::asWide(match.opponentName);
+
+    footballito_final_dashboard::Summary summary{};
+    summary.managedTeam = club;
+    summary.homeName = local ? club : opponent;
+    summary.awayName = local ? opponent : club;
+    summary.homeGoals = local ? match.myGoals : match.oppGoals;
+    summary.awayGoals = local ? match.oppGoals : match.myGoals;
+
+    summary.competition =
+        footballito_final_dashboard::asWide(match.competitionLabel) +
+        L" | " +
+        footballitoArchiveDate1414(item, *picker.career) +
+        L" | " +
+        footballitoArchiveStadium1415(item, *picker.career) +
+        L" (" +
+        footballito_final_dashboard::asWide(match.venueLabel) +
+        L")";
+
+    summary.figure =
+        footballito_final_dashboard::asWide(item.playerOfMatch);
+    summary.analysis =
+        footballito_final_dashboard::asWide(match.dominanceSummary);
+    summary.tactics =
+        footballito_final_dashboard::asWide(match.tacticalSummary);
+    summary.fatigue =
+        footballito_final_dashboard::asWide(match.fatigueSummary);
+    summary.impact =
+        footballito_final_dashboard::asWide(match.postMatchImpact);
+
+    summary.myPossession = match.myPossession;
+    summary.oppPossession = match.oppPossession;
+    summary.myShots = match.myShots;
+    summary.oppShots = match.oppShots;
+    summary.myOnTarget = match.myShotsOnTarget;
+    summary.oppOnTarget = match.oppShotsOnTarget;
+    summary.myCorners = match.myCorners;
+    summary.oppCorners = match.oppCorners;
+    summary.myXgTenths = match.myExpectedGoalsTenths;
+    summary.oppXgTenths = match.oppExpectedGoalsTenths;
+    summary.mySubs = match.mySubstitutions;
+    summary.oppSubs = match.oppSubstitutions;
+
+    for (const std::string& text : match.timelineLines) {
+        summary.timeline.push_back(
+            footballito_final_dashboard::asWide(text));
+    }
+
+    if (summary.timeline.empty()) {
+        for (const std::string& text : item.events) {
+            summary.timeline.push_back(
+                footballito_final_dashboard::asWide(text));
+        }
+    }
+
+    for (const std::string& text : match.playerRatingLines) {
+        summary.ratings.push_back(
+            footballito_final_dashboard::asWide(text));
+    }
+
+    if (!footballito_final_dashboard::show(parent, summary)) {
+        MessageBoxW(parent, L"No se pudo abrir el informe.",
+                    L"Historial", MB_OK | MB_ICONWARNING);
+    }
+}
+
+struct FootballitoWorldPicker1425 {
+    // FOOTBALLITO_GLOBAL_VIEW_1425
+    const Career* career = nullptr;
+    HWND list = nullptr;
+    HWND season = nullptr;
+    HWND division = nullptr;
+    HWND competition = nullptr;
+    HWND week = nullptr;
+    HWND team = nullptr;
+    HWND details = nullptr;
+    HWND status = nullptr;
+
+    // Clasificacion de consulta; no modifica las partidas.
+    std::vector<std::wstring> classifiedDivisions;
+};
+
+static std::wstring footballitoWorldKey1425(
+    const WorldMatchRecord& match
+) {
+    // FOOTBALLITO_WORLD_ORDER_1427F
+    if (match.divisionId == "primera division") {
+        return L"Primera División";
+    }
+
+    if (match.divisionId == "primera b") {
+        return L"Primera B";
+    }
+
+    if (match.divisionId == "segunda division") {
+        // Segunda es una sola liga de 14 clubes.
+        // No modificar los datos historicos originales.
+        return L"Segunda División Profesional";
+    }
+
+    if (match.divisionId == "tercera division a") {
+        return L"Tercera División A";
+    }
+
+    if (match.divisionId == "tercera division b") {
+        if (match.groupLabel == "Grupo Norte" ||
+            match.groupLabel == "Zona Norte") {
+            return L"Tercera División B - Grupo Norte";
+        }
+
+        if (match.groupLabel == "Grupo Sur" ||
+            match.groupLabel == "Zona Sur") {
+            return L"Tercera División B - Grupo Sur";
+        }
+
+        return L"Tercera División B - Historial sin grupo";
+    }
+
+    return footballito_final_dashboard::asWide(match.divisionId);
+}
+
+static int footballitoWorldDivisionRank1427F(
+    const std::wstring& key
+) {
+    if (key == L"Primera División") return 0;
+    if (key == L"Primera B") return 1;
+    if (key == L"Segunda División Profesional") return 2;
+    if (key == L"Tercera División A") return 3;
+    if (key == L"Tercera División B - Grupo Norte") return 4;
+    if (key == L"Tercera División B - Grupo Sur") return 5;
+    if (key == L"Tercera División B - Historial sin grupo") return 6;
+    return 99;
+}
+
+static int footballitoWorldMatchRank1427F(
+    const WorldMatchRecord& match,
+    const Career& career,
+    const std::wstring& divisionKey
+) {
+    const int rank = footballitoWorldDivisionRank1427F(
+        divisionKey
+    );
+
+    // El campeonato del equipo dirigido aparece primero.
+    if (match.divisionId == career.activeDivision) {
+        return rank - 100;
+    }
+
+    return rank;
+}
+
+static void footballitoClassifyHistory1430(
+    FootballitoWorldPicker1425& picker
+) {
+    // FOOTBALLITO_TERCERAB_HISTORY_1430
+    if (!picker.career) return;
+
+    using ClubKey = std::pair<int, std::string>;
+    std::map<ClubKey, int> clubZones;
+
+    const auto& history = picker.career->worldMatchHistory;
+
+    for (const WorldMatchRecord& match : history) {
+        if (match.divisionId != "tercera division b") {
+            continue;
+        }
+
+        int zone = 0;
+
+        if (match.groupLabel == "Grupo Norte" ||
+            match.groupLabel == "Zona Norte") {
+            zone = 1;
+        } else if (match.groupLabel == "Grupo Sur" ||
+                   match.groupLabel == "Zona Sur") {
+            zone = 2;
+        }
+
+        if (zone == 0) continue;
+
+        for (const std::string& club :
+             {match.homeTeam, match.awayTeam}) {
+            const ClubKey key(match.season, club);
+            auto it = clubZones.find(key);
+
+            if (it == clubZones.end()) {
+                clubZones.emplace(key, zone);
+            } else if (it->second != zone) {
+                // Tres significa que hay evidencia contradictoria.
+                it->second = 3;
+            }
+        }
+    }
+
+    picker.classifiedDivisions.clear();
+    picker.classifiedDivisions.reserve(history.size());
+
+    for (const WorldMatchRecord& match : history) {
+        std::wstring division = footballitoWorldKey1425(match);
+
+        if (match.divisionId == "tercera division b" &&
+            match.groupLabel.empty()) {
+            const auto home = clubZones.find(
+                ClubKey(match.season, match.homeTeam)
+            );
+
+            const auto away = clubZones.find(
+                ClubKey(match.season, match.awayTeam)
+            );
+
+            const int homeZone = home == clubZones.end()
+                ? 0 : home->second;
+
+            const int awayZone = away == clubZones.end()
+                ? 0 : away->second;
+
+            if (homeZone == 1 && awayZone == 1) {
+                division = L"Tercera División B - Grupo Norte";
+            } else if (homeZone == 2 && awayZone == 2) {
+                division = L"Tercera División B - Grupo Sur";
+            } else if ((homeZone == 1 && awayZone == 2) ||
+                       (homeZone == 2 && awayZone == 1)) {
+                division = L"Tercera División B (intergrupo histórico)";
+            } else {
+                // No asignar un grupo sin evidencia suficiente.
+                division = L"Tercera División B (grupo no determinable)";
+            }
+        }
+
+        picker.classifiedDivisions.push_back(division);
+    }
+}
+static bool footballitoWorldContains1425(
+    std::wstring text, std::wstring query
+) {
+    for (wchar_t& ch : text) {
+        ch = static_cast<wchar_t>(std::towlower(ch));
+    }
+
+    for (wchar_t& ch : query) {
+        ch = static_cast<wchar_t>(std::towlower(ch));
+    }
+
+    return text.find(query) != std::wstring::npos;
+}
+
+static void footballitoWorldDetails1425(
+    FootballitoWorldPicker1425& picker
+) {
+    if (!picker.career || !picker.list || !picker.details) return;
+
+    const LRESULT selected =
+        SendMessageW(picker.list, LB_GETCURSEL, 0, 0);
+
+    if (selected == LB_ERR) {
+        SetWindowTextW(
+            picker.details,
+            L"Selecciona un partido para consultar su informacion."
+        );
+        return;
+    }
+
+    const LRESULT data =
+        SendMessageW(picker.list, LB_GETITEMDATA, selected, 0);
+
+    const auto& matches = picker.career->worldMatchHistory;
+
+    if (data == LB_ERR || data < 0 ||
+        static_cast<size_t>(data) >= matches.size()) {
+        return;
+    }
+
+    const WorldMatchRecord& match =
+        matches[static_cast<size_t>(data)];
+
+    std::wstring description =
+        L"Fecha: " +
+        footballito_final_dashboard::asWide(match.playedDate) +
+        L"  |  Temporada: " +
+        std::to_wstring(match.season) +
+        L"  |  Jornada: " +
+        std::to_wstring(match.round) +
+        L"  |  " +
+        footballito_final_dashboard::asWide(match.competition);
+
+    description += L"\r\nLocal: ";
+    description += footballito_final_dashboard::asWide(match.homeTeam);
+    description += L"  |  Visitante: ";
+    description += footballito_final_dashboard::asWide(match.awayTeam);
+
+    description += L"\r\nEstadio registrado: ";
+    description += footballito_final_dashboard::asWide(match.stadiumName);
+
+    if (match.neutralVenue) {
+        description += L" (sede neutral)";
+    }
+
+    if (!match.verdict.empty()) {
+        description += L"  |  ";
+        description += footballito_final_dashboard::asWide(match.verdict);
+    }
+
+    if (match.divisionId == "tercera division b" &&
+        match.groupLabel.empty() &&
+        static_cast<size_t>(data) <
+            picker.classifiedDivisions.size()) {
+        description += L"\r\nClasificación histórica: ";
+        description +=
+            picker.classifiedDivisions[static_cast<size_t>(data)];
+    }
+
+    SetWindowTextW(picker.details, description.c_str());
+}
+
+static void footballitoWorldFilter1425(
+    FootballitoWorldPicker1425& picker
+) {
+    if (!picker.career || !picker.list) return;
+
+    const LRESULT seasonSelection =
+        SendMessageW(picker.season, CB_GETCURSEL, 0, 0);
+
+    const LRESULT weekSelection =
+        SendMessageW(picker.week, CB_GETCURSEL, 0, 0);
+
+    const int selectedSeason = seasonSelection > 0
+        ? static_cast<int>(SendMessageW(
+              picker.season, CB_GETITEMDATA,
+              static_cast<WPARAM>(seasonSelection), 0
+          ))
+        : 0;
+
+    const int selectedWeek = weekSelection > 0
+        ? static_cast<int>(SendMessageW(
+              picker.week, CB_GETITEMDATA,
+              static_cast<WPARAM>(weekSelection), 0
+          ))
+        : 0;
+
+    wchar_t divisionText[512] = {};
+    wchar_t competitionText[256] = {};
+    wchar_t teamText[256] = {};
+
+    const LRESULT divisionSelection =
+        SendMessageW(picker.division, CB_GETCURSEL, 0, 0);
+
+    if (divisionSelection > 0) {
+        SendMessageW(
+            picker.division, CB_GETLBTEXT,
+            static_cast<WPARAM>(divisionSelection),
+            reinterpret_cast<LPARAM>(divisionText)
+        );
+    }
+
+    const LRESULT competitionSelection =
+        SendMessageW(picker.competition, CB_GETCURSEL, 0, 0);
+
+    if (competitionSelection > 0) {
+        SendMessageW(
+            picker.competition, CB_GETLBTEXT,
+            static_cast<WPARAM>(competitionSelection),
+            reinterpret_cast<LPARAM>(competitionText)
+        );
+    }
+
+    GetWindowTextW(picker.team, teamText, 256);
+
+    SendMessageW(picker.list, LB_RESETCONTENT, 0, 0);
+
+    const auto& matches = picker.career->worldMatchHistory;
+
+    size_t found = 0;
+    size_t displayed = 0;
+    const size_t displayLimit = 3000;
+
+    std::vector<size_t> ordered;
+    ordered.reserve(matches.size());
+
+    for (size_t i = 0; i < matches.size(); ++i) {
+        ordered.push_back(i);
+    }
+
+    std::sort(
+        ordered.begin(),
+        ordered.end(),
+        [&](size_t a, size_t b) {
+            const WorldMatchRecord& left = matches[a];
+            const WorldMatchRecord& right = matches[b];
+
+            const int leftRank = footballitoWorldMatchRank1427F(
+                left, *picker.career, picker.classifiedDivisions[a]
+            );
+
+            const int rightRank = footballitoWorldMatchRank1427F(
+                right, *picker.career, picker.classifiedDivisions[b]
+            );
+
+            if (leftRank != rightRank) {
+                return leftRank < rightRank;
+            }
+
+            if (left.season != right.season) {
+                return left.season > right.season;
+            }
+
+            if (left.week != right.week) {
+                return left.week > right.week;
+            }
+
+            return a > b;
+        }
+    );
+
+    for (size_t i : ordered) {
+        const WorldMatchRecord& match = matches[i];
+
+        if (selectedSeason != 0 &&
+            match.season != selectedSeason) {
+            continue;
+        }
+
+        if (selectedWeek != 0 &&
+            match.week != selectedWeek) {
+            continue;
+        }
+
+        if (divisionText[0] != L'\0' &&
+            picker.classifiedDivisions[i] != divisionText) {
+            continue;
+        }
+
+        if (competitionText[0] != L'\0' &&
+            footballito_final_dashboard::asWide(
+                match.competition) != competitionText) {
+            continue;
+        }
+
+        if (teamText[0] != L'\0') {
+            const std::wstring clubs =
+                footballito_final_dashboard::asWide(match.homeTeam) +
+                L" " +
+                footballito_final_dashboard::asWide(match.awayTeam);
+
+            if (!footballitoWorldContains1425(clubs, teamText)) {
+                continue;
+            }
+        }
+
+        ++found;
+
+        if (displayed >= displayLimit) {
+            continue;
+        }
+
+        std::wstring label =
+            footballito_final_dashboard::asWide(match.playedDate) +
+            L"  |  " +
+            picker.classifiedDivisions[i] +
+            L"  |  " +
+            footballito_final_dashboard::asWide(match.competition) +
+            L"  |  " +
+            footballito_final_dashboard::asWide(match.homeTeam) +
+            L"  " +
+            std::to_wstring(match.homeGoals) +
+            L" - " +
+            std::to_wstring(match.awayGoals) +
+            L"  " +
+            footballito_final_dashboard::asWide(match.awayTeam);
+
+        const LRESULT row = SendMessageW(
+            picker.list, LB_ADDSTRING, 0,
+            reinterpret_cast<LPARAM>(label.c_str())
+        );
+
+        if (row != LB_ERR && row != LB_ERRSPACE) {
+            SendMessageW(
+                picker.list, LB_SETITEMDATA,
+                static_cast<WPARAM>(row),
+                static_cast<LPARAM>(i)
+            );
+            ++displayed;
+        }
+    }
+
+    if (displayed > 0) {
+        SendMessageW(picker.list, LB_SETCURSEL, 0, 0);
+    }
+
+    footballitoWorldDetails1425(picker);
+
+    std::wstring status =
+        L"Mostrando " +
+        std::to_wstring(displayed) +
+        L" de " +
+        std::to_wstring(found) +
+        L" resultados";
+
+    if (found > displayLimit) {
+        status += L". Usa los filtros para ver los demas.";
+    }
+
+    SetWindowTextW(picker.status, status.c_str());
+}
+
+static std::wstring footballitoWorldReportText1437(
+    const WorldMatchRecord& match,
+    const std::wstring& division
+) {
+    // FOOTBALLITO_WORLD_REPORT_VIEW_1437
+    const auto wide = [](const std::string& value) {
+        return footballito_final_dashboard::asWide(value);
+    };
+
+    std::wstring text =
+        wide(match.homeTeam) + L"  " +
+        std::to_wstring(match.homeGoals) + L" - " +
+        std::to_wstring(match.awayGoals) + L"  " +
+        wide(match.awayTeam) + L"\r\n\r\n";
+
+    text += L"Competicion: " + division +
+            L"  |  " + wide(match.competition) + L"\r\n";
+    text += L"Fecha: " + wide(match.playedDate) +
+            L"  |  Temporada: " + std::to_wstring(match.season) +
+            L"  |  Jornada: " + std::to_wstring(match.round) +
+            L"\r\n";
+    text += L"Estadio registrado: " + wide(match.stadiumName) +
+            L"\r\n";
+
+    if (match.neutralVenue) {
+        text += L"Sede neutral indicada en el registro.\r\n";
+    }
+
+    if (!match.verdict.empty()) {
+        text += L"Resultado / observacion: " +
+                wide(match.verdict) + L"\r\n";
+    }
+
+    if (!match.hasDetailedReport) {
+        text +=
+            L"\r\nINFORME HISTORICO BASICO\r\n"
+            L"Este partido fue guardado antes de que Footballito "
+            L"archivara las estadisticas globales.\r\n"
+            L"Se conservan el marcador y los datos originales, "
+            L"pero no existe una cronologia completa almacenada.\r\n";
+        return text;
+    }
+
+    text += L"\r\nESTADISTICAS DEL ENCUENTRO\r\n";
+
+    text += L"Tiros: " +
+            std::to_wstring(match.homeShots) + L" - " +
+            std::to_wstring(match.awayShots) + L"\r\n";
+
+    text += L"Posesion: " +
+            std::to_wstring(match.homePossession) + L"% - " +
+            std::to_wstring(match.awayPossession) + L"%\r\n";
+
+    text += L"Corners: " +
+            std::to_wstring(match.homeCorners) + L" - " +
+            std::to_wstring(match.awayCorners) + L"\r\n";
+
+    text += L"Sustituciones: " +
+            std::to_wstring(match.homeSubstitutions) + L" - " +
+            std::to_wstring(match.awaySubstitutions) + L"\r\n";
+
+    if (!match.weather.empty()) {
+        text += L"Clima: " + wide(match.weather) + L"\r\n";
+    }
+
+    if (!match.playerOfMatch.empty()) {
+        text += L"Figura: " + wide(match.playerOfMatch) + L"\r\n";
+    }
+
+    text += L"\r\nINFORME DEL SIMULADOR\r\n";
+
+    if (match.reportLines.empty()) {
+        text += L"No hay lineas adicionales registradas.\r\n";
+    } else {
+        for (const std::string& line : match.reportLines) {
+            text += L"- " + wide(line) + L"\r\n";
+        }
+    }
+
+    text += L"\r\nCRONOLOGIA DEL PARTIDO\r\n";
+
+    if (match.events.empty()) {
+        text += L"No se registraron eventos detallados.\r\n";
+    } else {
+        text += L"Eventos registrados: " +
+                std::to_wstring(match.events.size()) + L"\r\n\r\n";
+
+        for (const std::string& event : match.events) {
+            text += wide(event) + L"\r\n";
+        }
+    }
+
+    return text;
+}
+
+struct FootballitoWorldReportViewer1437 {
+    std::wstring content;
+    HWND edit = nullptr;
+    HWND close = nullptr;
+};
+
+static LRESULT CALLBACK footballitoWorldReportProc1437(
+    HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
+) {
+    if (msg == WM_NCCREATE) {
+        const CREATESTRUCTW* cs =
+            reinterpret_cast<const CREATESTRUCTW*>(lp);
+
+        SetWindowLongPtrW(
+            hwnd, GWLP_USERDATA,
+            reinterpret_cast<LONG_PTR>(cs->lpCreateParams)
+        );
+
+        return TRUE;
+    }
+
+    auto* viewer =
+        reinterpret_cast<FootballitoWorldReportViewer1437*>(
+            GetWindowLongPtrW(hwnd, GWLP_USERDATA)
+        );
+
+    switch (msg) {
+        case WM_CREATE: {
+            if (!viewer) return -1;
+
+            const HINSTANCE inst = GetModuleHandleW(nullptr);
+
+            viewer->edit = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"EDIT", L"",
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL |
+                ES_MULTILINE | ES_READONLY |
+                ES_AUTOVSCROLL | ES_AUTOHSCROLL,
+                16, 16, 930, 590,
+                hwnd, reinterpret_cast<HMENU>(45141),
+                inst, nullptr
+            );
+
+            viewer->close = CreateWindowExW(
+                0, L"BUTTON", L"CERRAR INFORME",
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                16, 610, 230, 34,
+                hwnd, reinterpret_cast<HMENU>(45142),
+                inst, nullptr
+            );
+
+            if (!viewer->edit || !viewer->close) return -1;
+
+            const HFONT font = reinterpret_cast<HFONT>(
+                GetStockObject(DEFAULT_GUI_FONT)
+            );
+
+            SendMessageW(
+                viewer->edit, WM_SETFONT,
+                reinterpret_cast<WPARAM>(font), TRUE
+            );
+
+            SendMessageW(
+                viewer->close, WM_SETFONT,
+                reinterpret_cast<WPARAM>(font), TRUE
+            );
+
+            SendMessageW(
+                viewer->edit, EM_LIMITTEXT,
+                static_cast<WPARAM>(viewer->content.size() + 1), 0
+            );
+
+            SetWindowTextW(
+                viewer->edit, viewer->content.c_str()
+            );
+
+            SendMessageW(viewer->edit, EM_SETSEL, 0, 0);
+            return 0;
+        }
+
+        case WM_SIZE:
+            if (viewer && viewer->edit && viewer->close) {
+                const int width = LOWORD(lp);
+                const int height = HIWORD(lp);
+
+                MoveWindow(
+                    viewer->edit, 16, 16,
+                    width > 32 ? width - 32 : 1,
+                    height > 86 ? height - 86 : 1,
+                    TRUE
+                );
+
+                MoveWindow(
+                    viewer->close, 16,
+                    height > 54 ? height - 54 : 0,
+                    230, 34, TRUE
+                );
+            }
+            return 0;
+
+        case WM_COMMAND:
+            if (LOWORD(wp) == 45142) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void footballitoOpenWorldReport1437(
+    HWND parent, FootballitoWorldPicker1425& picker
+) {
+    if (!picker.career || !picker.list) return;
+
+    const LRESULT selected =
+        SendMessageW(picker.list, LB_GETCURSEL, 0, 0);
+
+    if (selected == LB_ERR) {
+        MessageBoxW(
+            parent, L"Selecciona primero un encuentro.",
+            L"Informe del partido", MB_OK | MB_ICONINFORMATION
+        );
+        return;
+    }
+
+    const LRESULT index =
+        SendMessageW(picker.list, LB_GETITEMDATA, selected, 0);
+
+    const auto& matches = picker.career->worldMatchHistory;
+
+    if (index == LB_ERR || index < 0 ||
+        static_cast<size_t>(index) >= matches.size()) {
+        return;
+    }
+
+    const size_t i = static_cast<size_t>(index);
+    const WorldMatchRecord& match = matches[i];
+
+    std::wstring division = footballitoWorldKey1425(match);
+
+    if (i < picker.classifiedDivisions.size()) {
+        division = picker.classifiedDivisions[i];
+    }
+
+    // FOOTBALLITO_WORLD_SUMMARY_1454M5
+    // Reutilizar el resumen visual para partidos del historial global.
+    // Mantener el visor textual anterior como alternativa para
+    // registros incompletos que no identifican ambos equipos.
+    if (!match.homeTeam.empty() && !match.awayTeam.empty()) {
+        footballito_final_dashboard::Summary summary{};
+
+        summary.fromWorldHistory = true;
+        summary.hasHistoricalStatistics = match.hasDetailedReport;
+
+        // FOOTBALLITO_WORLD_XG_LINK_1454N3
+        summary.hasAdvancedStatistics = match.hasAdvancedStatistics;
+
+        summary.homeName =
+            footballito_final_dashboard::asWide(match.homeTeam);
+        summary.awayName =
+            footballito_final_dashboard::asWide(match.awayTeam);
+
+        summary.homeGoals = match.homeGoals;
+        summary.awayGoals = match.awayGoals;
+
+        summary.competition = division + L" | " +
+            footballito_final_dashboard::asWide(match.competition) +
+            L" | " +
+            (match.playedDate.empty()
+                 ? L"Fecha no registrada"
+                 : footballito_final_dashboard::asWide(match.playedDate)) +
+            L" | " +
+            (match.stadiumName.empty()
+                 ? L"Estadio no registrado"
+                 : footballito_final_dashboard::asWide(match.stadiumName));
+
+        if (match.hasDetailedReport) {
+            summary.myPossession = match.homePossession;
+            summary.oppPossession = match.awayPossession;
+
+            summary.myShots = match.homeShots;
+            summary.oppShots = match.awayShots;
+
+            if (match.hasAdvancedStatistics) {
+                summary.myOnTarget = match.homeShotsOnTarget;
+                summary.oppOnTarget = match.awayShotsOnTarget;
+
+                summary.myXgTenths = match.homeExpectedGoalsTenths;
+                summary.oppXgTenths = match.awayExpectedGoalsTenths;
+            } else {
+                // FOOTBALLITO_WORLD_LEGACY_LINK_1454N8
+                // Solo para registros anteriores sin datos avanzados.
+                const auto oldStats =
+                    footballito_world_legacy_report_1454n8::parse(
+                        match.reportLines,
+                        match.homeShots,
+                        match.awayShots
+                    );
+
+                if (oldStats.hasShotsOnTarget) {
+                    summary.hasLegacyOnTarget = true;
+                    summary.myOnTarget = oldStats.homeShotsOnTarget;
+                    summary.oppOnTarget = oldStats.awayShotsOnTarget;
+                }
+
+                if (oldStats.hasXg) {
+                    summary.hasLegacyXg = true;
+                    summary.myXgTenths = oldStats.homeXgTenths;
+                    summary.oppXgTenths = oldStats.awayXgTenths;
+                    summary.legacyHomeXg =
+                        footballito_final_dashboard::asWide(
+                            oldStats.homeXgLabel
+                        );
+                    summary.legacyAwayXg =
+                        footballito_final_dashboard::asWide(
+                            oldStats.awayXgLabel
+                        );
+                }
+            }
+
+            summary.myCorners = match.homeCorners;
+            summary.oppCorners = match.awayCorners;
+
+            summary.mySubs = match.homeSubstitutions;
+            summary.oppSubs = match.awaySubstitutions;
+
+            summary.figure =
+                footballito_final_dashboard::asWide(match.playerOfMatch);
+
+            for (const std::string& event : match.events) {
+                if (!event.empty()) {
+                    summary.timeline.push_back(
+                        footballito_final_dashboard::asWide(event));
+                }
+            }
+
+            for (const std::string& line : match.reportLines) {
+                if (!line.empty()) {
+                    if (!summary.analysis.empty()) {
+                        summary.analysis += L"\n";
+                    }
+                    summary.analysis +=
+                        footballito_final_dashboard::asWide(line);
+                }
+            }
+
+            if (summary.analysis.empty()) {
+                summary.analysis =
+                    L"No hay analisis adicional registrado.";
+            }
+        } else {
+            summary.analysis =
+                L"Este partido pertenece a un historial antiguo. "
+                L"Se conserva el resultado, pero no se archivaron "
+                L"estadisticas ni acontecimientos detallados.";
+        }
+
+        if (!footballito_final_dashboard::show(parent, summary)) {
+            MessageBoxW(
+                parent,
+                L"No se pudo abrir el resumen visual del partido.",
+                L"Historial global",
+                MB_OK | MB_ICONWARNING
+            );
+        }
+
+        return;
+    }
+
+    static const wchar_t* className =
+        L"FootballitoWorldReport1437";
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = footballitoWorldReportProc1437;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    wc.hbrBackground =
+        reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = className;
+
+    if (!RegisterClassW(&wc) &&
+        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        MessageBoxW(
+            parent, L"No se pudo abrir el visor del informe.",
+            L"Footballito", MB_OK | MB_ICONWARNING
+        );
+        return;
+    }
+
+    FootballitoWorldReportViewer1437 viewer{};
+    viewer.content =
+        footballitoWorldReportText1437(match, division);
+
+    const int width = 1000;
+    const int height = 710;
+
+    HWND reportWindow = CreateWindowExW(
+        WS_EX_DLGMODALFRAME,
+        className,
+        L"Footballito - Informe del partido",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU |
+            WS_THICKFRAME | WS_CLIPCHILDREN,
+        (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
+        (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
+        width, height,
+        parent, nullptr,
+        GetModuleHandleW(nullptr), &viewer
+    );
+
+    if (!reportWindow) {
+        MessageBoxW(
+            parent, L"No se pudo crear el visor del informe.",
+            L"Footballito", MB_OK | MB_ICONWARNING
+        );
+        return;
+    }
+
+    const BOOL wasEnabled = IsWindowEnabled(parent);
+
+    if (wasEnabled) {
+        EnableWindow(parent, FALSE);
+    }
+
+    ShowWindow(reportWindow, SW_SHOW);
+    UpdateWindow(reportWindow);
+    SetForegroundWindow(reportWindow);
+
+    MSG message{};
+
+    while (IsWindow(reportWindow)) {
+        const BOOL result =
+            GetMessageW(&message, nullptr, 0, 0);
+
+        if (result <= 0) {
+            if (result == 0) {
+                PostQuitMessage(
+                    static_cast<int>(message.wParam)
+                );
+            }
+            break;
+        }
+
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    if (wasEnabled && IsWindow(parent)) {
+        EnableWindow(parent, TRUE);
+        SetForegroundWindow(parent);
+    }
+}
+static LRESULT CALLBACK footballitoWorldProc1425(
+    HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
+) {
+    if (msg == WM_NCCREATE) {
+        const CREATESTRUCTW* cs =
+            reinterpret_cast<const CREATESTRUCTW*>(lp);
+
+        SetWindowLongPtrW(
+            hwnd, GWLP_USERDATA,
+            reinterpret_cast<LONG_PTR>(cs->lpCreateParams)
+        );
+        return TRUE;
+    }
+
+    FootballitoWorldPicker1425* picker =
+        reinterpret_cast<FootballitoWorldPicker1425*>(
+            GetWindowLongPtrW(hwnd, GWLP_USERDATA)
+        );
+
+    switch (msg) {
+        case WM_CREATE: {
+            if (!picker || !picker->career) return -1;
+
+            footballitoClassifyHistory1430(*picker);
+
+            const HINSTANCE inst = GetModuleHandleW(nullptr);
+            const DWORD comboStyle =
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL |
+                CBS_DROPDOWNLIST;
+
+            CreateWindowExW(
+                0, L"STATIC",
+                L"RESULTADOS DE TODAS LAS DIVISIONES",
+                WS_CHILD | WS_VISIBLE,
+                20, 10, 800, 22,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            CreateWindowExW(
+                0, L"STATIC", L"Temporada",
+                WS_CHILD | WS_VISIBLE,
+                20, 40, 145, 20,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            CreateWindowExW(
+                0, L"STATIC", L"Division y grupo",
+                WS_CHILD | WS_VISIBLE,
+                185, 40, 350, 20,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            CreateWindowExW(
+                0, L"STATIC", L"Competicion",
+                WS_CHILD | WS_VISIBLE,
+                555, 40, 175, 20,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            CreateWindowExW(
+                0, L"STATIC", L"Jornada",
+                WS_CHILD | WS_VISIBLE,
+                745, 40, 115, 20,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            CreateWindowExW(
+                0, L"STATIC", L"Buscar club",
+                WS_CHILD | WS_VISIBLE,
+                20, 100, 450, 20,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            picker->season = CreateWindowExW(
+                0, L"COMBOBOX", L"",
+                comboStyle, 20, 60, 145, 260,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            picker->division = CreateWindowExW(
+                0, L"COMBOBOX", L"",
+                comboStyle, 185, 60, 350, 260,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            picker->competition = CreateWindowExW(
+                0, L"COMBOBOX", L"",
+                comboStyle, 555, 60, 175, 260,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            picker->week = CreateWindowExW(
+                0, L"COMBOBOX", L"",
+                comboStyle, 745, 60, 115, 260,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            picker->team = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"EDIT", L"",
+                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                20, 120, 450, 25,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            HWND apply = CreateWindowExW(
+                0, L"BUTTON", L"APLICAR FILTROS",
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                485, 115, 160, 32,
+                hwnd, reinterpret_cast<HMENU>(45121),
+                inst, nullptr
+            );
+
+            picker->status = CreateWindowExW(
+                0, L"STATIC", L"",
+                WS_CHILD | WS_VISIBLE,
+                665, 121, 390, 25,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            picker->list = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"LISTBOX", L"",
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL |
+                WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                20, 160, 1030, 335,
+                hwnd, reinterpret_cast<HMENU>(45120),
+                inst, nullptr
+            );
+
+            picker->details = CreateWindowExW(
+                0, L"STATIC", L"",
+                WS_CHILD | WS_VISIBLE | SS_LEFT,
+                20, 505, 1030, 66,
+                hwnd, nullptr, inst, nullptr
+            );
+
+            HWND reportButton = CreateWindowExW(
+                0, L"BUTTON", L"VER INFORME DEL PARTIDO",
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                300, 575, 285, 34,
+                hwnd, reinterpret_cast<HMENU>(45123),
+                inst, nullptr
+            );
+
+            HWND close = CreateWindowExW(
+                0, L"BUTTON", L"VOLVER AL HISTORIAL",
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                20, 575, 250, 34,
+                hwnd, reinterpret_cast<HMENU>(45122),
+                inst, nullptr
+            );
+
+            if (!picker->season || !picker->division ||
+                !picker->competition || !picker->week ||
+                !picker->team || !picker->status ||
+                !picker->list || !picker->details ||
+                !apply || !close || !reportButton) {
+                return -1;
+            }
+
+            const HFONT font = reinterpret_cast<HFONT>(
+                GetStockObject(DEFAULT_GUI_FONT)
+            );
+
+            for (HWND control : {
+                picker->season, picker->division,
+                picker->competition, picker->week,
+                picker->team, picker->status,
+                picker->list, picker->details,
+                apply, close, reportButton
+            }) {
+                SendMessageW(
+                    control, WM_SETFONT,
+                    reinterpret_cast<WPARAM>(font), TRUE
+                );
+            }
+
+            std::set<int> seasons;
+            std::set<int> weeks;
+            std::set<std::wstring> divisions;
+            std::set<std::wstring> competitions;
+
+            for (size_t i = 0;
+                 i < picker->career->worldMatchHistory.size();
+                 ++i) {
+                const WorldMatchRecord& match =
+                    picker->career->worldMatchHistory[i];
+
+                seasons.insert(match.season);
+                weeks.insert(match.week);
+
+                const std::wstring& category =
+                    picker->classifiedDivisions[i];
+
+                if (category !=
+                        L"Tercera División B (intergrupo histórico)" &&
+                    category !=
+                        L"Tercera División B (grupo no determinable)") {
+                    divisions.insert(category);
+                }
+
+                competitions.insert(
+                    footballito_final_dashboard::asWide(
+                        match.competition
+                    )
+                );
+            }
+
+            SendMessageW(
+                picker->season, CB_ADDSTRING, 0,
+                reinterpret_cast<LPARAM>(L"Todas")
+            );
+
+            int initialSeason = 0;
+            int bestSeason = -1;
+
+            for (auto it = seasons.rbegin();
+                 it != seasons.rend(); ++it) {
+                const std::wstring label = std::to_wstring(*it);
+
+                const LRESULT row = SendMessageW(
+                    picker->season, CB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(label.c_str())
+                );
+
+                if (row >= 0) {
+                    SendMessageW(
+                        picker->season, CB_SETITEMDATA,
+                        static_cast<WPARAM>(row),
+                        static_cast<LPARAM>(*it)
+                    );
+
+                    if (*it == picker->career->currentSeason) {
+                        initialSeason = static_cast<int>(row);
+                    } else if (*it > bestSeason) {
+                        bestSeason = *it;
+                        if (initialSeason == 0) {
+                            initialSeason = static_cast<int>(row);
+                        }
+                    }
+                }
+
+            }
+
+            SendMessageW(
+                picker->season, CB_SETCURSEL, initialSeason, 0
+            );
+
+            SendMessageW(
+                picker->division, CB_ADDSTRING, 0,
+                reinterpret_cast<LPARAM>(L"Todas las divisiones")
+            );
+
+            std::vector<std::wstring> orderedDivisions(
+                divisions.begin(), divisions.end()
+            );
+
+            std::sort(
+                orderedDivisions.begin(),
+                orderedDivisions.end(),
+                [](const std::wstring& a, const std::wstring& b) {
+                    const int rankA =
+                        footballitoWorldDivisionRank1427F(a);
+                    const int rankB =
+                        footballitoWorldDivisionRank1427F(b);
+
+                    if (rankA != rankB) {
+                        return rankA < rankB;
+                    }
+
+                    return a < b;
+                }
+            );
+
+            for (const auto& division : orderedDivisions) {
+                SendMessageW(
+                    picker->division, CB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(division.c_str())
+                );
+            }
+
+            SendMessageW(picker->division, CB_SETCURSEL, 0, 0);
+
+            SendMessageW(
+                picker->competition, CB_ADDSTRING, 0,
+                reinterpret_cast<LPARAM>(L"Todas")
+            );
+
+            for (const auto& competition : competitions) {
+                SendMessageW(
+                    picker->competition, CB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(competition.c_str())
+                );
+            }
+
+            SendMessageW(picker->competition, CB_SETCURSEL, 0, 0);
+
+            SendMessageW(
+                picker->week, CB_ADDSTRING, 0,
+                reinterpret_cast<LPARAM>(L"Todas")
+            );
+
+            for (int week : weeks) {
+                const std::wstring label = std::to_wstring(week);
+
+                const LRESULT row = SendMessageW(
+                    picker->week, CB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(label.c_str())
+                );
+
+                if (row >= 0) {
+                    SendMessageW(
+                        picker->week, CB_SETITEMDATA,
+                        static_cast<WPARAM>(row),
+                        static_cast<LPARAM>(week)
+                    );
+                }
+            }
+
+            SendMessageW(picker->week, CB_SETCURSEL, 0, 0);
+            SendMessageW(picker->list, LB_SETHORIZONTALEXTENT, 2200, 0);
+
+            footballitoWorldFilter1425(*picker);
+            return 0;
+        }
+
+        case WM_COMMAND:
+            if (!picker) return 0;
+
+            if (LOWORD(wp) == 45123 ||
+                (LOWORD(wp) == 45120 &&
+                 HIWORD(wp) == LBN_DBLCLK)) {
+                footballitoOpenWorldReport1437(hwnd, *picker);
+                return 0;
+            }
+
+            if (LOWORD(wp) == 45121) {
+                footballitoWorldFilter1425(*picker);
+                return 0;
+            }
+
+            if (LOWORD(wp) == 45120 &&
+                HIWORD(wp) == LBN_SELCHANGE) {
+                footballitoWorldDetails1425(*picker);
+                return 0;
+            }
+
+            if (LOWORD(wp) == 45122) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void footballitoOpenWorld1425(
+    HWND parent, const Career& career
+) {
+    if (career.worldMatchHistory.empty()) {
+        MessageBoxW(
+            parent,
+            L"Aun no existen partidos en el historial global.",
+            L"Historial global", MB_OK | MB_ICONINFORMATION
+        );
+        return;
+    }
+
+    static const wchar_t* className =
+        L"FootballitoWorldHistory1425";
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = footballitoWorldProc1425;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = className;
+
+    if (!RegisterClassW(&wc) &&
+        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        MessageBoxW(
+            parent, L"No se pudo abrir el historial global.",
+            L"Footballito", MB_OK | MB_ICONWARNING
+        );
+        return;
+    }
+
+    FootballitoWorldPicker1425 picker{};
+    picker.career = &career;
+
+    const int width = 1100;
+    const int height = 670;
+
+    HWND hwnd = CreateWindowExW(
+        WS_EX_DLGMODALFRAME,
+        className,
+        L"Footballito - Historial global de resultados",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU |
+            WS_CLIPCHILDREN,
+        (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
+        (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
+        width, height, parent, nullptr,
+        GetModuleHandleW(nullptr), &picker
+    );
+
+    if (!hwnd) {
+        MessageBoxW(
+            parent, L"No se pudo crear la ventana.",
+            L"Footballito", MB_OK | MB_ICONWARNING
+        );
+        return;
+    }
+
+    const BOOL enabled = IsWindowEnabled(parent);
+
+    if (enabled) EnableWindow(parent, FALSE);
+
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+    SetForegroundWindow(hwnd);
+
+    MSG message{};
+
+    while (IsWindow(hwnd)) {
+        const BOOL result =
+            GetMessageW(&message, nullptr, 0, 0);
+
+        if (result <= 0) {
+            if (result == 0) {
+                PostQuitMessage(
+                    static_cast<int>(message.wParam)
+                );
+            }
+            break;
+        }
+
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    if (enabled && IsWindow(parent)) {
+        EnableWindow(parent, TRUE);
+        SetForegroundWindow(parent);
+    }
+}
+static LRESULT CALLBACK footballitoArchiveProc1411(
+    HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
+) {
+    if (msg == WM_NCCREATE) {
+        const CREATESTRUCTW* cs =
+            reinterpret_cast<const CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(
+            hwnd, GWLP_USERDATA,
+            reinterpret_cast<LONG_PTR>(cs->lpCreateParams)
+        );
+        return TRUE;
+    }
+
+    FootballitoArchivePicker1411* picker =
+        reinterpret_cast<FootballitoArchivePicker1411*>(
+            GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+
+    switch (msg) {
+        case WM_CREATE: {
+            if (!picker || !picker->career) return -1;
+
+            const HINSTANCE instance = GetModuleHandleW(nullptr);
+
+            CreateWindowExW(
+                0, L"STATIC",
+                L"Historial de encuentros - selecciona un partido",
+                WS_CHILD | WS_VISIBLE,
+                20, 15, 810, 24,
+                hwnd, nullptr, instance, nullptr
+            );
+
+            picker->list = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"LISTBOX", L"",
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL |
+                    LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                20, 46, 810, 340,
+                hwnd, reinterpret_cast<HMENU>(45111),
+                instance, nullptr
+            );
+
+            picker->open = CreateWindowExW(
+                0, L"BUTTON", L"VER INFORME DEL PARTIDO",
+                WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                20, 404, 270, 34,
+                hwnd, reinterpret_cast<HMENU>(45112),
+                instance, nullptr
+            );
+
+            picker->close = CreateWindowExW(
+                0, L"BUTTON", L"VOLVER AL CLUB",
+                WS_CHILD | WS_VISIBLE,
+                310, 404, 190, 34,
+                hwnd, reinterpret_cast<HMENU>(45113),
+                instance, nullptr
+            );
+
+            HWND worldButton = CreateWindowExW(
+                0, L"BUTTON", L"HISTORIAL GLOBAL",
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                525, 404, 280, 34,
+                hwnd, reinterpret_cast<HMENU>(45114),
+                instance, nullptr
+            );
+
+            if (!picker->list || !picker->open ||
+                !picker->close || !worldButton) {
+                return -1;
+            }
+
+            const HFONT font = reinterpret_cast<HFONT>(
+                GetStockObject(DEFAULT_GUI_FONT));
+
+            SendMessageW(picker->list, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(font), TRUE);
+            SendMessageW(picker->open, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(font), TRUE);
+            SendMessageW(picker->close, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(font), TRUE);
+
+            const auto& archive = picker->career->matchArchive;
+
+            for (size_t n = archive.size(); n > 0; --n) {
+                const size_t i = n - 1;
+                const MatchArchiveEntry& item = archive[i];
+
+                std::wstring label =
+                    footballitoArchiveDate1414(item, *picker->career);
+
+                label += L"  |  ";
+                label += footballito_final_dashboard::asWide(
+                    item.report.competitionLabel);
+                label += L"  |  ";
+
+                label += footballitoArchiveClub1414(item, *picker->career);
+
+                label += L"  ";
+                label += std::to_wstring(item.report.myGoals);
+                label += L" - ";
+                label += std::to_wstring(item.report.oppGoals);
+                label += L"  ";
+                label += footballito_final_dashboard::asWide(
+                    item.report.opponentName);
+
+                label += L"  |  ";
+                label += footballitoArchiveStadium1415(
+                    item, *picker->career);
+
+                label += L" (";
+                label += footballito_final_dashboard::asWide(
+                    item.report.venueLabel);
+                label += L")";
+
+                const LRESULT row = SendMessageW(
+                    picker->list, LB_ADDSTRING, 0,
+                    reinterpret_cast<LPARAM>(label.c_str()));
+
+                if (row >= 0) {
+                    SendMessageW(
+                        picker->list, LB_SETITEMDATA,
+                        static_cast<WPARAM>(row),
+                        static_cast<LPARAM>(i));
+                }
+            }
+
+            if (!archive.empty()) {
+                SendMessageW(picker->list, LB_SETCURSEL, 0, 0);
+            }
+
+            return 0;
+        }
+
+        case WM_SIZE: {
+            if (!picker || !picker->list) return 0;
+
+            const int width = static_cast<int>(LOWORD(lp));
+            const int height = static_cast<int>(HIWORD(lp));
+
+            MoveWindow(picker->list, 20, 46,
+                       (width > 40 ? width - 40 : 1),
+                       (height > 138 ? height - 138 : 1), TRUE);
+
+            MoveWindow(picker->open, 20, height - 66,
+                       270, 34, TRUE);
+            MoveWindow(picker->close, 310, height - 66,
+                       190, 34, TRUE);
+
+            HWND worldButton = GetDlgItem(hwnd, 45114);
+            if (worldButton) {
+                MoveWindow(worldButton, 525, height - 66,
+                           280, 34, TRUE);
+            }
+            return 0;
+        }
+
+        case WM_COMMAND:
+            if (!picker) return 0;
+
+            if (LOWORD(wp) == 45114 &&
+                HIWORD(wp) == BN_CLICKED) {
+                if (picker->career) {
+                    footballitoOpenWorld1425(
+                        hwnd, *picker->career
+                    );
+                }
+                return 0;
+            }
+
+            if (LOWORD(wp) == 45112 ||
+                (LOWORD(wp) == 45111 &&
+                 HIWORD(wp) == LBN_DBLCLK)) {
+                footballitoShowArchivedMatch1411(hwnd, *picker);
+                return 0;
+            }
+
+            if (LOWORD(wp) == 45113) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void openMatchArchive(AppState& state) {
+    // FOOTBALLITO_ARCHIVE_UI_1411
+    if (state.career.matchArchive.empty()) {
+        MessageBoxW(
+            state.window, L"Todavia no hay partidos archivados.",
+            L"Historial de partidos", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    static const wchar_t* className =
+        L"FootballitoArchivePicker1411";
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = footballitoArchiveProc1411;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = className;
+
+    if (!RegisterClassW(&wc) &&
+        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        MessageBoxW(state.window, L"No se pudo iniciar el historial.",
+                    L"Footballito", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    FootballitoArchivePicker1411 picker{};
+    picker.career = &state.career;
+
+    const int width = 880;
+    const int height = 520;
+
+    HWND hwnd = CreateWindowExW(
+        WS_EX_DLGMODALFRAME, className,
+        L"Footballito - Historial de partidos",
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
+        (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
+        width, height, state.window, nullptr,
+        GetModuleHandleW(nullptr), &picker
+    );
+
+    if (!hwnd) {
+        MessageBoxW(state.window, L"No se pudo abrir el historial.",
+                    L"Footballito", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    const BOOL enabled = IsWindowEnabled(state.window);
+
+    if (enabled) EnableWindow(state.window, FALSE);
+
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+    SetForegroundWindow(hwnd);
+
+    MSG message{};
+    while (IsWindow(hwnd)) {
+        const BOOL result = GetMessageW(&message, nullptr, 0, 0);
+
+        if (result <= 0) {
+            if (result == 0) {
+                PostQuitMessage(static_cast<int>(message.wParam));
+            }
+            break;
+        }
+
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    if (enabled && IsWindow(state.window)) {
+        EnableWindow(state.window, TRUE);
+        SetForegroundWindow(state.window);
+    }
+}
+void openLastSavedMatchSummary(AppState& state) {
+    // FOOTBALLITO_LAST_MATCH_ENTRY_1400
+    if (!state.career.myTeam ||
+        state.career.lastMatchCenter.opponentName.empty()) {
+        MessageBoxW(
+            state.window,
+            L"No existe un ultimo partido guardado para consultar.",
+            L"Footballito",
+            MB_OK | MB_ICONINFORMATION
+        );
+        return;
+    }
+
+    const MatchCenterSnapshot& match = state.career.lastMatchCenter;
+    const std::wstring club =
+        footballito_final_dashboard::asWide(state.career.myTeam->name);
+    const std::wstring rival =
+        footballito_final_dashboard::asWide(match.opponentName);
+
+    const bool local =
+        match.venueLabel.find("Local") != std::string::npos ||
+        match.venueLabel.find("local") != std::string::npos ||
+        match.venueLabel.find("Casa") != std::string::npos;
+
+    footballito_final_dashboard::Summary screen{};
+
+    screen.managedTeam = club;
+    screen.homeName = local ? club : rival;
+    screen.awayName = local ? rival : club;
+    screen.homeGoals = local ? match.myGoals : match.oppGoals;
+    screen.awayGoals = local ? match.oppGoals : match.myGoals;
+
+    screen.competition =
+        footballito_final_dashboard::asWide(match.competitionLabel) +
+        L"  |  " +
+        footballito_final_dashboard::asWide(match.venueLabel);
+
+    screen.figure = footballito_final_dashboard::asWide(
+        state.career.lastMatchPlayerOfTheMatch
+    );
+    screen.analysis =
+        footballito_final_dashboard::asWide(match.dominanceSummary);
+    screen.tactics =
+        footballito_final_dashboard::asWide(match.tacticalSummary);
+    screen.fatigue =
+        footballito_final_dashboard::asWide(match.fatigueSummary);
+    screen.impact =
+        footballito_final_dashboard::asWide(match.postMatchImpact);
+
+    screen.myPossession = match.myPossession;
+    screen.oppPossession = match.oppPossession;
+    screen.myShots = match.myShots;
+    screen.oppShots = match.oppShots;
+    screen.myOnTarget = match.myShotsOnTarget;
+    screen.oppOnTarget = match.oppShotsOnTarget;
+    screen.myCorners = match.myCorners;
+    screen.oppCorners = match.oppCorners;
+    screen.myXgTenths = match.myExpectedGoalsTenths;
+    screen.oppXgTenths = match.oppExpectedGoalsTenths;
+    screen.mySubs = match.mySubstitutions;
+    screen.oppSubs = match.oppSubstitutions;
+
+    for (const std::string& event : match.timelineLines) {
+        screen.timeline.push_back(
+            footballito_final_dashboard::asWide(event)
+        );
+    }
+
+    if (screen.timeline.empty()) {
+        for (const std::string& event : state.career.lastMatchEvents) {
+            screen.timeline.push_back(
+                footballito_final_dashboard::asWide(event)
+            );
+        }
+    }
+
+    for (const std::string& rating : match.playerRatingLines) {
+        screen.ratings.push_back(
+            footballito_final_dashboard::asWide(rating)
+        );
+    }
+
+    if (!footballito_final_dashboard::show(state.window, screen)) {
+        MessageBoxW(
+            state.window,
+            L"No fue posible abrir el resumen guardado.",
+            L"Footballito",
+            MB_OK | MB_ICONWARNING
+        );
+    }
 }
 void completeSimulationWeek(AppState& state, LPARAM payload) {
     std::unique_ptr<SimulationJobResult> job(reinterpret_cast<SimulationJobResult*>(payload));
@@ -1974,6 +6434,14 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
     relinkCareerPointers(state.career, job->managedTeamName);
     syncCombosFromCareer(state);
 
+    bool postSimulationSaveFailed = false;
+    if (job->result.ok) {
+        setSimulationProgress(state, "Autosave",
+                              "Guardando el progreso despues de simular.", 96);
+        UpdateWindow(state.window);
+        postSimulationSaveFailed = !saveCareerService(state.career).ok;
+    }
+
     setSimulationProgress(state, "Finalizando", "Refrescando paneles y estado de carrera.", 100);
     refreshAll(state);
     UpdateWindow(state.window);
@@ -1981,11 +6449,148 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
 
     state.actionInProgress = false;
     if (state.simulateButton) setWindowTextUtf8(state.simulateButton, "Simular");
+    // FOOTBALLITO_MATCH_FINAL_SUMMARY_1388
+    const bool showFinalMatchSummary =
+        job->result.ok &&
+        !state.matchCenter.homeTeam.empty() &&
+        !state.matchCenter.awayTeam.empty() &&
+        !state.career.lastMatchCenter.opponentName.empty();
+    // FOOTBALLITO_FINAL_DASHBOARD_1390: conservar local/visita antes de limpiar la vista.
+    const bool finalDashboardUserIsHome = state.matchCenter.userIsHome;
+    const std::string finalDashboardHomeName = state.matchCenter.homeTeam;
+    const std::string finalDashboardAwayName = state.matchCenter.awayTeam;
     state.matchCenter = MatchCenterUiState{};
     state.liveMatchDecisionBridge.reset();
     state.incomingOfferDecisionBridge.reset();
+    state.managerJobDecisionBridge.reset();
+    // FOOTBALLITO_1454Q14G6B_TRANSICION_CORREGIDA
+    // Conservar la pantalla de progreso bajo el resumen modal.
+    if (showFinalMatchSummary) {
+        const MatchCenterSnapshot& snapshot = state.career.lastMatchCenter;
+
+        const auto toWide = [](const std::string& value) -> std::wstring {
+            if (value.empty()) return L"";
+            const int length = MultiByteToWideChar(
+                CP_UTF8, 0, value.c_str(),
+                static_cast<int>(value.size()), nullptr, 0
+            );
+            if (length <= 0) return L"";
+            std::wstring result(static_cast<size_t>(length), L'\0');
+            MultiByteToWideChar(
+                CP_UTF8, 0, value.c_str(),
+                static_cast<int>(value.size()), &result[0], length
+            );
+            return result;
+        };
+
+        const auto formatXg = [](int tenths) -> std::wstring {
+            return std::to_wstring(tenths / 10) + L"." +
+                   std::to_wstring(tenths % 10);
+        };
+
+        const std::wstring club = state.career.myTeam
+            ? toWide(state.career.myTeam->name)
+            : L"Tu equipo";
+        const std::wstring rival = toWide(snapshot.opponentName);
+
+        std::wstring report = L"FINAL DEL PARTIDO\r\n\r\n";
+        report += club + L" " + std::to_wstring(snapshot.myGoals);
+        report += L" - " + std::to_wstring(snapshot.oppGoals);
+        report += L" " + rival;
+
+        report += L"\r\n\r\nESTADISTICAS (TU EQUIPO / RIVAL)";
+        report += L"\r\nTiros: " + std::to_wstring(snapshot.myShots) +
+                  L" / " + std::to_wstring(snapshot.oppShots);
+        report += L"\r\nTiros al arco: " +
+                  std::to_wstring(snapshot.myShotsOnTarget) +
+                  L" / " + std::to_wstring(snapshot.oppShotsOnTarget);
+        report += L"\r\nPosesion: " +
+                  std::to_wstring(snapshot.myPossession) + L"% / " +
+                  std::to_wstring(snapshot.oppPossession) + L"%";
+        report += L"\r\nCorners: " +
+                  std::to_wstring(snapshot.myCorners) + L" / " +
+                  std::to_wstring(snapshot.oppCorners);
+        report += L"\r\nxG: " +
+                  formatXg(snapshot.myExpectedGoalsTenths) + L" / " +
+                  formatXg(snapshot.oppExpectedGoalsTenths);
+        report += L"\r\nSustituciones: " +
+                  std::to_wstring(snapshot.mySubstitutions) + L" / " +
+                  std::to_wstring(snapshot.oppSubstitutions);
+
+        if (!state.career.lastMatchPlayerOfTheMatch.empty()) {
+            report += L"\r\n\r\nFigura: " +
+                      toWide(state.career.lastMatchPlayerOfTheMatch);
+        }
+
+        report += L"\r\n\r\nPresiona Aceptar para volver al club.";
+
+        footballito_final_dashboard::Summary screen{};
+        screen.managedTeam = club;
+        screen.homeName = toWide(finalDashboardHomeName);
+        screen.awayName = toWide(finalDashboardAwayName);
+        if (screen.homeName.empty()) {
+            screen.homeName = finalDashboardUserIsHome ? club : rival;
+        }
+        if (screen.awayName.empty()) {
+            screen.awayName = finalDashboardUserIsHome ? rival : club;
+        }
+        screen.homeGoals = finalDashboardUserIsHome ? snapshot.myGoals : snapshot.oppGoals;
+        screen.awayGoals = finalDashboardUserIsHome ? snapshot.oppGoals : snapshot.myGoals;
+        screen.competition = toWide(snapshot.competitionLabel) + L"  |  " +
+                             toWide(snapshot.venueLabel);
+        screen.figure = toWide(state.career.lastMatchPlayerOfTheMatch);
+        screen.analysis = toWide(snapshot.dominanceSummary);
+        screen.tactics = toWide(snapshot.tacticalSummary);
+        screen.fatigue = toWide(snapshot.fatigueSummary);
+        screen.impact = toWide(snapshot.postMatchImpact);
+        screen.myPossession = snapshot.myPossession;
+        screen.oppPossession = snapshot.oppPossession;
+        screen.myShots = snapshot.myShots;
+        screen.oppShots = snapshot.oppShots;
+        screen.myOnTarget = snapshot.myShotsOnTarget;
+        screen.oppOnTarget = snapshot.oppShotsOnTarget;
+        screen.myCorners = snapshot.myCorners;
+        screen.oppCorners = snapshot.oppCorners;
+        screen.myXgTenths = snapshot.myExpectedGoalsTenths;
+        screen.oppXgTenths = snapshot.oppExpectedGoalsTenths;
+        screen.mySubs = snapshot.mySubstitutions;
+        screen.oppSubs = snapshot.oppSubstitutions;
+        for (const auto& line : snapshot.timelineLines) {
+            screen.timeline.push_back(toWide(line));
+        }
+        if (screen.timeline.empty()) {
+            for (const auto& line : state.career.lastMatchEvents) {
+                screen.timeline.push_back(toWide(line));
+            }
+        }
+        for (const auto& line : snapshot.playerRatingLines) {
+            screen.ratings.push_back(toWide(line));
+        }
+        if (!footballito_final_dashboard::show(state.window, screen)) {
+            MessageBoxW(state.window, report.c_str(),
+                        L"Footballito - Resumen final", MB_OK | MB_ICONINFORMATION);
+        }
+    }
     clearSimulationProgress(state);
-    setStatus(state, job->result.messages.empty() ? "Semana simulada." : job->result.messages.back());
+    // Restore button states after the simulation is no longer busy.
+    refreshAll(state);
+    if (postSimulationSaveFailed) {
+        setStatus(state, "La simulacion termino, pero no se pudo guardar el progreso.");
+        MessageBoxW(
+            state.window,
+            L"La simulacion termino, pero no se pudo guardar automaticamente.\n"
+            L"Usa Guardar antes de cerrar Footballito.",
+            L"Error de guardado",
+            MB_OK | MB_ICONWARNING
+        );
+    } else {
+        const std::string status = job->result.messages.empty()
+            ? "Simulacion finalizada."
+            : job->result.messages.back();
+        setStatus(state, job->result.ok
+            ? status + " Progreso guardado."
+            : status);
+    }
 }
 
 void validateSystem(AppState& state) {
@@ -2030,9 +6635,146 @@ void runBuyAction(AppState& state) {
     }
     const NegotiationProfile profile = guiTransferProfileForTarget(state.career, *seller, *player);
     const NegotiationPromise promise = guiPromiseForTarget(*state.career.myTeam, *player);
-    ServiceResult result = buyTransferTargetService(state.career, sellerTeamName, playerName, profile, promise);
-    prependNegotiationPlan(result, profile, promise, "compra contextual");
+    // Etapa 1: negociar el precio con el club vendedor.
+    ClubTransferDialogResult clubDialog =
+        showClubTransferDialog(
+            state,
+            *state.career.myTeam,
+            *seller,
+            *player
+        );
+
+    if (!clubDialog.accepted) {
+        setStatus(
+            state,
+            "Fichaje cancelado: no hubo acuerdo con el vendedor."
+        );
+        return;
+    }
+
+    // Etapa 2: negociar las condiciones del futbolista.
+    PlayerTransferDialogResult playerDialog =
+        showPlayerTransferDialog(
+            state,
+            *state.career.myTeam,
+            *seller,
+            *player,
+            clubDialog.session,
+            profile,
+            promise
+        );
+
+    if (!playerDialog.accepted) {
+        setStatus(
+            state,
+            "Fichaje cancelado: no hubo acuerdo contractual."
+        );
+        return;
+    }
+
+    // Confirmacion final antes de completar la compra.
+    // No modificar presupuestos ni plantillas si se elige No.
+    const TransferOffer& finalTransfer =
+        clubDialog.session.agreedTerms;
+    const ContractOffer& finalContract =
+        playerDialog.session.agreedTerms;
+
+    std::wstring confirmation =
+        L"Revisa las condiciones antes de formalizar el fichaje.\n\n";
+
+    confirmation += L"Jugador: ";
+    confirmation += utf8ToWide(playerName);
+    confirmation += L"\nClub vendedor: ";
+    confirmation += utf8ToWide(sellerTeamName);
+    confirmation += L"\nClub comprador: ";
+    confirmation += utf8ToWide(state.career.myTeam->name);
+
+    confirmation += L"\n\nPrecio del traspaso: $";
+    confirmation += std::to_wstring(finalTransfer.transferFee);
+    confirmation += L"\nSalario semanal: $";
+    confirmation += std::to_wstring(finalContract.wage);
+    confirmation += L"\nDuracion: ";
+    confirmation += std::to_wstring(finalContract.contractWeeks);
+    confirmation += L" semanas";
+    confirmation += L"\nPrima de fichaje: $";
+    confirmation += std::to_wstring(finalContract.signingBonus);
+    confirmation += L"\nHonorarios del agente: $";
+    confirmation += std::to_wstring(finalContract.agentFee);
+    confirmation += L"\nBono de fidelidad: $";
+    confirmation += std::to_wstring(finalContract.loyaltyBonus);
+    confirmation += L"\nBono por partido: $";
+    confirmation += std::to_wstring(finalContract.appearanceBonus);
+    confirmation += L"\nClausula de rescision: $";
+    confirmation += std::to_wstring(finalContract.releaseClause);
+    confirmation += L"\nRol prometido: ";
+    confirmation += utf8ToWide(finalContract.promisedRole);
+
+    confirmation +=
+        L"\n\nSe verificaran nuevamente los acuerdos, "
+        L"el mercado y el presupuesto.\n"
+        L"Si eliges No, no se formalizara el fichaje.\n\n"
+        L"Deseas confirmar esta compra?";
+
+    const int confirmationAnswer = MessageBoxW(
+        state.window,
+        confirmation.c_str(),
+        L"Confirmar fichaje",
+        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
+    );
+
+    if (confirmationAnswer != IDYES) {
+        setStatus(
+            state,
+            "Fichaje cancelado antes de formalizar la compra."
+        );
+        return;
+    }
+
+    // Etapa 3: verificar los dos acuerdos y formalizar
+    // la compra mediante el servicio transaccional.
+    ServiceResult result =
+        finalizeInteractiveTransferService(
+            state.career,
+            clubDialog.session,
+            playerDialog.session,
+            profile,
+            promise
+        );
+
+    prependNegotiationPlan(
+        result,
+        profile,
+        promise,
+        "compra interactiva"
+    );
+
+    // FOOTBALLITO_SAVE_AFTER_INTERACTIVE_TRANSFER_1454Q14H110
     finalizeAction(state, result, "Fichaje");
+    if (result.ok) {
+        const ServiceResult saveResult = saveCareerService(state.career);
+        if (saveResult.ok) {
+            // FOOTBALLITO_TRANSFER_SAVE_FEEDBACK_1454Q14H177
+            setStatus(state, "Fichaje completado y guardado correctamente.");
+            MessageBoxW(
+                state.window,
+                L"El fichaje se completo y la carrera se guardo correctamente.",
+                L"Fichaje guardado",
+                MB_OK | MB_ICONINFORMATION
+            );
+        } else {
+            const std::string detail = saveResult.messages.empty()
+                ? "No se pudo guardar la carrera."
+                : saveResult.messages.back();
+            setStatus(state, "Fichaje completado, pero SIN GUARDAR. " + detail);
+            MessageBoxW(
+                state.window,
+                L"El fichaje se completo, pero no pudo guardarse.\n"
+                L"Usa Guardar (Ctrl+S) antes de salir.",
+                L"Fichaje sin guardar",
+                MB_OK | MB_ICONWARNING
+            );
+        }
+    }
 }
 
 void runPreContractAction(AppState& state) {
@@ -2112,11 +6854,40 @@ void runRenewAction(AppState& state) {
         MessageBoxW(state.window, L"No se pudo leer el jugador seleccionado.", L"Renovar", MB_OK | MB_ICONWARNING);
         return;
     }
-    const NegotiationProfile profile = guiRenewalProfileForPlayer(*team, *player);
-    const NegotiationPromise promise = guiPromiseForTarget(*team, *player);
-    ServiceResult result = renewPlayerContractService(state.career, playerName, profile, promise);
-    prependNegotiationPlan(result, profile, promise, "renovacion contextual");
-    finalizeAction(state, result, "Renovacion");
+    if (player->lastRenewedSeason ==
+        state.career.currentSeason) {
+
+        MessageBoxW(
+            state.window,
+            L"Este jugador ya ha renovado su contrato "
+            L"esta temporada.\n\n"
+            L"Podras negociar nuevamente en la "
+            L"proxima temporada.",
+            L"Jugador ya renovado",
+            MB_OK | MB_ICONINFORMATION
+        );
+
+        return;
+    }
+
+    const NegotiationPromise promise =
+        guiPromiseForTarget(*team, *player);
+
+    const RenewalContractDialogResult dialog =
+        showRenewalContractDialog(
+            state,
+            *team,
+            *player,
+            promise
+        );
+
+    if (dialog.signedContract) {
+        finalizeAction(
+            state,
+            dialog.service,
+            "Renovacion"
+        );
+    }
 }
 
 void runSellAction(AppState& state) {
