@@ -11,35 +11,6 @@
 
 namespace gui_win32 {
 
-struct TransferPreviewItem {
-    std::string player;
-    std::string position;
-    int age = 0;
-    int skill = 0;
-    int potential = 0;
-    std::string skillLabel;
-    std::string potentialLabel;
-    long long expectedFee = 0;
-    long long expectedWage = 0;
-    long long expectedAgentFee = 0;
-    std::string expectedFeeLabel;
-    std::string expectedWageLabel;
-    std::string expectedAgentFeeLabel;
-    std::string club;
-    std::string scoutingLabel;
-    std::string marketLabel;
-    std::string expectedRole;
-    std::string scoutingNote;
-    std::string competitionLabel;
-    std::string actionLabel;
-    std::string packageLabel;
-    bool onShortlist = false;
-    bool urgentNeed = false;
-    int scoutingConfidence = 0;
-    int affordabilityScore = 0;
-    double totalScore = 0.0;
-};
-
 std::string pageTitleFor(GuiPage page);
 std::string breadcrumbFor(GuiPage page);
 bool isCongestedWeek(const Career& career);
@@ -78,7 +49,10 @@ ListPanelModel buildSquadUnitModel(const Team& team);
 ListPanelModel buildPlayerTableModel(AppState& state, bool youthOnly);
 ListPanelModel buildComparisonModel(const Career& career, const Player* selected);
 ListPanelModel buildTransferPipelineModel(const Career& career);
-std::vector<TransferPreviewItem> buildTransferTargets(const Career& career, const std::string& filter, const std::string& searchQuery = std::string());
+std::vector<TransferPreviewItem> buildTransferTargets(const Career& career,
+                                                      const ClubTransferStrategy& strategy,
+                                                      const std::string& filter,
+                                                      const std::string& searchQuery = std::string());
 
 GuiPageModel buildDashboardModel(AppState& state);
 GuiPageModel buildMainMenuModel(AppState& state);
@@ -90,6 +64,8 @@ GuiPageModel buildTacticsModel(AppState& state);
 GuiPageModel buildCalendarModel(AppState& state);
 GuiPageModel buildLeagueModel(AppState& state);
 GuiPageModel buildTransfersModel(AppState& state);
+void updateTransferPage(AppState& state, GuiPageModel& model);
+void updateTransferDetail(AppState& state, GuiPageModel& model);
 GuiPageModel buildFinancesModel(AppState& state);
 GuiPageModel buildBoardModel(AppState& state);
 GuiPageModel buildNewsModel(AppState& state);

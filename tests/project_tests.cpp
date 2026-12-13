@@ -41,6 +41,7 @@
 #include "finance/finance_system.h"
 #ifdef _WIN32
 #include "gui/gui_view_builders.h"
+#include "gui/gui_dialogs.h"
 #endif
 #include "io/footballito_save_container.h"
 #include "io/save_serialization.h"
@@ -58,6 +59,7 @@
 #include "transfers/negotiation_system.h"
 #include "transfers/transfer_market.h"
 #include "ui/economy_fairplay.h"
+#include "ui/global_search.h"
 #include "utils/utils.h"
 #include "validators/validators.h"
 #include "utils/localization.h"
@@ -2034,6 +2036,49 @@ void testCareerServiceWrapperProducesGameplayOutputs() {
 
     expect(!dismissalCareer.leagueMatchesPlayedThisWeek,
            "La nueva semana debe quedar lista para disputar partidos.");
+}
+
+void testTransferAppealRefreshesWithSquadAndWeek() {
+    Career career;
+    career.currentWeek = 1;
+    Team buyer = makeTeam("Comprador", "primera b", 67, 3, 3, "Balanced", "Equilibrado");
+    const Team seller = makeTeam("Vendedor", "primera division", 72, 3, 3, "Balanced", "Equilibrado");
+    for (auto& player : buyer.players) {
+        player.chemistry = 60;
+        player.happiness = 70;
+        player.wantsToLeave = false;
+        player.promisedRole.clear();
+        player.startsThisSeason = 0;
+    }
+    buyer.players[0].promisedRole = "Titular";
+    buyer.players[1].promisedRole = "Titular";
+
+    auto checkScan = [&](const string& climate, int risks) {
+        const auto strategy = ai_transfer_manager::buildClubTransferStrategy(career, buyer);
+        const auto snapshot = dressing_room_service::buildSnapshot(buyer, career.currentWeek);
+        expect(strategy.appeal.climate == climate && strategy.appeal.climate == snapshot.climate &&
+                   strategy.appeal.promiseRiskCount == risks && risks == snapshot.promiseRiskCount &&
+                   strategy.appeal.score == clubAppealScore(career, buyer),
+               "El mercado debe usar el vestuario y la reputacion vigentes en cada consulta.");
+        for (const auto& player : seller.players) {
+            for (auto promise : {NegotiationPromise::None, NegotiationPromise::Starter,
+                                 NegotiationPromise::Rotation, NegotiationPromise::Prospect}) {
+                string scanReason, directReason;
+                const bool scan = playerRejectsMove(strategy.appeal, buyer, seller, player, promise, scanReason);
+                const bool direct = playerRejectsMove(career, buyer, seller, player, promise, directReason);
+                expect(scan == direct && scanReason == directReason,
+                       "La evaluacion del mercado debe coincidir con la negociacion individual.");
+            }
+        }
+    };
+
+    checkScan("Estable", 0);
+    career.currentWeek = 12;
+    checkScan("Estable", 2);
+    for (size_t i = 0; i < 4; ++i) buyer.players[i].happiness = 30;
+    checkScan("Tenso", 2);
+    buyer.players.erase(buyer.players.begin());
+    checkScan("Inestable", 1);
 }
 
 void testTransferEvaluationPenalizesUnaffordableDeals() {
@@ -6970,6 +7015,63 @@ void testLegacyRenewalSeasonFieldCompatibility() {
     );
 }
 
+void testDailyAutosavePreservesPlayerAndMatchRecords() {
+    Career career;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+    career.allTeams.push_back(makeTeam("Visita", "primera division", 67, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Local");
+    expect(career.myTeam && career.myTeam->players.size() >= 2, "Se necesita un equipo con dos jugadores.");
+    career.currentDate = footballito_calendar::Date{2026, 1, 30};
+    career.currentDay = 5;
+    career.saveFile = processScopedTestPath("saves/test_daily_records.footballito");
+    ScopedFileRestore primary(career.saveFile);
+    ScopedFileRestore backup(career.saveFile + ".bak");
+
+    Player& loan = career.myTeam->players.front();
+    loan.name = "Jugador |;^~=\\ de prueba";
+    loan.onLoan = true;
+    loan.parentClub = "Visita";
+    loan.loanWeeksRemaining = 8;
+    loan.wageBeforeLoan = 4300000000LL;
+    loan.lastRenewedSeason = -1;
+    loan.traits = {"Lider", "Pase; corto | largo"};
+    const string nextPlayer = career.myTeam->players[1].name;
+    WorldMatchRecord report;
+    report.season = report.week = report.round = 1;
+    report.homeTeam = "Local";
+    report.awayTeam = "Visita";
+    report.divisionId = "primera division";
+    report.hasDetailedReport = report.hasAdvancedStatistics = true;
+    report.homeExpectedGoalsTenths = 17;
+    report.events = {"Pase; tiro | gol", "Linea 1\r\nLinea 2", ""};
+    report.reportLines = {"Texto con \\ y =, ^ y ~", string(1024, 'x')};
+    career.worldMatchHistory.push_back(report);
+
+    expect(saveCareerService(career).ok, "El guardado previo al avance debe completarse.");
+    expect(simulateCareerDayService(career).ok, "La carrera debe avanzar al sabado.");
+    expect(saveCareerService(career).ok, "El guardado posterior al avance debe completarse.");
+
+    for (bool previous : {false, true}) {
+        Career loaded;
+        loaded.saveFile = career.saveFile + (previous ? ".bak" : "");
+        expect(loaded.loadCareer() && loaded.myTeam && loaded.myTeam->players.size() >= 2,
+               "Tanto el guardado principal como el respaldo deben cargar la plantilla.");
+        expect(loaded.currentDate.day == (previous ? 30 : 31) && loaded.currentDay == (previous ? 5 : 6),
+               "El respaldo debe conservar el dia previo y la partida principal el dia siguiente.");
+        const Player& first = loaded.myTeam->players.front();
+        const Player& second = loaded.myTeam->players[1];
+        expect(first.name == loan.name && first.traits == loan.traits && first.lastRenewedSeason == -1 &&
+                   first.onLoan && first.wageBeforeLoan == loan.wageBeforeLoan &&
+                   second.name == nextPlayer && !second.onLoan && second.wageBeforeLoan == -1,
+               "Cada registro debe conservar sus caracteres especiales y sus propios datos de cesion.");
+        expect(loaded.worldMatchHistory.size() == 1 && loaded.worldMatchHistory[0].events == report.events &&
+                   loaded.worldMatchHistory[0].reportLines == report.reportLines &&
+                   loaded.worldMatchHistory[0].homeExpectedGoalsTenths == report.homeExpectedGoalsTenths,
+               "El informe del partido debe conservar textos, eventos vacios y estadisticas avanzadas.");
+    }
+}
+
 void testSaveSchemaAndIntegrityRejectCorruptPayload() {
     Career career;
     career.currentSeason = 2;
@@ -11552,6 +11654,13 @@ void testTransferServicesMoveBoughtAndLoanedPlayers() {
     expect(hasPlayer(career.myTeam, "Mercado Vendedor_P1"), "El jugador comprado debe entrar al plantel usuario.");
     expect(!hasPlayer(seller, "Mercado Vendedor_P1"), "El jugador comprado debe salir del club vendedor.");
 
+    const string loanee = "Mercado Vendedor_P2";
+    seller->players.front().wage = 42000;
+    seller->preferredXI = {loanee};
+    seller->captain = loanee;
+    career.scoutingShortlist = {seller->name + "|" + loanee};
+    const long long funds = seller->budget + career.myTeam->budget;
+    const long long payroll = finance_system::calculateWeeklyPayroll(*career.myTeam);
     ServiceResult loanInResult = loanInPlayerService(career, "Mercado Vendedor", "Mercado Vendedor_P2", 26);
     expect(loanInResult.ok, "El servicio debe permitir pedir un jugador cedido en ventana abierta.");
     expect(hasPlayer(career.myTeam, "Mercado Vendedor_P2"), "El jugador cedido debe entrar al plantel usuario.");
@@ -11561,10 +11670,125 @@ void testTransferServicesMoveBoughtAndLoanedPlayers() {
     expect(loanedIn != career.myTeam->players.end() && loanedIn->onLoan && loanedIn->parentClub == "Mercado Vendedor",
            "El prestamo entrante debe conservar club propietario y estado de cesion.");
 
+    expect(loanedIn->wageBeforeLoan == 42000 && loanedIn->wage != 42000 &&
+               finance_system::calculateWeeklyPayroll(*career.myTeam) > payroll &&
+               seller->budget + career.myTeam->budget == funds &&
+               seller->preferredXI.empty() && seller->captain.empty() && career.scoutingShortlist.empty(),
+           "La cesion debe mover el cargo, aplicar el sueldo parcial y limpiar el once y el seguimiento.");
+    expect(!sellPlayerService(career, loanee).ok, "Un jugador a prestamo no se puede vender.");
+
+    const long long beforeLoan = career.myTeam->budget;
+    receiver->budget = 1;
+    expect(!loanOutPlayerService(career, "Mercado Local_P3", receiver->name, 20).ok &&
+               career.myTeam->budget == beforeLoan && receiver->budget == 1 &&
+               hasPlayer(career.myTeam, "Mercado Local_P3") && !hasPlayer(receiver, "Mercado Local_P3"),
+           "Una cesion impagable debe dejar intactas ambas plantillas y presupuestos.");
+    receiver->budget = 800000;
     ServiceResult loanOutResult = loanOutPlayerService(career, "Mercado Local_P3", "Mercado Destino", 20);
     expect(loanOutResult.ok, "El servicio debe permitir ceder jugadores propios en ventana abierta.");
     expect(!hasPlayer(career.myTeam, "Mercado Local_P3"), "El jugador cedido debe salir temporalmente del plantel usuario.");
     expect(hasPlayer(receiver, "Mercado Local_P3"), "El jugador cedido debe llegar al club destino.");
+    expect(beforeLoan < career.myTeam->budget && beforeLoan + 800000 == career.myTeam->budget + receiver->budget,
+           "El ingreso del cedente debe coincidir con el pago del receptor.");
+
+    stringstream save;
+    Career restored;
+    expect(save_serialization::serializeCareer(save, career) &&
+               save_serialization::deserializeCareer(save, restored) && restored.myTeam,
+           "Debe poder recuperarse una carrera con cesiones activas.");
+    restored.myTeam->preferredBench = {loanee};
+    restored.myTeam->cornerTaker = loanee;
+    auto& temporary = restored.myTeam->players.back();
+    expect(temporary.name == loanee, "El ultimo fichaje debe ser el cedido.");
+    temporary.contractWeeks = 1;
+    CareerService(restored).processContractUpdates();
+    expect(hasPlayer(restored.myTeam, loanee) && restored.myTeam->players.back().contractWeeks == 1 &&
+               restored.myTeam->players.back().wageBeforeLoan == 42000,
+           "El receptor no puede renovar ni liberar al jugador que pertenece a otro club.");
+    for (int week = 0; week < 20; ++week) transfer_market::processLoanReturns(restored);
+    expect(hasPlayer(restored.myTeam, "Mercado Local_P3") && hasPlayer(restored.myTeam, loanee),
+           "Solo debe regresar el cedido cuyo prestamo ya termino.");
+    for (int week = 20; week < 26; ++week) transfer_market::processLoanReturns(restored);
+    const Team* parent = restored.findTeamByName("Mercado Vendedor");
+    expect(parent && !parent->players.empty() && parent->players.back().name == loanee &&
+               parent->players.back().wage == 42000 && parent->players.back().wageBeforeLoan == -1 &&
+               !parent->players.back().onLoan && !hasPlayer(restored.myTeam, loanee) &&
+               restored.myTeam->preferredBench.empty() && restored.myTeam->cornerTaker.empty(),
+           "El regreso debe restaurar el contrato original y limpiar las selecciones del receptor.");
+}
+
+void testTransferSaleAndPreContract() {
+    Career career;
+    career.currentSeason = 2;
+    career.currentWeek = 1;
+    career.managerReputation = 95;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 75, 3, 3, "Balanced", "Equilibrado", 9000000));
+    career.allTeams.push_back(makeTeam("Origen", "primera b", 62, 2, 2, "Balanced", "Equilibrado", 400000));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Local");
+    Team& buyer = *career.myTeam;
+    Team& seller = career.allTeams.back();
+    buyer.addPlayer(makePlayer("Suplente", "DEL", 64, 67, 25, 66, 70));
+    buyer.fanBase = 95;
+    buyer.sponsorWeekly = 160000;
+    ensureTeamIdentity(buyer);
+    ensureTeamIdentity(seller);
+    const Player sold = buyer.players.front();
+    buyer.preferredXI = {sold.name};
+    const long long budget = buyer.budget;
+    const long long wages = finance_system::calculateWeeklyPayroll(buyer);
+    const auto sale = sellPlayerService(career, buyer.players.front().name);
+    expect(sale.ok && joinLines(sale.messages).find(sold.name) != string::npos &&
+               buyer.budget == budget + max(10000LL, sold.value * 105 / 100) &&
+               finance_system::calculateWeeklyPayroll(buyer) < wages && buyer.preferredXI.empty(),
+           "La venta debe identificar al jugador correcto, abonar el precio y liberar su sueldo.");
+
+    Player& target = seller.players.front();
+    target.contractWeeks = 8;
+    target.wantsToLeave = true;
+    target.ambition = 30;
+    target.adaptation = 90;
+    const string name = target.name;
+    const long long before = buyer.budget;
+    const long long initialPayroll = finance_system::calculateWeeklyPayroll(buyer);
+    auto sign = [&] {
+        return signPreContractService(career, seller.name, name, NegotiationProfile::Safe, NegotiationPromise::Starter);
+    };
+    const auto result = sign();
+    expect(result.ok && career.pendingTransfers.size() == 1, "Debe firmarse el precontrato. " + joinLines(result.messages));
+    const PendingTransfer deal = career.pendingTransfers.front();
+    expect(deal.fee > 0 && buyer.budget == before - deal.fee &&
+               finance_system::calculateWeeklyPayroll(buyer) == initialPayroll && seller.players.front().name == name,
+           "Al firmar se paga el paquete de entrada y el sueldo sigue en origen.");
+    expect(!sign().ok && !buyTransferTargetService(career, seller.name, name, NegotiationProfile::Safe,
+                                                  NegotiationPromise::Starter).ok &&
+               !loanInPlayerService(career, seller.name, name, 26).ok &&
+               buyer.budget == before - deal.fee && career.pendingTransfers.size() == 1,
+           "Un precontrato firmado no puede cobrarse de nuevo ni perderse por un segundo traspaso.");
+    stringstream save;
+    Career restored;
+    expect(save_serialization::serializeCareer(save, career) &&
+               save_serialization::deserializeCareer(save, restored) && restored.myTeam,
+           "El precontrato debe sobrevivir al guardado.");
+    Team* origin = restored.findTeamByName(seller.name);
+    expect(origin && restored.pendingTransfers.size() == 1, "Debe conservarse el club de origen.");
+    origin->preferredXI = {name};
+    origin->budget = 0;
+    origin->players.front().contractWeeks = 1;
+    CareerService(restored).processContractUpdates();
+    expect(!origin->players.empty() && origin->players.front().name == name,
+           "El vencimiento del contrato anterior no debe borrar al jugador comprometido.");
+    restored.executePendingTransfers();
+    expect(restored.pendingTransfers.size() == 1, "El jugador debe esperar la siguiente temporada.");
+    ++restored.currentSeason;
+    restored.executePendingTransfers();
+    restored.executePendingTransfers();
+    expect(restored.pendingTransfers.empty() && origin->preferredXI.empty() &&
+               restored.myTeam->players.size() == buyer.players.size() + 1 &&
+               restored.myTeam->players.back().name == name && restored.myTeam->players.back().wage == deal.wage &&
+               restored.myTeam->budget == before - deal.fee &&
+               finance_system::calculateWeeklyPayroll(*restored.myTeam) > initialPayroll,
+           "El jugador debe incorporarse una vez con el salario pactado y sin otro cargo.");
 }
 
 void testMarketPulseReflectsClosedWindow() {
@@ -13492,6 +13716,62 @@ void testClubPrestigeUsesCanonicalTerceraDivisionIds() {
 }
 
 #ifdef _WIN32
+void testFootballitoWindowFrames() {
+    using namespace gui_win32;
+    struct WindowOwner {
+        HWND handle;
+        ~WindowOwner() { if (handle) DestroyWindow(handle); }
+    };
+    const auto createHost = [](DWORD flags) {
+        return CreateWindowExW(0, L"STATIC", L"", WS_POPUP | flags, 0, 0, 920, 560,
+                               nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    };
+    const auto headerHeight = [](HWND window) {
+        RECT r{};
+        POINT origin{};
+        GetWindowRect(window, &r);
+        ClientToScreen(window, &origin);
+        return origin.y - r.top;
+    };
+
+    WindowOwner host{createHost(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)};
+    expect(host.handle != nullptr, "Se necesita una ventana de prueba.");
+    dialogs::styleMain(host.handle);
+    const auto height = headerHeight(host.handle);
+    expect(height > 10 && !(GetWindowLongPtrW(host.handle, GWL_STYLE) & WS_CAPTION),
+           "El juego debe reservar su propia barra de titulo.");
+    const auto style = GetWindowLongPtrW(host.handle, GWL_STYLE);
+    const auto setStyle = [&](LONG_PTR value) {
+        SetWindowLongPtrW(host.handle, GWL_STYLE, value);
+        SetWindowPos(host.handle, nullptr, 0, 0, 0, 0,
+                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    };
+    setStyle(style & ~WS_OVERLAPPEDWINDOW);
+    expect(headerHeight(host.handle) == 0, "F11 debe liberar el espacio de la barra de titulo.");
+    setStyle(style);
+    expect(headerHeight(host.handle) == height, "La barra debe volver al salir de pantalla completa.");
+
+    for (auto panel : {dialogs::Panel::Archive, dialogs::Panel::World, dialogs::Panel::Report}) {
+        WindowOwner popup{createHost(0)};
+        expect(popup.handle != nullptr, "Se necesita un panel oculto.");
+        HWND button = CreateWindowExW(0, L"BUTTON", L"Cerrar", WS_CHILD | WS_VISIBLE,
+                                      20, 20, 200, 32, popup.handle, nullptr, GetModuleHandleW(nullptr), nullptr);
+        dialogs::styleWindow(popup.handle, panel);
+        expect(headerHeight(popup.handle) > 20 && GetWindowTextLengthW(popup.handle) > 0 &&
+                   !(GetWindowLongPtrW(popup.handle, GWL_STYLE) & WS_CAPTION),
+               "Los historiales e informes deben mostrar un titulo propio.");
+        expect(button && (GetWindowLongPtrW(button, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW &&
+                   (GetWindowLongPtrW(button, GWL_STYLE) & WS_TABSTOP),
+               "El boton debe usar el estilo del juego y aceptar el teclado.");
+        RECT r{};
+        GetWindowRect(popup.handle, &r);
+        const int y = r.top + headerHeight(popup.handle) / 2;
+        const int x = r.right - headerHeight(popup.handle) / 2;
+        expect(SendMessageW(popup.handle, WM_NCHITTEST, 0, MAKELPARAM(x, y)) == HTCLOSE,
+               "El aspa de cierre debe responder con la escala del monitor.");
+    }
+}
+
 void testScrollKeepsPartialPanelsVisible() {
     using namespace gui_win32;
     // La ventana queda oculta. Solo interesan las posiciones y regiones de Win32.
@@ -13534,6 +13814,126 @@ void testScrollKeepsPartialPanelsVisible() {
         expect(EqualRect(&bounds, &start) && GetWindowRgnBox(state.summaryEdit, &region) == ERROR,
                pageTitleFor(page) + " debe recuperar el informe completo al volver arriba.");
     }
+}
+
+void testCompactCareerAndPinnedHeaders() {
+    using namespace gui_win32;
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES};
+    expect(InitCommonControlsEx(&controls) != FALSE, "No se pudieron inicializar las tablas de Windows.");
+    struct WindowOwner {
+        HWND handle;
+        ~WindowOwner() { if (handle) DestroyWindow(handle); }
+    } host{CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VSCROLL, 0, 0, 1600, 900,
+                            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr)};
+    expect(host.handle != nullptr, "Se necesita una ventana para medir la cabecera.");
+
+    AppState state;
+    state.window = host.handle;
+    state.currentPage = GuiPage::League;
+    state.career.allTeams.push_back(makeTeam("Club Prueba", "primera division", 69, 3, 3, "Balanced", "Equilibrado", 850000));
+    state.career.myTeam = &state.career.allTeams.front();
+    state.tableList = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT,
+                                      0, 0, 300, 200, state.window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND title = ListView_GetHeader(state.tableList);
+    expect(title != nullptr, "La tabla de Liga necesita un encabezado nativo.");
+
+    state.settings.visualProfile = VisualProfile::Broadcast;
+    layoutWindow(state);
+    const int normalTop = state.layout.scrollViewport.top;
+    state.settings.visualProfile = VisualProfile::Compact;
+    layoutWindow(state);
+    expect(state.layout.scrollViewport.top < normalTop, "Compacto debe dejar mas espacio a la tabla.");
+    state.settings.visualProfile = VisualProfile::Broadcast;
+    MoveWindow(state.window, 0, 0, 1100, 640, FALSE);
+    layoutWindow(state);
+    const RECT viewport = state.layout.scrollViewport;
+    expect(viewport.top < normalTop, "Una ventana chica debe activar la cabecera reducida.");
+    state.pageScrollY = static_cast<int>(state.layout.primaryPanel.body.top - viewport.top) + 45;
+    layoutWindow(state, true);
+    expect(childRectOnParent(state.tableList, state.window).top < viewport.top &&
+               std::abs(childRectOnParent(title, state.window).top - viewport.top) <= 1,
+           "Los titulos deben quedar en el borde visible al desplazar Liga.");
+    state.pageScrollY = 0;
+    layoutWindow(state, true);
+    expect(childRectOnParent(title, state.tableList).top == 0,
+           "Al volver arriba, el encabezado debe regresar a la tabla.");
+}
+
+void testNewCareerFormUsesOfficialCatalog() {
+    using namespace gui_win32;
+    struct WindowOwner {
+        HWND handle;
+        ~WindowOwner() { if (handle) DestroyWindow(handle); }
+    } host{CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 1366, 768,
+                           nullptr, nullptr, GetModuleHandleW(nullptr), nullptr)};
+    expect(host.handle != nullptr, "Se necesita una ventana para medir el formulario.");
+    AppState state;
+    state.window = host.handle;
+    state.dpi = 120;
+    const auto control = [&](LPCWSTR type) {
+        return CreateWindowExW(0, type, L"", WS_CHILD, 0, 0, 100, 28,
+                               state.window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    };
+    state.managerEdit = control(L"EDIT");
+    state.newCareerButton = control(L"BUTTON");
+    expect(state.managerEdit && state.newCareerButton, "No se pudieron crear los campos de prueba.");
+    SetWindowTextW(state.managerEdit, L"Nombre anterior");
+    state.currentPage = GuiPage::MainMenu;
+    state.career.allTeams.push_back(makeTeam("Club activo", "primera division", 69, 3, 3, "Balanced", "Equilibrado", 850000));
+    state.career.myTeam = &state.career.allTeams.front();
+    state.career.managerName = "Manager activo";
+    state.newCareerCatalog.divisions.push_back({"primera b", "", "Primera B"});
+    state.newCareerCatalog.allTeams.push_back(makeTeam("Club nuevo", "primera b", 66, 2, 3, "Balanced", "Equilibrado", 490000));
+    state.gameSetup.manager = "Nombre anterior";
+    state.gameSetup.club = "Club activo";
+    state.gameSetup.division = "primera division";
+    state.gameSetup.ready = true;
+    setCurrentPage(state, GuiPage::NewCareer);
+    expect(!state.gameSetup.ready && state.gameSetup.currentStep == 1 &&
+               state.gameSetup.manager.empty() && state.gameSetup.division.empty() && state.gameSetup.club.empty(),
+           "Al abrir Nueva carrera debe aparecer un formulario limpio.");
+    const RECT start = childRectOnParent(state.newCareerButton, state.window);
+    expect(start.top >= state.layout.summaryPanel.outer.bottom && start.bottom <= 768 &&
+               start.bottom > start.top && GetWindowTextLengthW(state.managerEdit) == 0,
+           "Los botones deben caber bajo la vista previa a 1366x768 y escala de 125 por ciento.");
+    set_division(state, "primera b");
+    expect(state.gameSetup.currentStep == 2, "La division debe habilitar la seleccion de club.");
+    set_club(state, "Club nuevo");
+    expect(!state.gameSetup.ready && state.currentModel.summary.content.find("Club nuevo") != string::npos,
+           "La vista previa debe usar el club del catalogo oficial, incluso si hay otra carrera.");
+    set_manager(state, "Nuevo manager");
+    expect(state.gameSetup.ready && state.currentModel.summary.content.find("Nuevo manager") != string::npos,
+           "La vista previa debe responder al cambio de manager.");
+    set_manager(state, "   ");
+    expect(!state.gameSetup.ready, "Borrar el nombre debe volver a bloquear el inicio.");
+    expect(state.career.managerName == "Manager activo" && state.career.myTeam->name == "Club activo",
+           "Preparar otra carrera no debe cambiar la que esta activa.");
+}
+
+void testCareerTabMemory() {
+    using namespace gui_win32;
+    AppState state;
+    state.career.allTeams.push_back(makeTeam("Club Prueba", "primera division", 69, 3, 3, "Balanced", "Equilibrado", 850000));
+    state.career.allTeams.push_back(makeTeam("Club Rival", "primera division", 67, 2, 2, "Defensive", "Bloque bajo", 620000));
+    state.career.setActiveDivision("primera division");
+    state.career.myTeam = state.career.findTeamByName("Club Prueba");
+    state.currentPage = GuiPage::Finances;
+    state.currentFilter = "Salarios";
+    state.pageScrollY = 42;
+    setCurrentPage(state, GuiPage::League);
+    expect(state.currentFilter == "Grupo actual" && state.pageScrollY == 0,
+           "Una seccion nueva debe abrirse con su propio filtro y desde arriba.");
+    state.currentFilter = "Tabla general";
+    state.pageScrollY = 90;
+    setCurrentPage(state, GuiPage::Finances);
+    expect(state.currentFilter == "Salarios" && state.pageScrollY == 42,
+           "Al volver a Finanzas deben recuperarse tanto el filtro como el desplazamiento.");
+    setCurrentPage(state, GuiPage::League, "Grupo actual");
+    expect(state.currentFilter == "Grupo actual" && state.pageScrollY == 0,
+           "Un acceso directo debe respetar el destino solicitado.");
+    resetCareerNavigation(state);
+    expect(state.pagePositions.empty() && state.pageScrollY == 0 && state.currentFilter == "Todo",
+           "Las posiciones no deben pasar a otra carrera.");
 }
 
 void testClubPageNavigationAndStyle() {
@@ -14160,6 +14560,127 @@ void testTransferFeedStaysMarketFocusedAcrossFilters() {
            "El feed de Transfers no debe abrirse a noticias generales por cambiar el filtro de jugadores.");
 }
 
+void testTransferPlayerButtons() {
+    using namespace gui_win32;
+    AppState state;
+    state.currentPage = GuiPage::Transfers;
+    state.currentFilter = "Todos";
+    for (int i = 0; i < 3; ++i) {
+        state.career.allTeams.push_back(makeTeam("Equipo " + to_string(i), "primera division",
+                                                72 - i, 3, 3, "Balanced", "Equilibrado"));
+    }
+    state.career.setActiveDivision("primera division");
+    state.career.myTeam = state.career.findTeamByName("Equipo 0");
+    state.currentModel = buildTransfersModel(state);
+    const auto& model = state.currentModel;
+    const auto targets = model.transferResults;
+    expect(targets && targets->size() == 36, "Se necesitan dos paginas de jugadores para probar el recorrido.");
+
+    auto check = [&](int index) {
+        const auto& target = targets->at(index);
+        const auto& row = model.primary.rows.at(index % GuiPageModel::transferPageSize);
+        expect(model.transferResults == targets && model.selectedTransferIndex == index &&
+                   state.activeTransferPage() == index / GuiPageModel::transferPageSize &&
+                   row.at(0) == target.player && row.at(10) == target.club &&
+                   state.selectedTransferPlayer == target.player && state.selectedTransferClub == target.club &&
+                   model.detail.content.find(target.player) != string::npos,
+               "La ficha, el club y la fila deben seguir al jugador al cruzar de pagina en ambas direcciones.");
+    };
+    stepTransferPlayer(state, -1);
+    check(0);
+    const int last = static_cast<int>(targets->size()) - 1;
+    for (int i = 1; i <= last; ++i) {
+        stepTransferPlayer(state, 1);
+        check(i);
+    }
+    stepTransferPlayer(state, 1);
+    check(last);
+    for (int i = last - 1; i >= 0; --i) {
+        stepTransferPlayer(state, -1);
+        check(i);
+    }
+    state.actionInProgress = true;
+    stepTransferPlayer(state, 1);
+    check(0);
+    state.actionInProgress = false;
+    state.currentFilter = "ARQ";
+    state.currentModel = buildTransfersModel(state);
+    expect(model.transferPageCount() == 1 && model.transferTargets.size() > 1,
+           "Una lista filtrada de una sola pagina tambien debe permitir avanzar por jugador.");
+    stepTransferPlayer(state, 1);
+    expect(model.selectedTransferIndex == 1 && state.selectedTransferPlayer == model.transferTargets[1].player,
+           "Siguiente debe respetar el filtro de posicion.");
+}
+
+void testTransferPagination() {
+    using namespace gui_win32;
+    AppState state;
+    state.currentPage = GuiPage::Transfers;
+    state.currentFilter = "Todos";
+    for (int i = 0; i < 4; ++i) {
+        state.career.allTeams.push_back(makeTeam("Mercado " + to_string(i), "primera division",
+                                                70 - i, 3, 3, "Balanced", "Equilibrado", 1500000));
+    }
+    state.career.setActiveDivision("primera division");
+    state.career.myTeam = state.career.findTeamByName("Mercado 0");
+    expect(state.career.myTeam != nullptr, "Se necesita un club comprador.");
+    state.currentModel = buildTransfersModel(state);
+    auto& model = state.currentModel;
+    const auto ranked = model.transferResults;
+    expect(ranked && ranked->size() == 54 && model.transferPageCount() == 3,
+           "Deben incluirse los 54 jugadores rivales, sin contar el propio club.");
+    size_t seen = 0;
+    for (int page = 0; page < 3; ++page) {
+        changeTransferPage(state, page);
+        const size_t expected = page == 2 ? 14 : 20;
+        expect(model.transferResults == ranked && model.primary.rows.size() == expected &&
+                   model.transferTargets.size() == expected,
+               "Al paginar se debe mantener el orden y reutilizar la misma lista.");
+        for (const auto& row : model.primary.rows) {
+            const auto& player = ranked->at(seen++);
+            expect(row.at(0) == player.player && row.at(10) == player.club,
+                   "La paginacion debe recorrer todos los objetivos en orden.");
+        }
+        expect(state.selectedTransferPlayer == model.primary.rows.front().at(0) &&
+                   state.selectedTransferClub == model.primary.rows.front().at(10) &&
+                   model.detail.content.find(state.selectedTransferPlayer) != string::npos,
+               "La ficha de cada pagina debe coincidir con la primera fila seleccionada.");
+    }
+    changeTransferPage(state, 3);
+    expect(seen == ranked->size() && state.transferPage == 2, "No se debe avanzar mas alla de la ultima pagina.");
+
+    global_search::PlayerSearchEngine::initialize(&state.career);
+    state.globalSearchActive = true;
+    state.globalSearchQuery = "Mercado";
+    model = buildTransfersModel(state);
+    global_search::PlayerSearchEngine::initialize(nullptr);
+    expect(model.transferPageCount() == 3 && state.activeTransferPage() == 0,
+           "La busqueda no debe limitarse a las primeras 20 coincidencias sin filtrar.");
+    changeTransferPage(state, 1);
+    state.globalSearchActive = false;
+    model = buildTransfersModel(state);
+    expect(state.transferPage == 2 && model.transferTargets.size() == 14,
+           "Al salir de la busqueda se debe recuperar la pagina del filtro.");
+
+    int available = 0;
+    for (Team& seller : state.career.allTeams) {
+        if (&seller == state.career.myTeam) continue;
+        for (auto& player : seller.players) player.onLoan = ++available > 40;
+    }
+    model = buildTransfersModel(state);
+    expect(state.transferPage == 1 && model.transferPageCount() == 2 && model.primary.rows.size() == 20,
+           "Al quedar 40 jugadores se debe ajustar la pagina sin crear una tercera vacia.");
+    for (auto& team : state.career.allTeams) {
+        if (&team != state.career.myTeam) for (auto& player : team.players) player.onLoan = true;
+    }
+    model = buildTransfersModel(state);
+    expect(state.transferPage == 0 && model.transferPageCount() == 0 && model.transferTargets.empty() &&
+               state.selectedTransferPlayer.empty() && state.selectedTransferClub.empty(),
+           "El mercado vacio debe dejar de ofrecer el objetivo anterior.");
+    resetCareerNavigation(state);
+    expect(state.transferPage == 0 && state.transferSearchPage == 0, "Cada carrera empieza en la primera pagina.");
+}
+
 void testTransferTargetsUseSelectablePrimaryList() {
     gui_win32::AppState state;
     state.currentPage = gui_win32::GuiPage::Transfers;
@@ -14195,6 +14716,28 @@ void testTransferTargetsUseSelectablePrimaryList() {
                model.detail.content.find("PERFIL Segura") != string::npos &&
                model.detail.content.find("PERFIL Agresiva") != string::npos,
            "El detalle de mercado debe mostrar una mesa de negociacion con perfiles de oferta.");
+
+    auto cached = model;
+    expect(cached.transferTargets.size() > 1, "Se necesitan dos fichas de mercado.");
+    state.selectedTransferPlayer = cached.primary.rows[1][0];
+    state.selectedTransferClub = cached.primary.rows[1][10];
+    gui_win32::updateTransferDetail(state, cached);
+    expect(cached.primary.rows == model.primary.rows &&
+               cached.detail.content.find(state.selectedTransferPlayer) != string::npos &&
+               cached.detail.content != model.detail.content,
+           "Cambiar de fila debe actualizar solo la ficha sin alterar el orden del mercado.");
+    state.currentFilter = model.primary.rows[1][1] == "ARQ" ? "DEF" : "ARQ";
+    const auto filtered = gui_win32::buildTransfersModel(state);
+    expect(filtered.primary.rows.front()[1] == state.currentFilter &&
+               state.selectedTransferPlayer == filtered.primary.rows.front()[0] &&
+               state.selectedTransferClub == filtered.primary.rows.front()[10] &&
+               filtered.detail.content.find(state.selectedTransferPlayer) != string::npos,
+           "Al filtrar, la ficha debe seguir a la primera fila visible si desaparece el objetivo anterior.");
+    for (auto& player : state.career.allTeams.back().players) player.onLoan = true;
+    const auto empty = gui_win32::buildTransfersModel(state);
+    expect(state.selectedTransferPlayer.empty() && state.selectedTransferClub.empty() &&
+               empty.primary.rows.front()[0] == "Sin objetivos" && empty.detail.content.find("Sin objetivos") != string::npos,
+           "Una lista vacia no debe conservar el objetivo anterior.");
 }
 
 #ifdef _WIN32
@@ -14992,12 +15535,24 @@ void testGuiPlayerContextMenuIsIntegrated() {
                runtimeSource.find("runShortlistAction(state)") != string::npos,
            "El menu contextual debe reutilizar las acciones reales ya existentes.");
 
-    const size_t shortlistStart = actionsSource.find("void runShortlistAction");
-    const size_t shortlistEnd = actionsSource.find("void runFollowShortlistAction", shortlistStart);
-    expect(shortlistStart != string::npos && shortlistEnd != string::npos &&
-               actionsSource.substr(shortlistStart, shortlistEnd - shortlistStart)
-                   .find("selectedListViewRow(state.tableList)") != string::npos,
-           "Shortlist debe operar sobre la lista real de jugadores del mercado.");
+    const size_t targetStart = actionsSource.find("bool selectedTransferTarget(");
+    const size_t targetEnd = actionsSource.find("bool selectedManagedPlayerName(", targetStart);
+    expect(targetStart != string::npos && targetEnd != string::npos,
+           "Las acciones de mercado deben compartir la validacion del objetivo.");
+    const string selection = actionsSource.substr(targetStart, targetEnd - targetStart);
+    expect(selection.find("selectedListViewRow(state.tableList)") != string::npos &&
+               selection.find("listViewText(state.tableList, row, 0)") != string::npos &&
+               selection.find("listViewText(state.tableList, row, 10)") != string::npos &&
+               selection.find("playerName == state.selectedTransferPlayer") != string::npos &&
+               selection.find("sellerTeamName == state.selectedTransferClub") != string::npos,
+           "El objetivo debe coincidir con el jugador y el club de la fila visible.");
+    for (const string action : {"runShortlistAction", "runBuyAction", "runLoanAction", "runPreContractAction"}) {
+        const size_t start = actionsSource.find("void " + action + "(");
+        const size_t end = actionsSource.find("\n}", start);
+        expect(start != string::npos && end != string::npos &&
+                   actionsSource.substr(start, end - start).find("selectedTransferTarget(state,") != string::npos,
+               action + " debe validar la seleccion real del mercado.");
+    }
 }
 void testProjectPathsResolveFromNestedWorkingDirectory() {
     const string probeRoot = processScopedTestPath("saves/runtime_cwd_probe");
@@ -16835,6 +17390,7 @@ int main() {
         {"new_career_exact_club", testStartCareerUsesExactRequestedClubAndRebuildsLinks},
         {"game_settings_cycle", testGameSettingsCycleAndDifficultyImpact},
         {"game_settings_persistence", testGameSettingsPersistenceAndFrontendScope},
+        {"transfer_appeal_refresh", testTransferAppealRefreshesWithSquadAndWeek},
         {"transfer_affordability", testTransferEvaluationPenalizesUnaffordableDeals},
         {"transfer_shortlist", testTransferShortlistRewardsScoutedNeed},
         {"squad_sale_candidates", testSquadPlannerFlagsUnusedSeniorSaleCandidates},
@@ -16885,6 +17441,7 @@ int main() {
         {"scouting_briefing_uncertainty", testScoutingBriefingMasksUncertainAttributes},
         {"transfer_window_rules", testTransferWindowBlocksImmediateDeals},
         {"transfer_buy_and_loans", testTransferServicesMoveBoughtAndLoanedPlayers},
+        {"transfer_sale_precontract", testTransferSaleAndPreContract},
         {"weekly_transfer_notification", testWeeklyTransferRecordsNotification},
         {"incoming_offer_accept_funded", testIncomingOfferAcceptFunded1454H93},
         {"incoming_offer_reject_unfunded", testIncomingOfferRejectUnfunded1454H93},
@@ -16977,6 +17534,7 @@ int main() {
         {"simulate_match_state", testSimulateMatchAppliesPostProcessState},
         {"world_legacy_report_stats", testWorldLegacyReportStatistics1454N8},
         {"save_load_roundtrip", testSaveLoadRoundTripPreservesCareerState},
+        {"daily_autosave_records", testDailyAutosavePreservesPlayerAndMatchRecords},
         {"save_schema_integrity", testSaveSchemaAndIntegrityRejectCorruptPayload},
         {"save_v1_container_corruption", testFootballitoV1ContainerRejectsCorruption1454Q14H102},
         {"save_v1_disk_corruption", testFootballitoV1DiskLoadRejectsCorruption1454Q14H102},
@@ -16989,7 +17547,11 @@ int main() {
         {"loader_fallback", testLoadTeamFromDirectoryFallsBackAndResolvesRawPositions},
         {"fair_play_revenue_salary_cap", testFairPlaySalaryCapFollowsRevenueLimit},
 #ifdef _WIN32
+        {"footballito_window_frames", testFootballitoWindowFrames},
         {"scroll_partial_panels", testScrollKeepsPartialPanelsVisible},
+        {"compact_career_headers", testCompactCareerAndPinnedHeaders},
+        {"new_career_form_catalog", testNewCareerFormUsesOfficialCatalog},
+        {"career_tab_memory", testCareerTabMemory},
         {"club_page_navigation_style", testClubPageNavigationAndStyle},
         {"management_view_filters", testManagementViewFiltersChangeVisibleContent},
         {"calendar_match_preview", testCalendarModelShowsMatchPreparationPreview},
@@ -16998,6 +17560,8 @@ int main() {
         {"finance_fair_play", testFinancesModelShowsFairPlayPressure},
         {"player_profile_staff_report", testPlayerProfileShowsFmStyleStaffReport},
         {"transfer_feed_focus", testTransferFeedStaysMarketFocusedAcrossFilters},
+        {"transfer_player_buttons", testTransferPlayerButtons},
+        {"transfer_pagination", testTransferPagination},
         {"transfer_selection_source", testTransferTargetsUseSelectablePrimaryList},
         {"gui_career_switch_session", testGuiSwitchCareersUpdatesDashboardAndSquad1454P1B},
         {"dashboard_metrics_kpis", testDashboardMetricsExposeSquadKpis},

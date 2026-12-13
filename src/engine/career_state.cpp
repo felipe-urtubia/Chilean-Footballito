@@ -1,4 +1,5 @@
 #include "career/board_objective.h"
+#include "career/team_management.h"
 #include "engine/models.h"
 
 #include "competition/competition.h"
@@ -569,6 +570,7 @@ void Career::executePendingTransfers() {
                 else if (move.promisedRole == "Rotacion") player.desiredStarts = max(player.desiredStarts, 2);
                 else if (move.promisedRole == "Proyecto") player.desiredStarts = max(player.desiredStarts, 2);
             }
+            team_mgmt::detachPlayerFromSelections(*from, player.name);
             from->players.erase(from->players.begin() + playerIdx);
             to->addPlayer(player);
             addNews(player.name + " se incorpora a " + to->name + " por precontrato.");

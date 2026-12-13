@@ -28,8 +28,7 @@ int assignmentKnowledgeBoost(const Career& career, const Team& seller, const Pla
     return clampInt(boost, 0, 22);
 }
 
-int projectStyleFit(const Team& buyer, const Player& player) {
-    const TeamPersonalityProfile profile = buildTeamPersonalityProfile(buyer);
+int projectStyleFit(const TeamPersonalityProfile& profile, int averageStarterSkill, const Player& player) {
     const string normalizedPos = normalizePosition(player.position);
     int fit = 0;
     if (profile.pressBias >= 72 && playerHasTrait(player, "Presiona")) fit += 8;
@@ -38,7 +37,7 @@ int projectStyleFit(const Team& buyer, const Player& player) {
     if (profile.blockBias >= 72 && normalizedPos == "DEF") fit += 6;
     if (profile.controlBias >= 72 && normalizedPos == "MED") fit += 5;
     if (profile.youthTrust >= 70 && player.age <= 21) fit += 8;
-    if (profile.starterBias >= 70 && player.skill >= buyer.getAverageSkill()) fit += 6;
+    if (profile.starterBias >= 70 && player.skill >= averageStarterSkill) fit += 6;
     if (profile.saleBias >= 70 && player.age >= 27) fit -= 4;
     return fit;
 }
@@ -50,7 +49,9 @@ namespace ai_transfer_manager {
 ClubTransferStrategy buildClubTransferStrategy(const Career& career, const Team& team) {
     ClubTransferStrategy strategy;
     const SquadNeedReport squad = ai_squad_planner::analyzeSquad(team);
-    const TeamPersonalityProfile profile = buildTeamPersonalityProfile(team);
+    strategy.appeal = buildClubAppealFactors(career, team);
+    strategy.profile = buildTeamPersonalityProfile(team);
+    const TeamPersonalityProfile& profile = strategy.profile;
     strategy.weakestPosition = squad.weakestPosition;
     strategy.surplusPosition = squad.surplusPosition;
     strategy.needsLiquidity = team.budget < 120000 || team.debt > team.sponsorWeekly * 18;
@@ -123,9 +124,9 @@ TransferTarget evaluateTarget(const Career& career,
     target.fitScore = player.skill * 3 + player.potential * 2 - player.age * 2 + target.squadNeedScore;
     target.fitScore += player.adaptation / 5 + player.discipline / 8;
     target.fitScore -= player.injuryProneness / 8;
-    const TeamPersonalityProfile profile = buildTeamPersonalityProfile(buyer);
+    const TeamPersonalityProfile& profile = strategy.profile;
     const int assignmentBoost = assignmentKnowledgeBoost(career, seller, player);
-    const int styleFit = projectStyleFit(buyer, player);
+    const int styleFit = projectStyleFit(profile, strategy.averageStarterSkill, player);
     if (strategy.youthFocus) target.fitScore += max(0, 24 - player.age) * 3 + max(0, player.potential - player.skill) * 2;
     if (buyer.youthIdentity.find("Cantera") != string::npos && player.age <= 21) {
         target.fitScore += 8;
@@ -239,7 +240,7 @@ TransferTarget evaluateTarget(const Career& career,
     if (buyer.headCoachStyle == "Presion" && playerHasTrait(player, "Presiona")) target.fitScore += 6;
 
     string reason;
-    if (playerRejectsMove(career, buyer, seller, player, NegotiationPromise::Rotation, reason)) {
+    if (playerRejectsMove(strategy.appeal, buyer, seller, player, NegotiationPromise::Rotation, reason)) {
         target.affordabilityScore -= 18;
     }
 

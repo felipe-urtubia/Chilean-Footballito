@@ -468,9 +468,9 @@ inline void drawLivePitch(HDC dc, const RECT& frame, const ViewData& data, int d
     if (playSequence.active) {
         const wchar_t* phaseText = footballito_match_sequence_1454q14d::phaseLabel(
             data.eventType, playSequence.phase);
-        label(dc, RECT{pitch.left + px(10,dpi), pitch.top + px(33,dpi),
-                       pitch.right - px(10,dpi), pitch.top + px(55,dpi)},
-              phaseText, nullptr, RGB(220,245,232), DT_CENTER);
+        label(dc, RECT{frame.left + pw / 2 - px(45,dpi), frame.top + px(1,dpi),
+                       frame.left + pw / 2 + px(55,dpi), frame.top + px(21,dpi)},
+              phaseText, noteFont, RGB(220,245,232), DT_CENTER);
     }
     // FOOTBALLITO_POSSESSION_1454Q14E: pista visual, NO posesion certificada.
     // La incidencia real solo informa equipo y zona, no al pasador/receptor.
@@ -515,9 +515,9 @@ inline void drawLivePitch(HDC dc, const RECT& frame, const ViewData& data, int d
                 shirts[static_cast<std::size_t>(nearestSlot)] > 0
                 ? shirts[static_cast<std::size_t>(nearestSlot)] : nearestSlot+1;
             const std::wstring hint = L"BALON CERCA DE #" + std::to_wstring(number);
-            label(dc, RECT{cx-px(72,dpi),cy-r-px(27,dpi),
-                           cx+px(72,dpi),cy-r-px(9,dpi)},
-                  hint, nullptr, RGB(255,242,188), DT_CENTER);
+            label(dc, RECT{frame.left + pw / 2 + px(56,dpi), frame.top + px(1,dpi),
+                           frame.right - px(8,dpi), frame.top + px(21,dpi)},
+                  hint, noteFont, RGB(255,242,188), DT_RIGHT);
         }
     }
     const int bx = pitch.left + static_cast<int>(pw*ballX);
@@ -537,7 +537,7 @@ inline void drawLivePitch(HDC dc, const RECT& frame, const ViewData& data, int d
     switch (data.eventType) {
         case 1: eventName=L"REMATE"; break;
         case 2: eventName=L"OCASION CLARA"; break;
-        case 3: eventName=L"GOL"; break;
+        case 3: eventName=data.eventElapsedFrames < 36 ? L"ATAQUE" : L"GOL"; break;
         case 4: eventName=L"REMATE DESVIADO"; break;
         case 5: eventName=L"ATAJADA"; break;
         case 6: eventName=L"FALTA"; break;

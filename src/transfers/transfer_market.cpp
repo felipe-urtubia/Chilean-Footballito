@@ -94,6 +94,20 @@ void adjustCpuSquadTactics(Team& team, const SquadNeedReport& squad, const ClubT
 
 namespace transfer_market {
 
+long long directSaleFee(const Player& player) {
+    return max(10000LL, player.value * 105 / 100);
+}
+
+long long outgoingLoanFee(const Player& player) {
+    return max(10000LL, player.value / 12);
+}
+
+bool hasPendingPreContract(const Career& career, const string& club, const string& player) {
+    return any_of(career.pendingTransfers.begin(), career.pendingTransfers.end(), [&](const auto& move) {
+        return move.preContract && move.fromTeam == club && move.playerName == player;
+    });
+}
+
 bool isTransferWindowOpen(const Career& career) {
     if (career.currentWeek < 1) return true;
     const int seasonWeeks = static_cast<int>(career.schedule.size());
@@ -174,7 +188,7 @@ vector<TransferTarget> buildTransferShortlist(const Career& career, const Team& 
     for (const auto& club : career.allTeams) {
         if (&club == &team || club.players.size() <= 18) continue;
         for (const auto& player : club.players) {
-            if (player.onLoan) continue;
+            if (player.onLoan || hasPendingPreContract(career, club.name, player.name)) continue;
             const string normalizedPos = normalizePosition(player.position);
             if (!strategy.priorityPositions.empty() &&
                 find(strategy.priorityPositions.begin(), strategy.priorityPositions.end(), normalizedPos) == strategy.priorityPositions.end()) {
@@ -216,7 +230,11 @@ void processCpuTransfers(Career& career) {
         if (team->players.size() > 18 &&
             ((maxSquad > 0 && static_cast<int>(team->players.size()) > maxSquad) ||
              strategy.needsLiquidity || strategy.salePressure >= 2)) {
+            auto canSell = [&](const Player& player) {
+                return !player.onLoan && !hasPendingPreContract(career, team->name, player.name);
+            };
             int sellIdx = findSaleCandidateIndex(*team, strategy.saleCandidates);
+            if (sellIdx >= 0 && !canSell(team->players[static_cast<size_t>(sellIdx)])) sellIdx = -1;
             int sellScore = -100000;
             if (sellIdx >= 0) {
                 const Player& current = team->players[static_cast<size_t>(sellIdx)];
@@ -228,6 +246,7 @@ void processCpuTransfers(Career& career) {
             }
             for (size_t i = 0; i < team->players.size(); ++i) {
                 const Player& current = team->players[i];
+                if (!canSell(current)) continue;
                 const bool wrongProfile = normalizePosition(current.position) == squad.surplusPosition || current.wantsToLeave;
                 const bool expendableByUsage = current.age >= 24 && current.startsThisSeason == 0 &&
                                                current.matchesPlayed <= 1 && current.potential <= current.skill + 2;
@@ -273,6 +292,7 @@ void processCpuTransfers(Career& career) {
                 newPlayer.onLoan = true;
                 newPlayer.parentClub = seller->name;
                 newPlayer.loanWeeksRemaining = randInt(26, 52);
+                newPlayer.wageBeforeLoan = newPlayer.wage;
                 newPlayer.wage = max(newPlayer.wage / 2, top.expectedWage * 55 / 100);
             } else {
                 const NegotiationProfile profile = strategy.promotionPush ? NegotiationProfile::Safe
@@ -368,6 +388,8 @@ void processLoanReturns(Career& career) {
                 ++i;
                 continue;
             }
+            if (player.wageBeforeLoan >= 0) player.wage = player.wageBeforeLoan;
+            player.wageBeforeLoan = -1;
             Team* parent = career.findTeamByName(player.parentClub);
             if (!parent || parent == &team) {
                 player.onLoan = false;
@@ -381,6 +403,7 @@ void processLoanReturns(Career& career) {
             returning.loanWeeksRemaining = 0;
             parent->addPlayer(returning);
             career.addNews(returning.name + " regresa desde prestamo a " + parent->name + ".");
+            team_mgmt::detachPlayerFromSelections(team, returning.name);
             team.players.erase(team.players.begin() + static_cast<long long>(i));
         }
     }

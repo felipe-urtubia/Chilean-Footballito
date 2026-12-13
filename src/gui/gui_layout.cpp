@@ -2,7 +2,6 @@
 #include "footballito_match_playback_1454q14a.h" // FOOTBALLITO_PLAYBACK_ARCH_1454Q14A
 #include "footballito_match_playback_1454q14d4.h" // FOOTBALLITO_PLAYBACK_1454Q14D4
 #include "footballito_match_presentation_1454q14e.h" // FOOTBALLITO_PRESENTATION_1454Q14E
-#include "footballito_pitch_1454q3.h"
 #include "career/league_fixture_dates.h"
 #include "career/board_objective.h"
 #include "gui/gui_internal.h"
@@ -24,6 +23,11 @@
 #endif
 
 namespace gui_win32 {
+
+struct MatchVisualPlayback {
+    footballito_match_playback_1454q14d4::Controller scenes;
+    footballito_match_presentation_1454q14e::Cache presentation;
+};
 
 bool drawDashboardClubCrest(
     HDC hdc,
@@ -75,7 +79,7 @@ constexpr int kMetricCount = 5;
 constexpr int kDashboardSpotlightWideReserve = 96;
 constexpr int kDashboardSpotlightCompactReserve = 150;
 constexpr int kInsightStripWideReserve = 88;
-constexpr int kInsightStripCompactReserve = 134;
+constexpr int kInsightStripCompactReserve = 82;
 constexpr int kPageHeaderHeight = 94;
 constexpr int kBreadcrumbHeight = 20;
 constexpr int kPageTitleHeight = 32;
@@ -88,11 +92,13 @@ constexpr int kContextCardHeight = 154;
 constexpr int kComboPopupHeight = 260;
 
 struct HeaderLayoutProfile {
+    bool compact = false;
     int sideWidth = kSideRailWideWidth;
     int topBarHeight = 138;
     int controlsBottom = 48;
     int buttonsTop = 16;
     int buttonsBottom = 50;
+    int buttonColumns = 7;
     int metricTop = 66;
     int metricColumns = kMetricCount;
     int metricRows = 1;
@@ -251,12 +257,28 @@ private:
     int savedDc_ = 0;
 };
 
+bool compactCareerView(const AppState& state, const RECT& client) {
+    return state.settings.visualProfile == VisualProfile::Compact ||
+           client.bottom < scaleByDpi(state, 740) || client.right < scaleByDpi(state, 1180);
+}
+
 HeaderLayoutProfile buildHeaderLayout(const AppState& state, const RECT& client) {
     HeaderLayoutProfile layout;
     const int width = client.right - client.left;
     layout.sideWidth = width < 1240 ? kSideRailCompactWidth : kSideRailWideWidth;
     // El escudo ocupa el extremo derecho de la primera fila.
     const bool clubStyle = usesClubPageStyle(state.currentPage);
+    layout.compact = clubStyle && state.career.myTeam && compactCareerView(state, client);
+    if (layout.compact) {
+        layout.sideWidth = 148;
+        layout.buttonsTop = 70;
+        layout.controlsBottom = 62;
+        layout.shareTopRow = false;
+        layout.buttonColumns = width < scaleByDpi(state, 860) ? 4 : 7;
+        layout.buttonsBottom = layout.buttonsTop + (layout.buttonColumns == 4 ? 66 : 30);
+        layout.topBarHeight = layout.buttonsBottom + 16;
+        return layout;
+    }
     layout.shareTopRow = !clubStyle && width >= 2260;
     layout.splitControls = width < 1540 || (clubStyle && width < scaleByDpi(state, 1500));
     layout.stackedControls = width < 1180 || (clubStyle && width < scaleByDpi(state, 960));
@@ -377,6 +399,56 @@ std::vector<const Player*> playersForLine(const Team& team, const std::string& p
         if (normalizePosition(player.position) == position) players.push_back(&player);
     }
     return players;
+}
+
+// En una carrera activa los selectores de division y club estan bloqueados.
+// La fila compacta muestra ambos junto al escudo y conserva el manager editable.
+RECT compactManagerField(const AppState& state, const RECT& client) {
+    const auto s = [&](int value) { return scaleByDpi(state, value); };
+    const int left = std::min(s(360), static_cast<int>(client.right) / 4);
+    const int width = std::min(s(238), static_cast<int>(client.right) / 6);
+    return makeRect(left, s(34), width, s(26));
+}
+
+void drawCompactClubHeader(AppState& state, HDC dc, const RECT& client) {
+    const auto s = [&](int value) { return scaleByDpi(state, value); };
+    const auto manager = compactManagerField(state, client);
+    const auto& team = *state.career.myTeam;
+    const int saved = SaveDC(dc);
+    if (!saved) return;
+    SetBkMode(dc, TRANSPARENT);
+    auto text = [&](const std::string& value, RECT area, HFONT font, COLORREF color) {
+        SelectObject(dc, font);
+        SetTextColor(dc, color);
+        DrawTextW(dc, utf8ToWide(value).c_str(), -1, &area,
+                  DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_SINGLELINE | DT_END_ELLIPSIS);
+    };
+    const RECT crest{s(16), s(13), s(65), s(62)};
+    drawDashboardClubCrest(dc, crest, team.name);
+    text(team.name, {s(72), s(14), manager.left - s(8), s(38)}, state.sectionFont, kThemeText);
+    text(divisionDisplay(team.division), {s(72), s(38), manager.left - s(8), s(60)},
+         state.font, RGB(106, 214, 174));
+
+    const auto& metrics = state.currentModel.metrics;
+    const int left = manager.right + s(14);
+    const int gap = s(8);
+    const int span = client.right - s(18) - left + gap;
+    for (int index = 0; index < 4 && index + 1 < static_cast<int>(metrics.size()); ++index) {
+        const auto& metric = metrics[index + 1];
+        const RECT card{left + span * index / 4, s(14),
+                        left + span * (index + 1) / 4 - gap, s(62)};
+        drawRoundedPanel(dc, card, RGB(12, 32, 46), RGB(40, 65, 80), s(9));
+        RECT accent{card.left + s(2), card.top + s(6), card.left + s(5), card.bottom - s(6)};
+        SetDCBrushColor(dc, metric.accent);
+        FillRect(dc, &accent, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        text(metric.label, {card.left+s(12), s(16), card.right-s(5), s(36)}, state.font, kThemeMuted);
+        const auto value = index == 0 && rectWidth(card) < s(145)
+            ? "T" + std::to_string(state.career.currentSeason) + " / Sem " + std::to_string(state.career.currentWeek)
+            : metric.value;
+        text(value, {card.left+s(12), s(36), card.right-s(5), s(60)},
+             span < s(580) ? state.font : state.sectionFont, kThemeText);
+    }
+    RestoreDC(dc, saved);
 }
 
 void drawTopMetrics(AppState& state, HDC hdc, const RECT& client) {
@@ -661,10 +733,16 @@ void drawTopMetrics(AppState& state, HDC hdc, const RECT& client) {
     }
 }
 
+int dashboardMetricColumnCount(const AppState& state, int width, bool compact) {
+    if (width < scaleByDpi(state, 620)) return 2;
+    return width < scaleByDpi(state, compact ? 760 : 1040) ? 3 : 5;
+}
+
 void drawCareerDashboardMetrics(AppState& state, HDC hdc, const RECT& client) {
     const auto s = [&](int value) { return scaleByDpi(state, value); };
-    const int padding = s(24);
-    const bool wideDashboard = client.right >= s(1380);
+    const bool compact = compactCareerView(state, client);
+    const int padding = s(compact ? 14 : 24);
+    const bool wideDashboard = client.right >= s(1380) && client.bottom >= s(650);
     const int sidebarWidth = wideDashboard ? s(196) : 0;
     const int sidebarGap = wideDashboard ? s(18) : 0;
     const int innerWidth = std::max(s(320),
@@ -673,16 +751,16 @@ void drawCareerDashboardMetrics(AppState& state, HDC hdc, const RECT& client) {
         clampValue(innerWidth, s(760), s(1680)));
     const int contentLeft = padding + sidebarWidth + sidebarGap +
         std::max(0, (innerWidth - contentWidth) / 2);
-    const int contentTop = s(32);
-    const int titleHeight = s(40);
+    const int contentTop = s(compact ? 10 : 32);
+    const int titleHeight = s(compact ? 34 : 40);
     const int infoHeight = s(24);
     const int metricGap = s(12);
     const int metricHeight = s(64);
-    const int metricColumns = contentWidth < s(620) ? 2 : (contentWidth < s(1040) ? 3 : 5);
+    const int metricColumns = dashboardMetricColumnCount(state, contentWidth, compact);
     const int metricWidth = std::max(
         s(120),
         (contentWidth - metricGap * (metricColumns - 1)) / metricColumns);
-    const int metricsTop = contentTop + titleHeight + infoHeight + s(14);
+    const int metricsTop = contentTop + titleHeight + infoHeight + s(compact && !wideDashboard ? 8 : 14);
 
     const std::vector<DashboardMetric> metrics =
         state.currentModel.metrics.empty() ? defaultMetrics() : state.currentModel.metrics;
@@ -1501,12 +1579,12 @@ void drawInsightCard(AppState& state, HDC hdc, const RECT& cardRect, const Dashb
     FillRect(hdc, &accent, accentBrush);
     DeleteObject(accentBrush);
 
-    RECT labelRect{cardRect.left + s(14), cardRect.top + s(10), cardRect.right - s(14), cardRect.top + s(28)};
-    RECT valueRect{cardRect.left + s(14), labelRect.bottom + s(2), cardRect.right - s(14), labelRect.bottom + s(34)};
-    RECT detailRect{cardRect.left + s(14), valueRect.bottom + s(2), cardRect.right - s(14),
-                    cardRect.bottom - (hasAction ? s(34) : s(22))};
-    RECT actionRect{cardRect.left + s(14), cardRect.bottom - s(34), cardRect.right - s(14), cardRect.bottom - s(18)};
-    RECT trackRect{cardRect.left + s(14), cardRect.bottom - s(14), cardRect.right - s(14), cardRect.bottom - s(8)};
+    RECT labelRect{cardRect.left + s(14), cardRect.top + s(8), cardRect.right - s(14), cardRect.top + s(26)};
+    RECT actionRect{labelRect.left, cardRect.bottom - s(33), labelRect.right, cardRect.bottom - s(16)};
+    RECT trackRect{labelRect.left, cardRect.bottom - s(12), labelRect.right, cardRect.bottom - s(6)};
+    const LONG contentBottom = hasAction ? actionRect.top : trackRect.top - s(3);
+    RECT valueRect{labelRect.left, labelRect.bottom, labelRect.right, std::min(contentBottom, labelRect.bottom + s(26))};
+    RECT detailRect{labelRect.left, valueRect.bottom + s(2), labelRect.right, contentBottom};
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, kThemeMuted);
@@ -1519,7 +1597,9 @@ void drawInsightCard(AppState& state, HDC hdc, const RECT& cardRect, const Dashb
 
     SelectObject(hdc, state.font ? state.font : static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)));
     SetTextColor(hdc, RGB(204, 219, 228));
-    DrawTextW(hdc, card.detail.c_str(), -1, &detailRect, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+    if (detailRect.bottom - detailRect.top >= s(16)) {
+        DrawTextW(hdc, card.detail.c_str(), -1, &detailRect, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+    }
 
     if (hasAction) {
         SetTextColor(hdc, card.accent);
@@ -1568,6 +1648,11 @@ void drawDashboardSpotlights(AppState& state, HDC hdc, const RECT& band) {
     }
 }
 
+int contextInsightColumns(const AppState& state, int width) {
+    if (width >= scaleByDpi(state, 650)) return 3;
+    return width >= scaleByDpi(state, 465) ? 2 : 1;
+}
+
 void drawContextSpotlights(AppState& state, HDC hdc, const RECT& band) {
     if (IsRectEmpty(&band)) return;
 
@@ -1578,7 +1663,7 @@ void drawContextSpotlights(AppState& state, HDC hdc, const RECT& band) {
     const int width = band.right - band.left;
     const int height = band.bottom - band.top;
     const int gap = s(14);
-    const int columns = width < s(900) ? 2 : 3;
+    const int columns = contextInsightColumns(state, width);
     const int rows = static_cast<int>((cards.size() + columns - 1) / columns);
     const int cardWidth = std::max(s(196), (width - gap * (columns - 1)) / columns);
     const int cardHeight = std::max(s(62), (height - gap * (rows - 1)) / rows);
@@ -1953,7 +2038,10 @@ void showActionButtonsForPage(AppState& state) {
     for (const auto& mapping : mappings) {
         bool visible = hasCareer && std::find(mapping.pages.begin(), mapping.pages.end(), state.currentPage) != mapping.pages.end();
         setControlVisibility(state, mapping.hwnd, visible);
-        EnableWindow(mapping.hwnd, visible && actionsEnabled);
+        const bool needsTarget = state.currentPage == GuiPage::Transfers &&
+            (mapping.hwnd == state.buyButton || mapping.hwnd == state.loanButton ||
+             mapping.hwnd == state.preContractButton || mapping.hwnd == state.shortlistButton);
+        EnableWindow(mapping.hwnd, visible && actionsEnabled && (!needsTarget || !state.selectedTransferPlayer.empty()));
     }
 }
 
@@ -2225,9 +2313,10 @@ void layoutCareerDashboardLegacy(AppState& state, const RECT& client) {
 
 void layoutCareerDashboard(AppState& state, const RECT& client) {
     const auto s = [&](int value) { return scaleByDpi(state, value); };
-    const int padding = s(24);
-    const int gap = s(18);
-    const bool wideDashboard = client.right >= s(1380);
+    const bool compact = compactCareerView(state, client);
+    const int padding = s(compact ? 14 : 24);
+    const int gap = s(compact ? 10 : 18);
+    const bool wideDashboard = client.right >= s(1380) && client.bottom >= s(650);
     const int sidebarWidth = wideDashboard ? s(196) : 0;
     const int sidebarGap = wideDashboard ? s(18) : 0;
     const int innerWidth = std::max(s(320),
@@ -2236,12 +2325,13 @@ void layoutCareerDashboard(AppState& state, const RECT& client) {
         clampValue(innerWidth, s(760), s(1680)));
     const int contentLeft = padding + sidebarWidth + sidebarGap +
         std::max(0, (innerWidth - contentWidth) / 2);
-    const int contentTop = s(32);
-    const int titleHeight = s(40);
+    const int contentTop = s(compact ? 10 : 32);
+    const int titleHeight = s(compact ? 34 : 40);
     const int infoHeight = s(24);
-    const int buttonGap = s(10);
-    const int buttonHeight = wideDashboard ? s(50) : s(38);
-    const int gridCols = contentWidth < s(760) ? 2 : (contentWidth < s(1200) ? 4 : 6);
+    const int buttonGap = s(compact ? 6 : 10);
+    const int buttonHeight = s(compact ? 34 : (wideDashboard ? 50 : 38));
+    const int gridCols = contentWidth < s(610) ? 2 :
+        (contentWidth < s(compact ? 930 : 1200) ? 4 : 6);
     const int buttonWidth = std::max(s(118), (contentWidth - buttonGap * (gridCols - 1)) / gridCols);
 
     const std::array<HWND, 37> hiddenControls = {
@@ -2358,15 +2448,15 @@ void layoutCareerDashboard(AppState& state, const RECT& client) {
         TRUE
     );
 
-    const int dashboardMetricColumns = contentWidth < s(620) ? 2 : (contentWidth < s(1040) ? 3 : 5);
+    const int dashboardMetricColumns = dashboardMetricColumnCount(state, contentWidth, compact);
     const int dashboardMetricRows = (5 + dashboardMetricColumns - 1) / dashboardMetricColumns;
     const int dashboardMetricHeight = s(64);
     const int dashboardMetricGap = s(12);
-    const int dashboardMetricsTop = contentTop + titleHeight + infoHeight + s(14);
+    const int dashboardMetricsTop = contentTop + titleHeight + infoHeight + s(compact && !wideDashboard ? 8 : 14);
     const int buttonsTop = dashboardMetricsTop +
                            dashboardMetricRows * dashboardMetricHeight +
                            (dashboardMetricRows - 1) * dashboardMetricGap +
-                           s(18);
+                           s(compact ? 8 : 18);
     std::vector<std::pair<HWND, std::string> > dashboardButtons = {
         {state.simulateButton,
          state.actionInProgress
@@ -2466,13 +2556,15 @@ void layoutCareerDashboard(AppState& state, const RECT& client) {
 
     const int buttonRows = wideDashboard ? 1 :
         static_cast<int>((dashboardButtons.size() + gridCols - 1) / gridCols);
-    const int panelsTop = buttonsTop + buttonRows * buttonHeight + (buttonRows - 1) * buttonGap + s(16);
-    const int statusTop = static_cast<int>(client.bottom) - s(kStatusHeight);
+    const int panelsTop = buttonsTop + buttonRows * buttonHeight + (buttonRows - 1) * buttonGap + s(compact ? 10 : 16);
+    const int statusTop = static_cast<int>(client.bottom) - s(compact ? 4 : kStatusHeight);
     const int availablePanelHeight = std::max(s(250), statusTop - panelsTop - s(14));
-    const int topPanelHeight = clampValue(availablePanelHeight * 40 / 100, s(160), s(190));
+    const int bodySpace = statusTop - panelsTop - 2 * s(kPanelBodyOffset) - gap - s(8);
+    const int topPanelHeight = compact ? std::clamp(bodySpace / 2, s(64), s(190))
+                                      : clampValue(availablePanelHeight * 40 / 100, s(160), s(190));
     const int bottomPanelTop = panelsTop + s(kPanelBodyOffset) + topPanelHeight + gap;
     const int bottomPanelHeight = std::max(
-        s(110),
+        s(compact ? 60 : 110),
         statusTop - bottomPanelTop - s(kPanelBodyOffset) - s(8));
     const int leftWidth = std::max(s(340), contentWidth * (wideDashboard ? 40 : 34) / 100);
     const int rightWidth = contentWidth - leftWidth - gap;
@@ -2666,8 +2758,8 @@ void applyInterfaceFonts(AppState& state) {
     setLabelFont(state.managerLabel, state.font);
     setLabelFont(state.managerHelpLabel, state.font);
 
-    const std::array<HWND, 6> inputs = {
-        state.divisionCombo, state.teamCombo, state.managerEdit, state.filterCombo, state.globalSearchEdit, state.newsList
+    const std::array<HWND, 7> inputs = {
+        state.divisionCombo, state.teamCombo, state.managerEdit, state.filterCombo, state.globalSearchEdit, state.transferPageCombo, state.newsList
     };
     for (HWND hwnd : inputs) setControlFont(hwnd, state.font);
 
@@ -2677,7 +2769,8 @@ void applyInterfaceFonts(AppState& state) {
     const std::array<HWND, 3> tablePanels = {state.tableList, state.squadList, state.transferList};
     for (HWND hwnd : tablePanels) setControlFont(hwnd, state.font);
 
-    const std::array<HWND, 39> buttons = {
+    const std::array<HWND, 43> buttons = {
+        state.transferPrevPage, state.transferNextPage, state.transferPrevPlayer, state.transferNextPlayer,
         state.newCareerButton, state.loadButton, state.saveButton, state.simulateButton, state.validateButton, state.displayModeButton, state.frontMenuButton,
         state.dashboardButton, state.squadButton, state.tacticsButton, state.calendarButton, state.leagueButton,
         state.transfersButton, state.financesButton, state.youthButton, state.boardButton, state.newsButton,
@@ -2699,7 +2792,8 @@ void applyInterfaceFonts(AppState& state) {
 
     const int comboFieldHeight = scaleByDpi(state, 24);
     const int comboItemHeight = scaleByDpi(state, 28);
-    const std::array<HWND, 12> combos = {{
+    const std::array<HWND, 13> combos = {{
+        state.transferPageCombo,
         state.divisionCombo,
         state.teamCombo,
         state.filterCombo,
@@ -2725,18 +2819,34 @@ void applyInterfaceFonts(AppState& state) {
 }
 
 void hideSimulationProgressCoveredControls(AppState& state) {
-    // El Match Center ocupa la ventana completa durante el partido en vivo.
-    // Ocultamos todos los controles hijos para evitar que el dashboard quede visible detras.
+    // Solo ocultar los hijos directos. Las cabeceras internas de las tablas
+    // deben conservar su visibilidad para el regreso al club.
     if (!state.window || !IsWindow(state.window)) return;
-
-    EnumChildWindows(state.window, [](HWND hwnd, LPARAM) -> BOOL {
-        ShowWindow(hwnd, SW_HIDE);
-        return TRUE;
-    }, 0);
+    for (HWND child = GetWindow(state.window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        if (IsWindowVisible(child)) ShowWindow(child, SW_HIDE);
+    }
 }
 
 void layoutWindow(AppState& state, bool scrolling) {
-    if (!scrolling) stopWheelScroll(state);
+    if (state.simulationProgressActive) {
+        stopWheelScroll(state);
+        hideSimulationProgressCoveredControls(state);
+        return;
+    }
+    const bool showTransferPages = state.currentPage == GuiPage::Transfers &&
+                                   state.currentModel.transferPageCount() > 0;
+    if (!scrolling) {
+        stopWheelScroll(state);
+        for (HWND control : {state.transferPrevPage, state.transferPageCombo, state.transferNextPage,
+                             state.transferPrevPlayer, state.transferNextPlayer}) {
+            setControlVisibility(state, control, showTransferPages);
+        }
+        if (!usesClubPageStyle(state.currentPage)) {
+            for (HWND list : {state.tableList, state.squadList, state.transferList}) {
+                pinTableHeader(list, 0, state.window);
+            }
+        }
+    }
     // FOOTBALLITO_HIDE_ARCHIVE_OFF_DASHBOARD_1454Q14H169
     // El historial de partidos pertenece exclusivamente a Inicio.
     if (!scrolling && state.matchArchiveButton &&
@@ -2845,6 +2955,9 @@ void layoutWindow(AppState& state, bool scrolling) {
             moveControlAndInvalidate(state, hwnd, x, y, width, height);
         }
         applyControlViewportClip(state, hwnd, &scrollClipViewport, scrolling);
+        if (hwnd == state.tableList || hwnd == state.squadList || hwnd == state.transferList) {
+            pinTableHeader(hwnd, scrollClipViewport.top, state.window);
+        }
     };
     auto placeScrollableWindow = [&](HWND hwnd, int x, int y, int width, int height) {
         if (!hwnd) return;
@@ -3238,11 +3351,11 @@ void layoutWindow(AppState& state, bool scrolling) {
     }
 
     if (newCareerLayout) {
-        // Nueva carrera tiene su propia pantalla: sin navegacion ni herramientas del club.
-        for (HWND hwnd : topControls) setControlVisibility(state, hwnd, false);
-        for (HWND hwnd : topLabels) setControlVisibility(state, hwnd, false);
+        // Los selectores y las acciones del formulario permanecen visibles al redimensionar.
         for (HWND hwnd : navButtons) setControlVisibility(state, hwnd, false);
-        for (HWND hwnd : headerButtons) setControlVisibility(state, hwnd, false);
+        for (HWND hwnd : {state.loadButton, state.saveButton, state.simulateButton}) {
+            setControlVisibility(state, hwnd, false);
+        }
 
         const std::array<HWND, 14> setupHiddenActions = {
             state.scoutActionButton, state.shortlistButton, state.followShortlistButton,
@@ -3305,17 +3418,12 @@ void layoutWindow(AppState& state, bool scrolling) {
         state.maxPageScrollY = 0;
         ShowScrollBar(state.window, SB_VERT, FALSE);
 
-        const int shellMargin = s(54);
+        const bool small = client.bottom < s(740) || client.right < s(1180);
+        const int shellMargin = s(small ? 22 : 54);
         const int shellLeft = shellMargin;
-        const int shellTop = s(34);
-        const int shellWidth = std::max(
-            s(620),
-            static_cast<int>(client.right) - shellMargin * 2
-        );
-        const int shellBottom = std::max(
-            shellTop + s(560),
-            static_cast<int>(client.bottom) - s(28)
-        );
+        const int shellTop = s(small ? 16 : 34);
+        const int shellWidth = std::max(1, static_cast<int>(client.right) - 2 * shellMargin);
+        const int shellBottom = client.bottom - s(small ? 16 : 28);
 
         state.layout.contentShell = makeRect(
             shellLeft,
@@ -3325,8 +3433,8 @@ void layoutWindow(AppState& state, bool scrolling) {
         );
         state.layout.shellInner = shrinkRect(
             state.layout.contentShell,
-            s(32),
-            s(26)
+            s(small ? 18 : 32),
+            s(small ? 14 : 26)
         );
 
         const int innerLeft = state.layout.shellInner.left;
@@ -3339,7 +3447,7 @@ void layoutWindow(AppState& state, bool scrolling) {
             innerLeft,
             innerTop,
             innerWidth,
-            s(104)
+            s(small ? 86 : 104)
         );
         state.layout.headerTextArea = state.layout.pageHeader;
 
@@ -3385,11 +3493,11 @@ void layoutWindow(AppState& state, bool scrolling) {
         );
 
         // Formulario principal.
-        const int formTop = state.layout.pageHeader.bottom + s(30);
-        const int formGap = s(24);
+        const int formTop = state.layout.pageHeader.bottom + s(small ? 12 : 30);
+        const int formGap = s(small ? 14 : 24);
         const int labelHeight = s(22);
         const int inputHeight = s(kHeaderFieldHeight);
-        const bool stackedSetup = innerWidth < s(980);
+        const bool stackedSetup = innerWidth < s(660);
 
         auto placeSetupField = [&](HWND label,
                                    HWND field,
@@ -3513,19 +3621,18 @@ void layoutWindow(AppState& state, bool scrolling) {
                 s(kHeaderHintHeight)
             );
 
-            formBottom = formTop + labelHeight + inputHeight + s(52);
+            formBottom = formTop + labelHeight + inputHeight + s(small ? 38 : 52);
         }
 
         applyEditInteriorPadding(state, state.managerEdit, 8, 0);
 
         // Tarjeta de vista previa.
-        const int previewTop = formBottom + s(26);
-        const int buttonsHeight = s(42);
-        const int bottomReserve = buttonsHeight + s(76);
-        const int previewHeight = std::max(
-            s(210),
-            shellBottom - previewTop - bottomReserve
-        );
+        const int previewTop = formBottom + s(small ? 12 : 26);
+        const int buttonsHeight = s(small ? 36 : 42);
+        const int buttonsGap = s(small ? 10 : 18);
+        // Reservar primero la fila de acciones. Solo la vista previa puede desplazarse.
+        const int actionTop = shellBottom - s(small ? 14 : 58) - buttonsHeight;
+        const int previewHeight = std::max(0, actionTop - buttonsGap - previewTop);
 
         RECT previewOuter = makeRect(
             innerLeft,
@@ -3558,10 +3665,9 @@ void layoutWindow(AppState& state, bool scrolling) {
         );
 
         applyEditInteriorPadding(state, state.summaryEdit, 14, 10);
-        ShowScrollBar(state.summaryEdit, SB_VERT, FALSE);
+        ShowScrollBar(state.summaryEdit, SB_VERT, previewHeight < s(280));
 
         // Acciones finales.
-        const int actionTop = previewOuter.bottom + s(18);
         const int backWidth = s(160);
         const int startWidth = s(230);
         const int actionGap = s(16);
@@ -3591,14 +3697,14 @@ void layoutWindow(AppState& state, bool scrolling) {
         layoutCareerDashboard(state, client);
         applyEditInteriorPadding(state, state.summaryEdit, 10, 8);
         applyEditInteriorPadding(state, state.detailEdit, 10, 8);
-        if (state.simulationProgressActive) hideSimulationProgressCoveredControls(state);
         if (syncScrollState()) return;
         return;
     }
 
     if (!scrolling) {
-        for (HWND hwnd : topControls) setControlVisibility(state, hwnd, true);
-        for (HWND hwnd : topLabels) setControlVisibility(state, hwnd, true);
+        const bool searching = state.currentPage == GuiPage::Transfers && state.globalSearchActive;
+        for (HWND hwnd : topControls) setControlVisibility(state, hwnd, !searching || hwnd != state.filterCombo);
+        for (HWND hwnd : topLabels) setControlVisibility(state, hwnd, !searching || hwnd != state.filterLabel);
         for (HWND hwnd : navButtons) setControlVisibility(state, hwnd, true);
         for (HWND hwnd : headerButtons) setControlVisibility(state, hwnd, true);
         setControlVisibility(state, state.validateButton, true);
@@ -3611,144 +3717,172 @@ void layoutWindow(AppState& state, bool scrolling) {
         setControlVisibility(state, state.emptyValidateButton, false);
     }
 
-    const int primaryButtonHeight = s(kHeaderButtonHeight);
-    const int buttonGap = s(10);
-    int buttonRight = client.right - padding;
-    int buttonTop = s(header.buttonsTop);
-    int topRowLeftmostButton = client.right - padding;
-    auto placeHeaderButton = [&](HWND hwnd, int width) {
-        if (!header.shareTopRow && buttonRight - width < padding) {
-            buttonRight = client.right - padding;
-            buttonTop += primaryButtonHeight + s(kHeaderRowGap);
+    const int fieldHeight = s(kHeaderFieldHeight);
+    if (header.compact) {
+        if (!scrolling) {
+            for (HWND control : {state.divisionLabel, state.divisionCombo, state.teamLabel,
+                                 state.teamCombo, state.managerHelpLabel, state.breadcrumbLabel}) {
+                setControlVisibility(state, control, false);
+            }
+            const RECT manager = compactManagerField(state, client);
+            placeFixedWindow(state.managerLabel, manager.left, s(13), rectWidth(manager), s(20));
+            placeFixedWindow(state.managerEdit, manager.left, manager.top, rectWidth(manager), rectHeight(manager));
+            applyEditInteriorPadding(state, state.managerEdit, 6, 0);
+
+            const std::array<HWND, 7> buttons{state.newCareerButton, state.loadButton,
+                state.saveButton, state.simulateButton, state.frontMenuButton,
+                state.displayModeButton, state.validateButton};
+            const int columns = header.buttonColumns;
+            const int gap = s(7);
+            const int span = client.right - 2 * s(18) + gap;
+            for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
+                const int row = i / columns;
+                const int col = i % columns;
+                const int count = std::min(columns, static_cast<int>(buttons.size()) - row * columns);
+                const int x = s(18) + col * span / count;
+                const int right = s(18) + (col + 1) * span / count - gap;
+                placeFixedWindow(buttons[i], x, s(header.buttonsTop + 36 * row), right - x, s(30));
+            }
         }
-        buttonRight -= width;
-        placeFixedWindow(hwnd, buttonRight, buttonTop, width, primaryButtonHeight);
-        if (buttonTop == s(header.buttonsTop)) topRowLeftmostButton = std::min(topRowLeftmostButton, buttonRight);
-        buttonRight -= buttonGap;
-    };
-    placeHeaderButton(state.validateButton, s(94));
-    placeHeaderButton(state.displayModeButton, s(154));
-    placeHeaderButton(state.frontMenuButton, s(138));
-    placeHeaderButton(state.simulateButton, s(126));
-    placeHeaderButton(state.saveButton, s(112));
-    placeHeaderButton(state.loadButton, s(112));
-    placeHeaderButton(state.newCareerButton, s(156));
-
-    // Las secciones de carrera comparten la barra sin cambiar sus comandos.
-    if (!scrolling && usesClubPageStyle(state.currentPage) &&
-        !header.shareTopRow &&
-        client.right >= s(1500)) {
-
-        const std::array<HWND, 7> headerActions = {
-            state.newCareerButton,
-            state.loadButton,
-            state.saveButton,
-            state.simulateButton,
-            state.frontMenuButton,
-            state.displayModeButton,
-            state.validateButton
+    } else {
+        const int primaryButtonHeight = s(kHeaderButtonHeight);
+        const int buttonGap = s(10);
+        int buttonRight = client.right - padding;
+        int buttonTop = s(header.buttonsTop);
+        int topRowLeftmostButton = client.right - padding;
+        auto placeHeaderButton = [&](HWND hwnd, int width) {
+            if (!header.shareTopRow && buttonRight - width < padding) {
+                buttonRight = client.right - padding;
+                buttonTop += primaryButtonHeight + s(kHeaderRowGap);
+            }
+            buttonRight -= width;
+            placeFixedWindow(hwnd, buttonRight, buttonTop, width, primaryButtonHeight);
+            if (buttonTop == s(header.buttonsTop)) topRowLeftmostButton = std::min(topRowLeftmostButton, buttonRight);
+            buttonRight -= buttonGap;
         };
+        placeHeaderButton(state.validateButton, s(94));
+        placeHeaderButton(state.displayModeButton, s(154));
+        placeHeaderButton(state.frontMenuButton, s(138));
+        placeHeaderButton(state.simulateButton, s(126));
+        placeHeaderButton(state.saveButton, s(112));
+        placeHeaderButton(state.loadButton, s(112));
+        placeHeaderButton(state.newCareerButton, s(156));
 
-        const int toolbarLeft = s(350);
-        const int toolbarRight =
-            static_cast<int>(client.right) - s(20);
-        const int toolbarGap = s(10);
-        const int toolbarTop = s(header.buttonsTop);
-        const int toolbarHeight = s(38);
+        // Las secciones de carrera comparten la barra sin cambiar sus comandos.
+        if (!scrolling && usesClubPageStyle(state.currentPage) &&
+            !header.shareTopRow &&
+            client.right >= s(1500)) {
 
-        const int toolbarButtonWidth =
-            (toolbarRight - toolbarLeft -
-             toolbarGap * 6) / 7;
+            const std::array<HWND, 7> headerActions = {
+                state.newCareerButton,
+                state.loadButton,
+                state.saveButton,
+                state.simulateButton,
+                state.frontMenuButton,
+                state.displayModeButton,
+                state.validateButton
+            };
 
-        if (toolbarButtonWidth >= s(115)) {
-            for (size_t index = 0;
-                 index < headerActions.size();
-                 ++index) {
+            const int toolbarLeft = s(350);
+            const int toolbarRight =
+                static_cast<int>(client.right) - s(20);
+            const int toolbarGap = s(10);
+            const int toolbarTop = s(header.buttonsTop);
+            const int toolbarHeight = s(38);
 
-                HWND button = headerActions[index];
+            const int toolbarButtonWidth =
+                (toolbarRight - toolbarLeft -
+                 toolbarGap * 6) / 7;
 
-                if (button && IsWindow(button)) {
-                    const int x = toolbarLeft +
-                        static_cast<int>(index) *
-                        (toolbarButtonWidth + toolbarGap);
+            if (toolbarButtonWidth >= s(115)) {
+                for (size_t index = 0;
+                     index < headerActions.size();
+                     ++index) {
 
-                    MoveWindow(
-                        button,
-                        x,
-                        toolbarTop,
-                        toolbarButtonWidth,
-                        toolbarHeight,
-                        TRUE);
+                    HWND button = headerActions[index];
+
+                    if (button && IsWindow(button)) {
+                        const int x = toolbarLeft +
+                            static_cast<int>(index) *
+                            (toolbarButtonWidth + toolbarGap);
+
+                        MoveWindow(
+                            button,
+                            x,
+                            toolbarTop,
+                            toolbarButtonWidth,
+                            toolbarHeight,
+                            TRUE);
+                    }
                 }
             }
         }
-    }
 
-    int headerRightLimit = header.shareTopRow ? topRowLeftmostButton - s(12) : client.right - padding;
-    if (usesClubPageStyle(state.currentPage) && state.career.myTeam) {
-        headerRightLimit = static_cast<int>(client.right) - s(kClubFieldsRightInset);
-    }
+        int headerRightLimit = header.shareTopRow ? topRowLeftmostButton - s(12) : client.right - padding;
+        if (usesClubPageStyle(state.currentPage) && state.career.myTeam) {
+            headerRightLimit = static_cast<int>(client.right) - s(kClubFieldsRightInset);
+        }
 
-    const int fieldTop = s(16);
-    const int fieldHeight = s(kHeaderFieldHeight);
-    const int hintHeight = s(kHeaderHintHeight);
-    const int blockGap = s(20);
-    const int rowTwoTop = fieldTop + fieldHeight + s(kHeaderRowGap);
-    const int rowThreeTop = rowTwoTop + fieldHeight + s(kHeaderRowGap);
-    const int controlsLeft = s(20);
-    const int controlsAvailableWidth = std::max(s(320), headerRightLimit - controlsLeft);
-    const int maxControlRowWidth = header.stackedControls ? s(520) : (header.splitControls ? s(820) : s(1120));
-    const int headerAvailableWidth = std::max(s(320), std::min(maxControlRowWidth, controlsAvailableWidth));
-    int managerFieldLeft = s(20);
-    int managerFieldTop = fieldTop;
-    int managerFieldWidth = s(240);
+        const int fieldTop = s(16);
+        const int hintHeight = s(kHeaderHintHeight);
+        const int blockGap = s(20);
+        const int rowTwoTop = fieldTop + fieldHeight + s(kHeaderRowGap);
+        const int rowThreeTop = rowTwoTop + fieldHeight + s(kHeaderRowGap);
+        const int controlsLeft = s(20);
+        const int controlsAvailableWidth = std::max(s(320), headerRightLimit - controlsLeft);
+        const int maxControlRowWidth = header.stackedControls ? s(520) : (header.splitControls ? s(820) : s(1120));
+        const int headerAvailableWidth = std::max(s(320), std::min(maxControlRowWidth, controlsAvailableWidth));
+        int managerFieldLeft = s(20);
+        int managerFieldTop = fieldTop;
+        int managerFieldWidth = s(240);
 
-    auto placeFieldBlock = [&](HWND label, int labelWidth, HWND field, int inputOffset, int x, int y, int width, bool comboField) {
-        int fieldWidth = std::max(s(150), width - inputOffset);
-        placeFixedWindow(label, x, y + s(4), labelWidth, s(22));
-        RECT fieldRect = makeRect(x + inputOffset, y, fieldWidth, fieldHeight);
-        if (comboField) {
-            RECT comboRect = controlRectForCombo(fieldRect, s(kComboPopupHeight));
-            placeFixedWindow(field, comboRect.left, comboRect.top, rectWidth(comboRect), rectHeight(comboRect));
+        auto placeFieldBlock = [&](HWND label, int labelWidth, HWND field, int inputOffset, int x, int y, int width, bool comboField) {
+            int fieldWidth = std::max(s(150), width - inputOffset);
+            placeFixedWindow(label, x, y + s(4), labelWidth, s(22));
+            RECT fieldRect = makeRect(x + inputOffset, y, fieldWidth, fieldHeight);
+            if (comboField) {
+                RECT comboRect = controlRectForCombo(fieldRect, s(kComboPopupHeight));
+                placeFixedWindow(field, comboRect.left, comboRect.top, rectWidth(comboRect), rectHeight(comboRect));
+            } else {
+                placeFixedWindow(field, fieldRect.left, fieldRect.top, rectWidth(fieldRect), rectHeight(fieldRect));
+            }
+            if (field == state.managerEdit) {
+                managerFieldLeft = fieldRect.left;
+                managerFieldTop = fieldRect.top;
+                managerFieldWidth = fieldWidth;
+            }
+        };
+
+        if (header.stackedControls) {
+            placeFieldBlock(state.divisionLabel, s(78), state.divisionCombo, s(90), s(20), fieldTop, headerAvailableWidth, true);
+            placeFieldBlock(state.teamLabel, s(46), state.teamCombo, s(56), s(20), rowTwoTop, headerAvailableWidth, true);
+            placeFieldBlock(state.managerLabel, s(78), state.managerEdit, s(86), s(20), rowThreeTop, std::min(s(430), headerAvailableWidth), false);
+        } else if (header.splitControls) {
+            int rowOneWidth = headerAvailableWidth - blockGap;
+            int divisionBlockWidth = std::max(s(250), rowOneWidth * 40 / 100);
+            int teamBlockWidth = rowOneWidth - divisionBlockWidth;
+            placeFieldBlock(state.divisionLabel, s(78), state.divisionCombo, s(90), s(20), fieldTop, divisionBlockWidth, true);
+            placeFieldBlock(state.teamLabel, s(46), state.teamCombo, s(56), s(20) + divisionBlockWidth + blockGap, fieldTop, teamBlockWidth, true);
+            placeFieldBlock(state.managerLabel, s(78), state.managerEdit, s(86), s(20), rowTwoTop, std::min(s(440), headerAvailableWidth), false);
         } else {
-            placeFixedWindow(field, fieldRect.left, fieldRect.top, rectWidth(fieldRect), rectHeight(fieldRect));
+            int rowOneWidth = headerAvailableWidth - blockGap * 2;
+            int divisionBlockWidth = clampValue(rowOneWidth * 28 / 100, s(300), s(360));
+            int managerBlockWidth = clampValue(rowOneWidth * 32 / 100, s(380), s(460));
+            int teamBlockWidth = rowOneWidth - divisionBlockWidth - managerBlockWidth;
+            int divisionX = s(20);
+            int teamX = divisionX + divisionBlockWidth + blockGap;
+            int managerX = teamX + teamBlockWidth + blockGap;
+            placeFieldBlock(state.divisionLabel, s(78), state.divisionCombo, s(90), divisionX, fieldTop, divisionBlockWidth, true);
+            placeFieldBlock(state.teamLabel, s(46), state.teamCombo, s(56), teamX, fieldTop, teamBlockWidth, true);
+            placeFieldBlock(state.managerLabel, s(78), state.managerEdit, s(86), managerX, fieldTop, managerBlockWidth, false);
         }
-        if (field == state.managerEdit) {
-            managerFieldLeft = fieldRect.left;
-            managerFieldTop = fieldRect.top;
-            managerFieldWidth = fieldWidth;
-        }
-    };
-
-    if (header.stackedControls) {
-        placeFieldBlock(state.divisionLabel, s(78), state.divisionCombo, s(90), s(20), fieldTop, headerAvailableWidth, true);
-        placeFieldBlock(state.teamLabel, s(46), state.teamCombo, s(56), s(20), rowTwoTop, headerAvailableWidth, true);
-        placeFieldBlock(state.managerLabel, s(78), state.managerEdit, s(86), s(20), rowThreeTop, std::min(s(430), headerAvailableWidth), false);
-    } else if (header.splitControls) {
-        int rowOneWidth = headerAvailableWidth - blockGap;
-        int divisionBlockWidth = std::max(s(250), rowOneWidth * 40 / 100);
-        int teamBlockWidth = rowOneWidth - divisionBlockWidth;
-        placeFieldBlock(state.divisionLabel, s(78), state.divisionCombo, s(90), s(20), fieldTop, divisionBlockWidth, true);
-        placeFieldBlock(state.teamLabel, s(46), state.teamCombo, s(56), s(20) + divisionBlockWidth + blockGap, fieldTop, teamBlockWidth, true);
-        placeFieldBlock(state.managerLabel, s(78), state.managerEdit, s(86), s(20), rowTwoTop, std::min(s(440), headerAvailableWidth), false);
-    } else {
-        int rowOneWidth = headerAvailableWidth - blockGap * 2;
-        int divisionBlockWidth = clampValue(rowOneWidth * 28 / 100, s(300), s(360));
-        int managerBlockWidth = clampValue(rowOneWidth * 32 / 100, s(380), s(460));
-        int teamBlockWidth = rowOneWidth - divisionBlockWidth - managerBlockWidth;
-        int divisionX = s(20);
-        int teamX = divisionX + divisionBlockWidth + blockGap;
-        int managerX = teamX + teamBlockWidth + blockGap;
-        placeFieldBlock(state.divisionLabel, s(78), state.divisionCombo, s(90), divisionX, fieldTop, divisionBlockWidth, true);
-        placeFieldBlock(state.teamLabel, s(46), state.teamCombo, s(56), teamX, fieldTop, teamBlockWidth, true);
-        placeFieldBlock(state.managerLabel, s(78), state.managerEdit, s(86), managerX, fieldTop, managerBlockWidth, false);
+        placeFixedWindow(state.managerHelpLabel,
+                    managerFieldLeft,
+                    managerFieldTop + fieldHeight + s(3),
+                    managerFieldWidth,
+                    hintHeight);
+        if (!scrolling) applyEditInteriorPadding(state, state.managerEdit, 8, 0);
     }
-    placeFixedWindow(state.managerHelpLabel,
-                managerFieldLeft,
-                managerFieldTop + fieldHeight + s(3),
-                managerFieldWidth,
-                hintHeight);
-    if (!scrolling) applyEditInteriorPadding(state, state.managerEdit, 8, 0);
 
     state.layout.topBar = makeRect(0, 0, static_cast<int>(client.right), topBarHeight);
     state.layout.statusBar = RECT{};
@@ -3763,7 +3897,8 @@ void layoutWindow(AppState& state, bool scrolling) {
                                          topBarHeight,
                                          std::max(0, static_cast<int>(client.right) - (static_cast<int>(state.layout.sideMenu.right) + s(kContentGap)) - padding),
                                          chromeBottom - topBarHeight);
-    state.layout.shellInner = shrinkRect(state.layout.contentShell, s(kShellPadding), s(kShellPadding));
+    const int shellPadding = s(header.compact ? 10 : kShellPadding);
+    state.layout.shellInner = shrinkRect(state.layout.contentShell, shellPadding, shellPadding);
 
     const int sideX = state.layout.sideMenu.left;
     int navY = state.layout.sideMenuTitle.bottom + s(12);
@@ -3782,13 +3917,17 @@ void layoutWindow(AppState& state, bool scrolling) {
     const bool filterVisible = state.filterCombo && IsWindowVisible(state.filterCombo);
     const bool searchVisible = state.globalSearchEdit && IsWindowVisible(state.globalSearchEdit);
     const bool headerFieldVisible = filterVisible || searchVisible;
-    const bool stackHeaderFilter = headerFieldVisible && rectWidth(state.layout.shellInner) < s(1040);
-    const int pageHeaderHeight = s(kPageHeaderHeight) + (headerFieldVisible && stackHeaderFilter ? s(kHeaderFieldHeight + 18) : 0);
-    state.layout.pageHeader = takeTop(shellCursor, pageHeaderHeight, s(kPageSectionGap));
+    const int sectionGap = s(header.compact ? 8 : kPageSectionGap);
+    const int compactHeaderWidth = state.currentPage == GuiPage::Transfers ? 670 : 530;
+    const bool stackHeaderFilter = headerFieldVisible &&
+        rectWidth(state.layout.shellInner) < s(header.compact ? compactHeaderWidth : 1040);
+    const int pageHeaderHeight = s(header.compact ? 52 : kPageHeaderHeight) +
+        (stackHeaderFilter ? s(kHeaderFieldHeight + 18) : 0);
+    state.layout.pageHeader = takeTop(shellCursor, pageHeaderHeight, sectionGap);
     const int tacticsScrollTop =
         std::min(
             static_cast<int>(state.layout.shellInner.bottom) - 1,
-            static_cast<int>(state.layout.pageHeader.bottom) + s(kPageSectionGap));
+            static_cast<int>(state.layout.pageHeader.bottom) + sectionGap);
 
     if (state.currentPage == GuiPage::Tactics) {
         scrollViewportTop = tacticsScrollTop;
@@ -3822,10 +3961,24 @@ void layoutWindow(AppState& state, bool scrolling) {
     }
 
     RectCursor headerTextCursor{state.layout.headerTextArea};
-    state.layout.breadcrumb = takeTop(headerTextCursor, s(kBreadcrumbHeight), s(4));
-    state.layout.pageTitle = takeTop(headerTextCursor, s(kPageTitleHeight), s(6));
+    state.layout.breadcrumb = header.compact ? RECT{} : takeTop(headerTextCursor, s(kBreadcrumbHeight), s(4));
+    state.layout.pageTitle = takeTop(headerTextCursor, s(kPageTitleHeight), header.compact ? 0 : s(6));
     state.layout.infoLine = takeTop(headerTextCursor, s(kPageInfoHeight), 0);
-    placeFixedWindow(state.breadcrumbLabel,
+    if (showTransferPages) {
+        const int gap = s(5);
+        const int buttonWidth = s(34);
+        const int comboWidth = s(108);
+        const int right = state.layout.pageTitle.right;
+        const int left = right - buttonWidth * 2 - comboWidth - gap * 2;
+        const int top = state.layout.headerTextArea.top +
+                        (rectHeight(state.layout.headerTextArea) - fieldHeight) / 2;
+        state.layout.pageTitle.right = left - s(8);
+        state.layout.infoLine.right = state.layout.pageTitle.right;
+        placeFixedWindow(state.transferPrevPage, left, top, buttonWidth, s(26));
+        placeFixedWindow(state.transferPageCombo, left + buttonWidth + gap, top, comboWidth, s(kComboPopupHeight));
+        placeFixedWindow(state.transferNextPage, right - buttonWidth, top, buttonWidth, s(26));
+    }
+    if (!header.compact) placeFixedWindow(state.breadcrumbLabel,
                      state.layout.breadcrumb.left,
                      state.layout.breadcrumb.top,
                      rectWidth(state.layout.breadcrumb),
@@ -4001,9 +4154,9 @@ void layoutWindow(AppState& state, bool scrolling) {
         };
     } else if (!scrolling) {
         visibleButtons = {
-            {state.scoutActionButton, 92}, {state.shortlistButton, 92}, {state.followShortlistButton, 98},
+            {state.scoutActionButton, header.compact ? 78 : 92}, {state.shortlistButton, 92}, {state.followShortlistButton, 98},
             {state.buyButton, 92}, {state.preContractButton, 102}, {state.loanButton, 96}, {state.renewButton, 92},
-            {state.sellButton, 92}, {state.planButton, 92}, {state.instructionButton, 112},
+            {state.sellButton, header.compact ? 78 : 92}, {state.planButton, 92}, {state.instructionButton, 112},
             {state.youthUpgradeButton, 94}, {state.trainingUpgradeButton, 96},
             {state.scoutingUpgradeButton, 94}, {state.stadiumUpgradeButton, 96}
         };
@@ -4012,7 +4165,7 @@ void layoutWindow(AppState& state, bool scrolling) {
     std::vector<std::vector<ActionButtonRef> > actionRows;
     std::vector<ActionButtonRef> currentActionRow;
     const int actionAvailableWidth = std::max(s(140), rectWidth(shellCursor.remaining));
-    const int actionGap = s(10);
+    const int actionGap = s(header.compact ? 6 : 10);
     const int actionRowGap = s(kActionRowGap);
     const int actionButtonHeight = s(kActionButtonHeight);
     int currentActionWidth = 0;
@@ -4033,7 +4186,7 @@ void layoutWindow(AppState& state, bool scrolling) {
     if (!actionRows.empty()) {
         const int actionStripHeight = static_cast<int>(actionRows.size()) * actionButtonHeight +
                                       std::max(0, static_cast<int>(actionRows.size()) - 1) * actionRowGap;
-        state.layout.actionStrip = takeTop(shellCursor, actionStripHeight, s(kPageSectionGap));
+        state.layout.actionStrip = takeTop(shellCursor, actionStripHeight, sectionGap);
         int rowTop = state.layout.actionStrip.top;
         for (const auto& row : actionRows) {
             int x = state.layout.actionStrip.left;
@@ -4079,8 +4232,11 @@ void layoutWindow(AppState& state, bool scrolling) {
     const int dashboardSpotlightReserve = dashboardLayout
         ? s((client.right - client.left) < s(1380) ? kDashboardSpotlightCompactReserve : kDashboardSpotlightWideReserve)
         : 0;
+    const int insightColumns = contextInsightColumns(state, availableMainWidth);
+    const int insightRows = (3 + insightColumns - 1) / insightColumns;
     const int contextualInsightReserve = contextualInsightStrip
-        ? s((client.right - client.left) < s(1380) ? kInsightStripCompactReserve : kInsightStripWideReserve)
+        ? s(header.compact ? kInsightStripCompactReserve : kInsightStripWideReserve) * insightRows +
+              s(14) * (insightRows - 1)
         : 0;
     int panelsTop =
         state.currentPage == GuiPage::Tactics
@@ -4098,12 +4254,23 @@ void layoutWindow(AppState& state, bool scrolling) {
         panelsTop = spotlightDoc.bottom + s(kPanelGap);
     }
     const int footerHeight = std::max(s(pageLayout.footerMinHeight), s(150));
+    const int playerButtonHeight = s(28);
+    const int playerNavHeight = showTransferPages ? playerButtonHeight + s(kPanelHeaderGap) : 0;
     auto placeScrollablePanel = [&](PanelBounds& snapshotPanel, HWND label, HWND body, const RECT& docOuter) {
         const bool labelVisible = scrolling ? rectHasArea(snapshotPanel.title)
                                             : label && IsWindowVisible(label);
         const int titleHeight = labelVisible ? s(kPanelTitleHeight) : 0;
         const int titleGap = labelVisible ? s(kPanelHeaderGap) : 0;
         PanelBounds docPanel = buildPanelBounds(docOuter, titleHeight, s(kPanelContentPadding), titleGap);
+        if (showTransferPages && body == state.detailEdit) {
+            const int gap = s(6);
+            const int width = (rectWidth(docPanel.body) - gap) / 2;
+            placeScrollableWindow(state.transferPrevPlayer, docPanel.body.left, docPanel.body.top,
+                                  width, playerButtonHeight);
+            placeScrollableWindow(state.transferNextPlayer, docPanel.body.right - width, docPanel.body.top,
+                                  width, playerButtonHeight);
+            docPanel.body.top += playerNavHeight;
+        }
         snapshotPanel = projectPanelBounds(state, docPanel, true);
         if (label) {
             placeScrollableWindow(label,
@@ -4162,8 +4329,7 @@ void layoutWindow(AppState& state, bool scrolling) {
         if (!scrolling) {
             applyEditInteriorPadding(state, state.summaryEdit, 10, 8);
             applyEditInteriorPadding(state, state.detailEdit, 10, 8);
-            if (state.simulationProgressActive) hideSimulationProgressCoveredControls(state);
-        }
+            }
         syncScrollState();
         return;
     }
@@ -4529,7 +4695,7 @@ void layoutWindow(AppState& state, bool scrolling) {
     const int rightStartTop = stackedMainColumns ? footerDoc.bottom + s(kPanelGap) : (dashboardLayout ? secondTop : panelsTop);
     // Q14H.306FF: altura adicional solo para Objetivo observado.
     const int transferDetailExtraHeight =
-        state.currentPage == GuiPage::Transfers ? s(112) : 0;
+        state.currentPage == GuiPage::Transfers ? s(112) + playerNavHeight : 0;
     RECT detailDoc{rightColumnX,
                    rightStartTop,
                    rightColumnX + rightColumnWidth,
@@ -4566,7 +4732,6 @@ void layoutWindow(AppState& state, bool scrolling) {
     if (!scrolling) {
         applyEditInteriorPadding(state, state.summaryEdit, 10, 8);
         applyEditInteriorPadding(state, state.detailEdit, 10, 8);
-        if (state.simulationProgressActive) hideSimulationProgressCoveredControls(state);
     }
     syncScrollState();
 }
@@ -4632,6 +4797,18 @@ void initializeInterface(AppState& state) {
 
     state.tacticLineupSlotLabel = createControl(state, 0, L"STATIC", L"Destino", tacticLabelStyle, 0, 0, 100, 18, state.window, 0);
     state.tacticLineupSlotCombo = createControl(state, 0, L"COMBOBOX", L"", tacticComboStyle, 0, 0, 210, 280, state.window, IDC_TACTIC_LINEUP_SLOT_COMBO);
+    const DWORD pagerStyle = WS_CHILD | WS_TABSTOP | BS_OWNERDRAW;
+    state.transferPrevPage = createControl(state, 0, L"BUTTON", L"\u25C0", pagerStyle,
+                                            0, 0, 34, 28, state.window, IDC_TRANSFER_PREV_PAGE);
+    state.transferPageCombo = createControl(state, 0, L"COMBOBOX", L"",
+                                             WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                             0, 0, 108, 260, state.window, IDC_TRANSFER_PAGE_COMBO);
+    state.transferNextPage = createControl(state, 0, L"BUTTON", L"\u25B6", pagerStyle,
+                                            0, 0, 34, 28, state.window, IDC_TRANSFER_NEXT_PAGE);
+    state.transferPrevPlayer = createControl(state, 0, L"BUTTON", L"\u2039 Anterior", pagerStyle,
+                                              0, 0, 108, 28, state.window, IDC_TRANSFER_PREV_PLAYER);
+    state.transferNextPlayer = createControl(state, 0, L"BUTTON", L"Siguiente \u203A", pagerStyle,
+                                              0, 0, 108, 28, state.window, IDC_TRANSFER_NEXT_PLAYER);
     state.globalSearchEdit = createControl(state, WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 260, 28, state.window, IDC_GLOBAL_SEARCH_EDIT);
     SendMessageW(state.globalSearchEdit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Buscar jugador o club..."));
     SendMessageW(state.globalSearchEdit, EM_LIMITTEXT, 80, 0);
@@ -4759,6 +4936,7 @@ void initializeInterface(AppState& state) {
     ListView_SetTextColor(state.tableList, kThemeText);
     ListView_SetTextColor(state.squadList, kThemeText);
     ListView_SetTextColor(state.transferList, kThemeText);
+    installScrollStyles(state);
     rebuildTeamLogoImageList(state);
     state.career.initializeLeague();
     fillDivisionCombo(state, state.gameSetup.division);
@@ -4773,7 +4951,6 @@ void initializeInterface(AppState& state) {
 void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client) {
     if (!state.simulationProgressActive) return;
 
-    hideSimulationProgressCoveredControls(state);
     const std::string livePhase = state.simulationProgressPhase.empty()
                                       ? std::string()
                                       : state.simulationProgressPhase;
@@ -4785,7 +4962,10 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
         FillRect(hdc, &client, liveBackground);
         DeleteObject(liveBackground);
 
-        const int margin = s(28);
+        // Reservar espacio para la cancha tambien con escalado de Windows.
+        const int controlsDpi = std::clamp(rectHeight(client) * 96 / 735, 72, std::max(72, static_cast<int>(state.dpi)));
+        const auto controlOffset = [&](int distance) { return MulDiv(distance, controlsDpi, 96); };
+        const int margin = controlOffset(18);
         RECT shell{
             client.left + margin,
             client.top + margin,
@@ -4803,179 +4983,11 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
 
         SetBkMode(hdc, TRANSPARENT);
 
+        const bool compactControls = controlsDpi < static_cast<int>(state.dpi);
         HGDIOBJ oldFont = SelectObject(
             hdc,
-            state.sectionFont ? state.sectionFont : state.font
+            !compactControls && state.sectionFont ? state.sectionFont : state.font
         );
-
-        RECT titleRect{
-            shell.left + s(30),
-            shell.top + s(24),
-            shell.right - s(30),
-            shell.top + s(58)
-        };
-
-        SetTextColor(hdc, RGB(242, 247, 249));
-        DrawTextW(
-            hdc,
-            L"MATCH CENTER  •  PARTIDO EN VIVO",
-            -1,
-            &titleRect,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE
-        );
-
-        RECT accent{
-            shell.left + s(30),
-            shell.top + s(68),
-            shell.left + s(190),
-            shell.top + s(73)
-        };
-
-        HBRUSH accentBrush = CreateSolidBrush(kThemeAccent);
-        FillRect(hdc, &accent, accentBrush);
-        DeleteObject(accentBrush);
-
-        const std::string liveScoreRaw =
-            livePhase.size() > 9 ? livePhase.substr(9) : livePhase;
-
-        const std::wstring liveScoreText = utf8ToWide(liveScoreRaw);
-
-        SelectObject(
-            hdc,
-            state.heroFont ? state.heroFont : state.titleFont
-        );
-
-        RECT scoreRect{
-            shell.left + s(30),
-            shell.top + s(92),
-            shell.right - s(30),
-            shell.top + s(178)
-        };
-
-        SetTextColor(hdc, RGB(248, 250, 251));
-        DrawTextW(
-            hdc,
-            liveScoreText.c_str(),
-            -1,
-            &scoreRect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
-        );
-
-        SelectObject(
-            hdc,
-            state.sectionFont ? state.sectionFont : state.font
-        );
-
-        RECT detailRect{
-            shell.left + s(42),
-            shell.top + s(190),
-            shell.right - s(42),
-            shell.top + s(226)
-        };
-
-        const std::wstring liveDetailText = utf8ToWide(
-            state.simulationProgressDetail.empty()
-                ? std::string("Partido en curso.")
-                : state.simulationProgressDetail
-        );
-
-        SetTextColor(hdc, RGB(190, 214, 226));
-        DrawTextW(
-            hdc,
-            liveDetailText.c_str(),
-            -1,
-            &detailRect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
-        );
-
-        RECT eventsTitle{
-            shell.left + s(42),
-            shell.top + s(250),
-            shell.right - s(42),
-            shell.top + s(282)
-        };
-
-        SetTextColor(hdc, kThemeAccent);
-        DrawTextW(
-            hdc,
-            L"EVENTOS RECIENTES",
-            -1,
-            &eventsTitle,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE
-        );
-
-        const int eventLineHeight = s(30);
-        const int eventsTop = shell.top + s(292);
-        const int eventsBottom = shell.bottom - s(326);
-        // FOOTBALLITO_PITCH_1454Q3B
-        // Dividir solo la zona de eventos. No alterar marcador ni controles.
-        const RECT miniPitchRect{
-            shell.left + rectWidth(shell) * 55 / 100,
-            eventsTop + s(3),
-            shell.right - s(42),
-            eventsBottom - s(4)
-        };
-        const bool miniPitchVisible =
-            rectWidth(miniPitchRect) >= s(170) &&
-            rectHeight(miniPitchRect) >= s(105);
-        const int eventsTextRight = miniPitchVisible
-            ? miniPitchRect.left - s(10)
-            : shell.right - s(42);
-        if (miniPitchVisible) {
-            footballito_pitch_1454q3::draw(hdc, miniPitchRect);
-        }
-        const int maxEventRows = std::max(
-            1,
-            (eventsBottom - eventsTop) / eventLineHeight
-        );
-
-        SetTextColor(hdc, RGB(220, 231, 237));
-
-        if (state.simulationProgressEvents.empty()) {
-            RECT eventRect{
-                shell.left + s(42),
-                eventsTop,
-                eventsTextRight,
-                eventsTop + eventLineHeight
-            };
-
-            DrawTextW(
-                hdc,
-                L"Esperando eventos del partido...",
-                -1,
-                &eventRect,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE
-            );
-        } else {
-            const size_t maxVisibleEvents = std::min<size_t>(
-                state.simulationProgressEvents.size(),
-                static_cast<size_t>(maxEventRows)
-            );
-
-            const size_t firstEvent =
-                state.simulationProgressEvents.size() - maxVisibleEvents;
-
-            for (size_t i = 0; i < maxVisibleEvents; ++i) {
-                RECT eventRect{
-                    shell.left + s(42),
-                    eventsTop + static_cast<int>(i) * eventLineHeight,
-                    eventsTextRight,
-                    eventsTop + static_cast<int>(i + 1) * eventLineHeight
-                };
-
-                const std::wstring eventText = utf8ToWide(
-                    "• " + state.simulationProgressEvents[firstEvent + i]
-                );
-
-                DrawTextW(
-                    hdc,
-                    eventText.c_str(),
-                    -1,
-                    &eventRect,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
-                );
-            }
-        }
 
         // FOOTBALLITO_MODERN_MATCH_1454Q5
         // Redibujar solo la cabecera y los paneles informativos.
@@ -5051,15 +5063,16 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
         const auto visibleEvent =
             footballito_match_playback_1454q14a::eventForMinute(
                 state.matchCenter.visualActions, shownMinute);
-        modern.eventType = visibleEvent.type;
+        namespace playback = footballito_match_playback_1454q14d4;
+        // Las jugadas con secuencia pertenecen solo a la cola. No volver a
+        // reproducir la ultima del minuto cuando ya se mostro el desenlace.
+        modern.eventType = playback::hasSequence(visibleEvent.type) ? 0 : visibleEvent.type;
         modern.eventZone = visibleEvent.zone;
         modern.eventAway = visibleEvent.away;
-        // FOOTBALLITO_PLAYBACK_1454Q14D4: reproducir toda la secuencia
-        // antes de mostrar la siguiente, aunque el reloj haya avanzado.
-        // Cada incidencia del motor se consume una sola vez por indice.
-        static footballito_match_playback_1454q14d4::Controller sceneController;
-        const auto nextScene = footballito_match_playback_1454q14d4::update(
-            sceneController, state.matchCenter.visualActions,
+        if (!state.matchCenter.playback) state.matchCenter.playback = std::make_shared<MatchVisualPlayback>();
+        auto& session = *state.matchCenter.playback;
+        const auto nextScene = playback::update(
+            session.scenes, state.matchCenter.visualActions,
             shownMinute, state.matchCenter.animationFrame,
             modern.homeTeam, modern.awayTeam, modern.halftime,
             state.matchCenter.playbackSpeed); // FOOTBALLITO_QUEUE_1454Q14E3
@@ -5071,16 +5084,18 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
         }
         // FOOTBALLITO_PRESENTATION_1454Q14E: mantener la informacion anterior
         // durante la animacion para no revelar goles/incidencias futuras.
-        static footballito_match_presentation_1454q14e::Cache presentationCache;
+        state.matchCenter.refreshMatchPanels =
+            nextScene.active && nextScene.elapsed >= playback::kFramesPerSequence - 1;
         footballito_match_presentation_1454q14e::present(
-            presentationCache, modern, nextScene.active,
+            session.presentation, modern, nextScene.active,
             nextScene.clip.minute, shownMinute, state.matchCenter.animationFrame);
         const RECT modernArea{
             shell.left + s(8), shell.top + s(8),
-            shell.right - s(8), eventsBottom - s(3)
+            shell.right - s(8), shell.bottom - controlOffset(329)
         };
         // Zona animada: NO invalidar dashboard ni paneles estaticos a cada frame.
-        const int scaleDpi = std::max(72, static_cast<int>(state.dpi));
+        const int scaleDpi = std::max(72, std::min({static_cast<int>(state.dpi),
+            rectWidth(modernArea) * 96 / 990, rectHeight(modernArea) * 96 / 340}));
         const int inset2d = std::max(1, MulDiv(6, scaleDpi, 96));
         const int gap2d = std::max(1, MulDiv(10, scaleDpi, 96));
         const int areaHeight2d = modernArea.bottom - modernArea.top;
@@ -5096,12 +5111,29 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
         state.matchCenter.visualPitchRect = RECT{
             pitchLeft2d, modernArea.top + header2d + gap2d,
             pitchRight2d, modernArea.bottom - inset2d};
-        footballito_match_modern_1454q5::draw(hdc, modernArea, modern, state.dpi);
+        if (rectWidth(modernArea) >= footballito_match_modern_1454q5::px(980, scaleDpi) &&
+            rectHeight(modernArea) >= footballito_match_modern_1454q5::px(315, scaleDpi)) {
+            footballito_match_modern_1454q5::draw(hdc, modernArea, modern, scaleDpi);
+        } else {
+            // El modo de texto tambien debe respetar el resultado retenido.
+            state.matchCenter.visualPitchRect = {};
+            RECT info = modernArea;
+            InflateRect(&info, -s(12), -s(8));
+            std::string text = modern.phase;
+            if (modern.playbackHoldingResult) {
+                text += "\r\nJugada del minuto " + std::to_string(modern.minute);
+            }
+            text += "\r\n" + modern.detail;
+            for (const auto& event : modern.events) text += "\r\n" + event;
+            SetTextColor(hdc, kThemeText);
+            DrawTextW(hdc, utf8ToWide(text).c_str(), -1, &info,
+                      DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
         RECT tacticsTitleRect{
             shell.left + s(42),
-            shell.bottom - s(320),
+            shell.bottom - controlOffset(320),
             shell.right - s(42),
-            shell.bottom - s(300)
+            shell.bottom - controlOffset(300)
         };
 
         SetTextColor(hdc, RGB(155, 185, 199));
@@ -5116,9 +5148,9 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
 
         state.matchCenter.tacticsRect = RECT{
             shell.left + s(42),
-            shell.bottom - s(296),
+            shell.bottom - controlOffset(296),
             shell.right - s(42),
-            shell.bottom - s(258)
+            shell.bottom - controlOffset(258)
         };
 
         static const std::array<const char*, 5> tacticValues = {{
@@ -5193,9 +5225,9 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
 
         RECT instructionTitleRect{
             shell.left + s(42),
-            shell.bottom - s(244),
+            shell.bottom - controlOffset(244),
             shell.right - s(42),
-            shell.bottom - s(224)
+            shell.bottom - controlOffset(224)
         };
 
         SetTextColor(hdc, RGB(155, 185, 199));
@@ -5210,9 +5242,9 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
 
         state.matchCenter.instructionRect = RECT{
             shell.left + s(42),
-            shell.bottom - s(220),
+            shell.bottom - controlOffset(220),
             shell.right - s(42),
-            shell.bottom - s(122)
+            shell.bottom - controlOffset(122)
         };
 
         static const std::array<const char*, 9> instructionValues = {{
@@ -5364,30 +5396,30 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
 
         state.matchCenter.pauseRect = RECT{
             actionsLeft,
-            shell.bottom - s(108),
+            shell.bottom - controlOffset(108),
             actionsLeft + actionWidth,
-            shell.bottom - s(66)
+            shell.bottom - controlOffset(66)
         };
 
         state.matchCenter.speedRect = RECT{
             actionsLeft + actionWidth + actionGap,
-            shell.bottom - s(108),
+            shell.bottom - controlOffset(108),
             actionsLeft + actionWidth * 2 + actionGap,
-            shell.bottom - s(66)
+            shell.bottom - controlOffset(66)
         };
 
         state.matchCenter.substituteRect = RECT{
             actionsLeft + actionWidth * 2 + actionGap * 2,
-            shell.bottom - s(108),
+            shell.bottom - controlOffset(108),
             actionsLeft + actionWidth * 3 + actionGap * 2,
-            shell.bottom - s(66)
+            shell.bottom - controlOffset(66)
         };
 
         state.matchCenter.continueRect = RECT{
             actionsLeft + actionWidth * 3 + actionGap * 3,
-            shell.bottom - s(108),
+            shell.bottom - controlOffset(108),
             actionsLeft + actionWidth * 4 + actionGap * 3,
-            shell.bottom - s(66)
+            shell.bottom - controlOffset(66)
         };
 
         drawRoundedPanel(
@@ -5918,8 +5950,8 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
 
                 drawRoundedPanel(hdc, region, RGB(8, 29, 42), RGB(48, 94, 115), s(8));
                 RECT instructionHeading{
-                    region.left, region.top - s(37),
-                    region.right, region.top - s(4)
+                    region.left, state.matchCenter.tacticsRect.bottom + 1,
+                    region.right, region.top - 1
                 };
                 HBRUSH headingBackground = CreateSolidBrush(RGB(8, 29, 42));
                 FillRect(hdc, &instructionHeading, headingBackground);
@@ -6008,9 +6040,9 @@ void drawSimulationProgressOverlay(AppState& state, HDC hdc, const RECT& client)
 
         RECT footerRect{
             shell.left + s(42),
-            shell.bottom - s(52),
+            shell.bottom - controlOffset(52),
             shell.right - s(42),
-            shell.bottom - s(24)
+            shell.bottom - controlOffset(24)
         };
 
         SetTextColor(hdc, RGB(122, 151, 166));
@@ -6143,6 +6175,10 @@ void paintWindowChrome(AppState& state, HDC hdc) {
     FillRect(hdc, &client, state.backgroundBrush ? state.backgroundBrush : static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
     state.insightHotspots.clear();
 
+    if (state.simulationProgressActive) {
+        drawSimulationProgressOverlay(state, hdc, client);
+        return;
+    }
     if (state.currentPage == GuiPage::MainMenu) {
         const bool highContrast = state.settings.visualProfile == VisualProfile::HighContrast;
 
@@ -6255,7 +6291,6 @@ void paintWindowChrome(AppState& state, HDC hdc) {
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         SelectObject(hdc, oldFont);
-        drawSimulationProgressOverlay(state, hdc, client);
         return;
     }
 
@@ -6454,7 +6489,6 @@ void paintWindowChrome(AppState& state, HDC hdc) {
             drawRoundedPanel(hdc, statusCard, RGB(11, 23, 31), RGB(39, 65, 79), s(12));
         }
         SelectObject(hdc, oldFont);
-        drawSimulationProgressOverlay(state, hdc, client);
         return;
     }
 
@@ -6463,7 +6497,6 @@ void paintWindowChrome(AppState& state, HDC hdc) {
         if (rectHasArea(state.layout.statusBar)) {
             drawRoundedPanel(hdc, state.layout.statusBar, RGB(11, 23, 31), RGB(39, 65, 79), s(12));
         }
-        drawSimulationProgressOverlay(state, hdc, client);
         return;
     }
 
@@ -6479,9 +6512,11 @@ void paintWindowChrome(AppState& state, HDC hdc) {
                              ? RGB(49, 113, 105)
                              : RGB(28, 53, 65),
                          s(18));
-        drawTopMetrics(state, hdc, client);
+        const bool compact = buildHeaderLayout(state, client).compact;
+        if (compact) drawCompactClubHeader(state, hdc, client);
+        else drawTopMetrics(state, hdc, client);
 
-        const bool clubStyle = usesClubPageStyle(state.currentPage);
+        const bool clubStyle = !compact && usesClubPageStyle(state.currentPage);
         if (clubStyle) {
             const HWND fieldLabels[3] = {
                 state.divisionLabel,
@@ -6944,7 +6979,6 @@ void paintWindowChrome(AppState& state, HDC hdc) {
             drawTacticsBoard(state, hdc, boardRect);
         }
     }
-    drawSimulationProgressOverlay(state, hdc, client);
 }
 
 }  // namespace gui_win32

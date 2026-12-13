@@ -78,6 +78,7 @@ struct Player {
     std::string socialGroup;
     std::vector<std::string> traits;
     int lastRenewedSeason = -1;
+    long long wageBeforeLoan = -1;  // Older saves only stored the wage share.
 };
 
 struct HeadToHeadRecord {

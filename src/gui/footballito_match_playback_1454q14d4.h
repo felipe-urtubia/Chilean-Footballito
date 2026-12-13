@@ -31,6 +31,7 @@ struct Controller {
     int startFrame = -1;
     int lastFrame = -1;
     int lastMinute = -1;
+    std::size_t minuteLoad = 0;
     int lastStartedMinute = -1;
     int lastPresentedElapsed = 0;
     int activeLength = kFramesPerSequence; // FOOTBALLITO_LAG_1454Q14E4
@@ -60,17 +61,18 @@ inline int clipLengthForSpeed(int speed, int lagMinutes = 0) {
     if (lagMinutes >= 1) return std::min(base, 32);
     return base;
 }
-// FOOTBALLITO_PREVENTIVE_1454Q14F36
-// Presupuestar el tiempo de CADA escena antes de que el atraso aparezca.
-// 28 frames a 1x caben en el intervalo estandar de ~33 frames por minuto.
-// Si hay escenas en cola, cada una dura menos, manteniendo las cuatro fases.
+// Un minuto rapido dura 1000 ms, uno normal 3300 ms. Mantener unas
+// 33 actualizaciones virtuales por minuto, sin acelerar el reloj del motor.
+inline int frameIntervalMs(int minuteDelayMs) {
+    return std::clamp(minuteDelayMs / 33, 1, 100);
+}
+
+// Reservar unas actualizaciones para el marcador. El reparto se mantiene
+// hasta la ultima jugada del minuto, aunque la cola se vaya vaciando.
 inline int clipLengthForLoad(int speed, int lagMinutes, std::size_t queued) {
-    int frames = clipLengthForSpeed(speed, lagMinutes);
-    if (speed <= 1) frames = std::min(frames, 28);
-    if (queued >= 5) frames = std::min(frames, 12);
-    else if (queued >= 3) frames = std::min(frames, 16);
-    else if (queued >= 1) frames = std::min(frames, 20);
-    return std::max(12, frames);
+    const int count = 1 + static_cast<int>(std::min(queued, kMaxQueuedClips));
+    const int budget = lagMinutes > 0 ? 12 : 28;
+    return std::max(4, std::min(clipLengthForSpeed(speed, lagMinutes), budget / count));
 }
 
 // Una misma incidencia conserva su identidad aunque cambie el orden de los
@@ -95,6 +97,7 @@ inline Presented update(Controller& state, const EventSequence& events,
         state.lastPresentedElapsed = 0;
         if (entersSecondHalf) state.lastStartedMinute = std::max(45, state.lastStartedMinute);
     }
+    if (state.lastMinute != shownMinute || halftime) state.minuteLoad = 0;
     // Escanear los snapshots enteros; NO reiniciar al reducirse su tamano.
     // Una clave es minuto/tipo/zona/equipo + ordinal dentro del snapshot.
     std::map<std::string, unsigned int> countThisSnapshot;
@@ -137,15 +140,14 @@ inline Presented update(Controller& state, const EventSequence& events,
             state.lastPresentedElapsed = 0;
             state.visualProgress = 0.0;
         }
+        state.minuteLoad = std::max(state.minuteLoad, state.pending.size() + (state.active ? 1u : 0u));
         if (!state.active && !state.pending.empty()) {
             state.activeClip = state.pending.front();
             state.pending.erase(state.pending.begin());
             state.startFrame = animationFrame;
             state.progressFrame = animationFrame;
             state.visualProgress = 0.0;
-            state.activeLength = clipLengthForLoad(playbackSpeed,
-                std::max(0, shownMinute - state.activeClip.minute),
-                state.pending.size());
+            state.activeLength = kFramesPerSequence;
             state.active = true;
             state.lastPresentedElapsed = 0;
             state.lastStartedMinute = std::max(state.lastStartedMinute, state.activeClip.minute);
@@ -157,9 +159,8 @@ inline Presented update(Controller& state, const EventSequence& events,
         out.clip = state.activeClip;
         // El tiempo del reloj puede aumentar MIENTRAS el clip esta activo.
         // Acelerar solo su progreso visual; nunca tocar incidencias del motor.
-        state.activeLength = clipLengthForLoad(playbackSpeed,
-            std::max(0, shownMinute - state.activeClip.minute),
-            state.pending.size());
+        state.activeLength = std::min(state.activeLength, clipLengthForLoad(playbackSpeed,
+            std::max(0, shownMinute - state.activeClip.minute), state.minuteLoad - 1));
         const int deltaFrames = std::max(0, animationFrame - state.progressFrame);
         if (deltaFrames > 0) {
             state.visualProgress = std::min(static_cast<double>(kFramesPerSequence - 1),

@@ -194,6 +194,7 @@ if(WIN32)
         src/gui/gui_audio.cpp
         src/gui/gui.cpp
         src/gui/gui_actions.cpp
+        src/gui/gui_dialogs.cpp
         src/gui/gui_layout.cpp
         src/gui/gui_runtime.cpp
         src/gui/gui_shared.cpp

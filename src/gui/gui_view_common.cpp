@@ -1,6 +1,7 @@
 #include "career/league_fixture_dates.h"
 #include "career/board_objective.h"
 #include "gui/gui_view_builders.h"
+#include "transfers/transfer_market.h"
 
 #ifdef _WIN32
 
@@ -26,6 +27,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace gui_win32 {
@@ -452,12 +454,15 @@ bool youthMatchesFilter(const Player& player, const std::string& filter) {
     return player.age <= 23;
 }
 
-std::string expectedRoleLabel(const Team& team, const Player& player) {
-    int avg = team.getAverageSkill();
+static std::string expectedRoleLabel(int avg, const Player& player) {
     if (player.skill >= avg + 6) return "Titular esperado";
     if (player.potential >= player.skill + 8) return "Proyecto";
     if (player.skill >= avg - 2) return "Rotacion fuerte";
     return "Rotacion";
+}
+
+std::string expectedRoleLabel(const Team& team, const Player& player) {
+    return expectedRoleLabel(team.getAverageSkill(), player);
 }
 
 std::string playerInterestLabel(const Career& career, const Team& seller, const Player& player) {
@@ -1058,31 +1063,34 @@ ListPanelModel buildTransferPipelineModel(const Career& career) {
     return model;
 }
 
-std::vector<TransferPreviewItem> buildTransferTargets(const Career& career, const std::string& filter, const std::string& searchQuery) {
+std::vector<TransferPreviewItem> buildTransferTargets(const Career& career,
+                                                      const ClubTransferStrategy& strategy,
+                                                      const std::string& filter,
+                                                      const std::string& searchQuery) {
     std::vector<TransferPreviewItem> rows;
     if (!career.myTeam) return rows;
     const Team& buyer = *career.myTeam;
-    const ClubTransferStrategy strategy = ai_transfer_manager::buildClubTransferStrategy(career, buyer);
-    const std::vector<SearchResult> searchResults = searchQuery.empty()
-        ? std::vector<SearchResult>{}
-        : global_search::PlayerSearchEngine::search(searchQuery);
+    std::map<std::string, std::set<std::string>> searchMatches;
+    if (!searchQuery.empty()) {
+        for (const auto& result : global_search::PlayerSearchEngine::search(searchQuery)) {
+            searchMatches[result.clubName].insert(result.playerName);
+        }
+    }
 
     for (const auto& seller : career.allTeams) {
         if (&seller == career.myTeam) continue;
+        const auto matches = searchMatches.find(seller.name);
+        if (!searchQuery.empty() && matches == searchMatches.end()) continue;
         for (const auto& player : seller.players) {
+            if (matches != searchMatches.end() && !matches->second.count(player.name)) continue;
             std::string position = normalizePosition(player.position);
-            if (!searchQuery.empty()) {
-                const bool matchesSearch = std::any_of(searchResults.begin(), searchResults.end(), [&](const SearchResult& result) {
-                    return result.playerName == player.name && result.clubName == seller.name;
-                });
-                if (!matchesSearch) continue;
-            }
             if (filter == "Sub-23" && player.age > 23) continue;
             if (filter == "Potencial 75+" && player.potential < 75) continue;
             if (filter == "ARQ" || filter == "DEF" || filter == "MED" || filter == "DEL") {
                 if (position != filter) continue;
             }
-            if (player.age > 35 || player.onLoan) continue;
+            if (player.age > 35 || player.onLoan ||
+                transfer_market::hasPendingPreContract(career, seller.name, player.name)) continue;
 
             const TransferTarget target = ai_transfer_manager::evaluateTarget(career, buyer, seller, player, strategy);
             const long long upfrontPackage = target.expectedFee + target.expectedAgentFee;
@@ -1106,7 +1114,7 @@ std::vector<TransferPreviewItem> buildTransferTargets(const Career& career, cons
                 seller.name,
                 transferRadarLabel(target),
                 transferMarketLabel(target),
-                expectedRoleLabel(buyer, player),
+                expectedRoleLabel(strategy.averageStarterSkill, player),
                 target.scoutingNote,
                 manager_advice::buildTransferCompetitionLabel(career, seller, player, target),
                 manager_advice::buildTransferActionLabel(career, seller, player, target),
@@ -1126,7 +1134,6 @@ std::vector<TransferPreviewItem> buildTransferTargets(const Career& career, cons
         if (left.totalScore != right.totalScore) return left.totalScore > right.totalScore;
         return left.expectedFee + left.expectedAgentFee < right.expectedFee + right.expectedAgentFee;
     });
-    if (rows.size() > 20) rows.resize(20);
     return rows;
 }
 

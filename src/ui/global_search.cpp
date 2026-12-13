@@ -48,11 +48,7 @@ std::vector<SearchResult> PlayerSearchEngine::search(const std::string& query) {
         }
     }
     
-    // Limitar a 20 resultados
-    if (results.size() > 20) {
-        results.resize(20);
-    }
-    
+    // Fichajes filtra, ordena y pagina despues de descartar jugadores no disponibles.
     return results;
 }
 

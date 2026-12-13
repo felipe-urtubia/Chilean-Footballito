@@ -8,6 +8,9 @@
 
 namespace transfer_market {
 
+long long directSaleFee(const Player& player);
+long long outgoingLoanFee(const Player& player);
+bool hasPendingPreContract(const Career& career, const std::string& club, const std::string& player);
 bool isTransferWindowOpen(const Career& career);
 int nextTransferWindowWeek(const Career& career);
 std::string transferWindowLabel(const Career& career);

@@ -2,6 +2,7 @@
 #include "simulation/match_center_renderer.h"
 #include "simulation/match_center_state.h"
 #include "../src/gui/footballito_match_playback_1454q14d4.h"
+#include "../src/gui/footballito_match_presentation_1454q14e.h"
 #include "../src/gui/footballito_match_sequence_1454q14d.h"
 
 #include <array>
@@ -595,6 +596,80 @@ void testPreventiveVisualPlaybackQ14F36() {
                "Q14F36 2D acelera escena activa al aumentar la cola");
 }
 
+void testMatchPlaybackTiming() {
+    namespace pb = footballito_match_playback_1454q14d4;
+    std::vector<pb::Clip> events;
+    for (int m = 1; m <= 40; ++m) {
+        // Tres jugadas en un minuto, dos en el siguiente y un minuto sin eventos.
+        const int counts[] = {1, 3, 2, 1, 0};
+        for (int n = 0; n < counts[m % 5]; ++n) {
+            events.push_back({m, n == 1 ? 3 : 1, n + 1, false});
+        }
+    }
+    for (int ms : {1000, 3300, 5000}) {
+        for (int speed : {1, 2, 4}) {
+            pb::Controller controller;
+            std::size_t completed = 0;
+            int phases = 0;
+            int lag = 0;
+            bool ordered = true;
+            const int tick = pb::frameIntervalMs(ms);
+            for (int frame = 0; frame * tick < 45 * ms; frame += speed) {
+                const int minute = frame * tick / ms + 1;
+                const auto scene = pb::update(controller, events, minute, frame, "A", "B", false, speed);
+                if (!scene.active) continue;
+                lag = std::max(lag, minute - scene.clip.minute);
+                if (completed >= events.size() || scene.clip.minute > minute ||
+                    scene.clip.minute != events[completed].minute || scene.clip.zone != events[completed].zone) {
+                    ordered = false;
+                    break;
+                }
+                phases |= 1 << (scene.elapsed / 12);
+                if (scene.elapsed == pb::kFramesPerSequence - 1) {
+                    ordered = ordered && phases == 15;
+                    ++completed;
+                    phases = 0;
+                }
+            }
+            assertTest(ordered && completed == events.size() && lag <= 1,
+                       "2D conserva el orden, las cuatro fases y el ritmo con " +
+                           std::to_string(ms) + " ms a " + std::to_string(speed) + "x");
+        }
+    }
+}
+
+void testMatchScoreAfterScene() {
+    namespace display = footballito_match_presentation_1454q14e;
+    struct View {
+        std::string homeTeam = "A", awayTeam = "B", phase, detail;
+        std::vector<std::string> events;
+        int minute = 0, simulationClockMinute = 0;
+        bool playbackHoldingResult = false;
+    };
+    display::Cache cache;
+    auto show = [&](int minute, int clip, int frame, const std::string& result) {
+        View v;
+        v.minute = minute;
+        v.phase = result;
+        v.detail = result;
+        v.events = {result};
+        display::present(cache, v, clip != 0, clip, minute, frame);
+        return v;
+    };
+    show(7, 0, 0, "0-0");
+    const auto goal = show(8, 8, 1, "1-0");
+    const auto pending = show(9, 8, 2, "1-1");
+    const auto following = show(9, 9, 3, "1-1");
+    const auto done = show(9, 0, 4, "1-1");
+    assertTest(goal.phase == "0-0" && pending.phase == "0-0" && pending.minute == 8 &&
+                   pending.simulationClockMinute == 9 && following.phase == "1-0" &&
+                   following.detail == "1-0" && following.events.front() == "1-0" &&
+                   done.phase == "1-1" && !done.playbackHoldingResult,
+               "2D libera el marcador de la jugada terminada sin revelar la siguiente");
+    const auto next = show(1, 1, 0, "0-1");
+    assertTest(next.phase.empty() && next.detail.empty(), "2D no reutiliza el marcador de otro partido");
+}
+
 void testShowMatchCenterPlayback() {
 
     Team home;
@@ -888,6 +963,8 @@ void runMatchCenterTests() {
     testShowMatchCenterPlayback();
     testAdaptiveVisualPlaybackQ14F27();
     testPreventiveVisualPlaybackQ14F36();
+    testMatchPlaybackTiming();
+    testMatchScoreAfterScene();
     testInteractiveFinalSummaryOutput();
     testManagerDecisionInput();
     testFinalState();

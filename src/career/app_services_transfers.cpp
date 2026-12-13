@@ -23,6 +23,16 @@ ServiceResult failure(const string& message) {
     return result;
 }
 
+string incomingPlayerRestriction(const Career& career, const Team& seller, const string& playerName) {
+    if (transfer_market::hasPendingPreContract(career, seller.name, playerName)) {
+        return "El jugador ya tiene un precontrato pendiente.";
+    }
+    if (team_mgmt::playerIndexByName(*career.myTeam, playerName) >= 0) {
+        return "El jugador ya existe en la plantilla compradora.";
+    }
+    return "";
+}
+
 string debtRestrictionMessage(const Career& career, long long transferCost, long long playerWage) {
     if (!career.myTeam) return "No hay una carrera activa.";
     if (!career.debtStatus.canBuyPlayers) {
@@ -164,12 +174,8 @@ ServiceResult finalizeInteractiveTransferService(
             "El jugador ya no pertenece al club vendedor.");
     }
 
-    if (team_mgmt::playerIndexByName(
-            buyer, clubSession.playerName) >= 0) {
-
-        return failure(
-            "El jugador ya existe en la plantilla compradora.");
-    }
+    const string playerRestriction = incomingPlayerRestriction(career, *seller, clubSession.playerName);
+    if (!playerRestriction.empty()) return failure(playerRestriction);
 
     const int maximumSquad = getCompetitionConfig(
         buyer.division).maxSquadSize;
@@ -471,6 +477,8 @@ ServiceResult buyTransferTargetService(Career& career,
     if (!seller || seller == career.myTeam) return failure("No se encontro el club vendedor.");
     int sellerIdx = team_mgmt::playerIndexByName(*seller, playerName);
     if (sellerIdx < 0) return failure("No se encontro el jugador seleccionado.");
+    const string playerRestriction = incomingPlayerRestriction(career, *seller, playerName);
+    if (!playerRestriction.empty()) return failure(playerRestriction);
     int maxSquadSize = getCompetitionConfig(career.myTeam->division).maxSquadSize;
     if (maxSquadSize > 0 && static_cast<int>(career.myTeam->players.size()) >= maxSquadSize) {
         return failure("Tu plantel ya alcanzo el maximo permitido para la division.");
@@ -540,6 +548,8 @@ ServiceResult triggerReleaseClauseService(Career& career,
     if (!seller || seller == career.myTeam) return failure("No se encontro el club vendedor.");
     int sellerIdx = team_mgmt::playerIndexByName(*seller, playerName);
     if (sellerIdx < 0) return failure("No se encontro el jugador seleccionado.");
+    const string playerRestriction = incomingPlayerRestriction(career, *seller, playerName);
+    if (!playerRestriction.empty()) return failure(playerRestriction);
     int maxSquadSize = getCompetitionConfig(career.myTeam->division).maxSquadSize;
     if (maxSquadSize > 0 && static_cast<int>(career.myTeam->players.size()) >= maxSquadSize) {
         return failure("Tu plantel ya alcanzo el maximo permitido para la division.");
@@ -608,16 +618,13 @@ ServiceResult signPreContractService(Career& career,
     if (!seller || seller == career.myTeam) return failure("No se encontro el club del jugador.");
     int sellerIdx = team_mgmt::playerIndexByName(*seller, playerName);
     if (sellerIdx < 0) return failure("No se encontro el jugador seleccionado.");
+    const string playerRestriction = incomingPlayerRestriction(career, *seller, playerName);
+    if (!playerRestriction.empty()) return failure(playerRestriction);
     const Player& player = seller->players[static_cast<size_t>(sellerIdx)];
     if (player.onLoan) return failure("No se puede firmar precontrato con un jugador cedido.");
     if (player.contractWeeks > 12) return failure("El jugador aun no es elegible para precontrato.");
     ensureTeamIdentity(*career.myTeam);
     ensureTeamIdentity(*seller);
-    for (const auto& move : career.pendingTransfers) {
-        if (move.playerName == player.name && move.toTeam == career.myTeam->name && move.preContract) {
-            return failure("Ese jugador ya tiene un precontrato pendiente con tu club.");
-        }
-    }
 
     NegotiationState negotiation =
         runPreContractNegotiation(career, *career.myTeam, *seller, player, profile, promise);
@@ -930,9 +937,12 @@ ServiceResult sellPlayerService(Career& career, const string& playerName) {
     if (team.players.size() <= 18) return failure("Debes mantener al menos 18 jugadores en plantel.");
     int index = team_mgmt::playerIndexByName(team, playerName);
     if (index < 0) return failure("No se encontro el jugador seleccionado.");
-    const Player& player = team.players[static_cast<size_t>(index)];
-    if (player.onLoan && !player.parentClub.empty()) return failure("No puedes vender un jugador cedido.");
-    long long transferFee = max(10000LL, player.value * 105 / 100);
+    const Player player = team.players[static_cast<size_t>(index)];
+    if (player.onLoan) return failure("No puedes vender un jugador cedido.");
+    if (transfer_market::hasPendingPreContract(career, team.name, player.name)) {
+        return failure("El jugador ya tiene un precontrato pendiente.");
+    }
+    const long long transferFee = transfer_market::directSaleFee(player);
     team.budget += transferFee;
     team_mgmt::detachPlayerFromSelections(team, player.name);
     team_mgmt::applyDepartureShock(team, player);
@@ -957,6 +967,8 @@ ServiceResult loanInPlayerService(Career& career,
     if (!seller || seller == career.myTeam) return failure("No se encontro el club de origen.");
     int sellerIdx = team_mgmt::playerIndexByName(*seller, playerName);
     if (sellerIdx < 0) return failure("No se encontro el jugador seleccionado.");
+    const string playerRestriction = incomingPlayerRestriction(career, *seller, playerName);
+    if (!playerRestriction.empty()) return failure(playerRestriction);
     int maxSquadSize = getCompetitionConfig(career.myTeam->division).maxSquadSize;
     if (maxSquadSize > 0 && static_cast<int>(career.myTeam->players.size()) >= maxSquadSize) {
         return failure("Tu plantel ya alcanzo el maximo permitido para la division.");
@@ -976,9 +988,12 @@ ServiceResult loanInPlayerService(Career& career,
     player.onLoan = true;
     player.parentClub = seller->name;
     player.loanWeeksRemaining = loanWeeks;
+    player.wageBeforeLoan = player.wage;
     player.wage = wageShare;
     career.myTeam->budget -= fee;
     seller->budget += fee;
+    team_mgmt::detachPlayerFromSelections(*seller, player.name);
+    eraseNamedSelection(career.scoutingShortlist, seller->name + "|" + player.name);
     seller->players.erase(seller->players.begin() + sellerIdx);
     career.myTeam->addPlayer(player);
     career.addNews(player.name + " llega a prestamo desde " + seller->name + ".");
@@ -1016,13 +1031,20 @@ ServiceResult loanOutPlayerService(Career& career,
     if (player.onLoan) return failure("No puedes ceder un jugador que ya esta prestado.");
 
     loanWeeks = clampInt(loanWeeks, 8, 26);
-    long long fee = max(10000LL, player.value / 12);
+    if (transfer_market::hasPendingPreContract(career, team.name, player.name)) {
+        return failure("El jugador ya tiene un precontrato pendiente.");
+    }
+    if (team_mgmt::playerIndexByName(*receiver, player.name) >= 0) {
+        return failure("El club destino ya tiene un jugador con ese nombre.");
+    }
+    const long long fee = transfer_market::outgoingLoanFee(player);
+    if (receiver->budget < fee) return failure("El club destino no puede pagar la cesion.");
     player.onLoan = true;
     player.parentClub = team.name;
     player.loanWeeksRemaining = loanWeeks;
     receiver->addPlayer(player);
     team.budget += fee;
-    receiver->budget = max(0LL, receiver->budget - fee);
+    receiver->budget -= fee;
     team_mgmt::detachPlayerFromSelections(team, player.name);
     team.players.erase(team.players.begin() + index);
     career.addNews(player.name + " sale a prestamo hacia " + receiver->name + ".");

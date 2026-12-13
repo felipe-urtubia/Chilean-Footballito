@@ -1,6 +1,5 @@
 #include "transfers/negotiation_system.h"
 
-#include "career/dressing_room_service.h"
 #include "career/career_reports.h"
 #include "engine/manager_stress.h"
 #include "utils.h"
@@ -210,17 +209,20 @@ int clubAppealScore(const Career& career, const Team& team) {
     return clampInt(score, 20, 99);
 }
 
-int projectAppealAdjustment(const Career& career, const Team& buyer, const Player& player) {
+ClubAppealFactors buildClubAppealFactors(const Career& career, const Team& team) {
+    return {clubAppealScore(career, team), dressingRoomClimate(team), promisesAtRisk(team, career.currentWeek)};
+}
+
+static int projectAppealAdjustment(const ClubAppealFactors& factors, const Team& buyer, const Player& player) {
     int adjustment = 0;
-    const DressingRoomSnapshot dressing = dressing_room_service::buildSnapshot(buyer, career.currentWeek);
-    if (dressing.climate == "Fuerte") adjustment += 5;
-    else if (dressing.climate == "Tenso") adjustment -= 6;
-    if (dressing.promiseRiskCount >= 2) adjustment -= 4;
+    if (factors.climate == "Fuerte") adjustment += 5;
+    else if (factors.climate == "Tenso") adjustment -= 6;
+    if (factors.promiseRiskCount >= 2) adjustment -= 4;
     if (buyer.youthIdentity == "Cantera estructurada" && player.age <= 21) adjustment += 7;
     if (buyer.transferPolicy == "Cantera y valor futuro" && player.age <= 22) adjustment += 5;
     if (player.adaptation >= 72) adjustment += 3;
     if (player.personality == "Profesional") adjustment += 2;
-    if (player.personality == "Temperamental" && dressing.climate != "Fuerte") adjustment -= 4;
+    if (player.personality == "Temperamental" && factors.climate != "Fuerte") adjustment -= 4;
     if (buyer.headCoachStyle == "Intensidad" && playerHasTrait(player, "Presiona")) adjustment += 4;
     if (buyer.clubStyle == "Ataque por bandas" &&
         (normalizePosition(player.position) == "DEF" || normalizePosition(player.position) == "DEL")) {
@@ -237,12 +239,22 @@ bool playerRejectsMove(const Career& career,
                        const Player& player,
                        NegotiationPromise promise,
                        string& reason) {
-    int appeal = clubAppealScore(career, buyer) + projectAppealAdjustment(career, buyer, player);
+    return playerRejectsMove(buildClubAppealFactors(career, buyer), buyer, seller, player, promise, reason);
+}
+
+bool playerRejectsMove(const ClubAppealFactors& factors,
+                       const Team& buyer,
+                       const Team& seller,
+                       const Player& player,
+                       NegotiationPromise promise,
+                       string& reason) {
+    int appeal = factors.score + projectAppealAdjustment(factors, buyer, player);
     int threshold = teamPrestigeScore(seller) + player.ambition / 4 + agentDifficulty(player) / 6;
     if (promise == NegotiationPromise::Starter) appeal += 8;
     else if (promise == NegotiationPromise::Rotation) appeal += 3;
     else if (promise == NegotiationPromise::Prospect && player.age <= 21) appeal += 5;
-    if (squadCompetitionAtRole(buyer, player) >= 3 && promise != NegotiationPromise::Starter) {
+    const int competition = squadCompetitionAtRole(buyer, player);
+    if (competition >= 3 && promise != NegotiationPromise::Starter) {
         threshold += 8;
     }
     if (buyer.debt > buyer.sponsorWeekly * 18) threshold += 4;
@@ -250,9 +262,9 @@ bool playerRejectsMove(const Career& career,
 
     if (teamPrestigeScore(buyer) + 4 < teamPrestigeScore(seller)) {
         reason = player.name + " rechaza la propuesta por la diferencia de reputacion entre clubes.";
-    } else if (squadCompetitionAtRole(buyer, player) >= 3) {
+    } else if (competition >= 3) {
         reason = player.name + " no ve claro el espacio competitivo sin una promesa mas fuerte.";
-    } else if (dressing_room_service::buildSnapshot(buyer, career.currentWeek).climate == "Tenso") {
+    } else if (factors.climate == "Tenso") {
         reason = player.name + " detecta un vestuario inestable y pide mas garantias antes de aceptar.";
     } else {
         reason = "El agente de " + player.name + " considera insuficiente el proyecto deportivo.";
@@ -341,14 +353,15 @@ long long negotiatedWageDemand(const Career& career,
     double stressModifier = getStressNegotiationModifier(career.managerStress);
     wage = static_cast<long long>(wage * stressModifier);
     
-    const int projectAdjustment = projectAppealAdjustment(career, buyer, player);
+    const ClubAppealFactors factors = buildClubAppealFactors(career, buyer);
+    const int projectAdjustment = projectAppealAdjustment(factors, buyer, player);
     wage = wage * (100 + agentDifficulty(player) / 14) / 100;
     if (competingClubPresent) wage = wage * 106 / 100;
     if (teamPrestigeScore(buyer) + 4 < teamPrestigeScore(seller)) wage = wage * 103 / 100;
     if (promise == NegotiationPromise::Starter) wage = wage * 102 / 100;
     if (promise == NegotiationPromise::Prospect && player.age <= 21) wage = wage * 97 / 100;
     if (buyer.debt > buyer.sponsorWeekly * 18) wage = wage * 102 / 100;
-    if (clubAppealScore(career, buyer) > clubAppealScore(career, seller) + 10) wage = wage * 97 / 100;
+    if (factors.score > clubAppealScore(career, seller) + 10) wage = wage * 97 / 100;
     if (projectAdjustment >= 8) wage = wage * 96 / 100;
     else if (projectAdjustment <= -6) wage = wage * 105 / 100;
     return max(player.wage, wage);

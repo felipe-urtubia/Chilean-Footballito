@@ -46,7 +46,10 @@ inline std::string sha256(const std::string& content) {
         0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,
         0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u
     }};
-    std::vector<std::uint8_t> bytes(content.begin(), content.end());
+    std::vector<std::uint8_t> bytes;
+    // Reservar tambien el separador, hasta 63 ceros y los 8 bytes de longitud.
+    bytes.reserve(content.size() + 72);
+    bytes.insert(bytes.end(), content.begin(), content.end());
     const std::uint64_t bitLength = static_cast<std::uint64_t>(bytes.size()) * 8u;
     bytes.push_back(0x80u);
     while ((bytes.size() % 64) != 56) bytes.push_back(0);

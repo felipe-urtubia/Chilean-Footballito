@@ -13956,3 +13956,182 @@ Al cruzar el borde superior del área de lectura, una tabla o un informe podía 
 - **Match Center 2D.** La incidencia de desplazamiento corregida aquí es independiente de los paneles blancos transitorios al terminar un partido. Se conservan los pendientes anteriores de sincronización y las seis pruebas de dificultad aplazadas.
 
 <!-- FIN_ANEXO_ESCUDOS_INTERFAZ_DESPLAZAMIENTO_FOOTBALLITO_20261212 -->
+
+<!-- INICIO_ANEXO_CARRERA_MATCH_CENTER_FICHAJES_VENTANAS_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Interfaz de carrera, Match Center 2D, Fichajes y ventanas personalizadas
+
+Continuación del trabajo del 12 y 13 de diciembre de 2026. Los anexos anteriores conservan el detalle de la limpieza, los escudos de los 88 clubes, la extensión del diseño de Liga a las cinco pestañas restantes y la corrección de los paneles que desaparecían al desplazarse.
+
+### 1. Publicación en GitHub y punto de partida
+
+- [x] Se publicó en `main` el commit `bf3beb4`, «feat: actualizar la carrera, el Match Center 2D y la interfaz de Footballito». La publicación reunió cambios en 177 archivos e incluyó una descripción de las mejoras y las pruebas.
+- El commit incorporó actualizaciones de las competiciones y calendarios de 2026, Lota Schwager en Segunda, seguimiento de temporadas, estadios, fichajes, renovaciones, integridad y recuperación de partidas, simulación, decisiones tácticas y reproducción 2D.
+- También incluyó el icono del juego, los nueve escudos actualizados de Segunda y el de Colo-Colo, las mejoras de navegación y desplazamiento, las pruebas y la documentación. La batería de esa versión terminó con 246 pruebas aprobadas.
+- Al cierre de este anexo, `main` y la referencia local `origin/main` apuntan a `bf3beb4`. Los cambios que se describen a continuación están instalados y verificados localmente. Queda pendiente su publicación.
+
+### 2. Cinco mejoras de la interfaz de carrera
+
+**Implementado**
+
+1. Se compactó la cabecera en ventanas con menos espacio. El escudo, el club y la división se muestran juntos y se mantiene editable el nombre del mánager.
+2. Se reorganizaron las tarjetas, los indicadores y las acciones según el ancho disponible y la escala de pantalla. Se reservaron áreas para los controles y la cancha de Tácticas.
+3. Se adaptaron las barras de desplazamiento a la paleta del juego, conservando el uso de la rueda, el teclado y el arrastre.
+4. Se fijaron los títulos de las columnas mientras se recorren las tablas. Los encabezados siguen el desplazamiento horizontal y conservan el orden y el ancho de las columnas.
+5. Se añadió memoria por pestaña para el filtro y la posición de lectura de la página, las tablas y los informes. Los accesos directos respetan el filtro solicitado. Al cambiar de carrera se reinician las posiciones.
+
+**Verificado**
+
+- Se recorrieron las diez pestañas en varios tamaños de ventana, incluidas las vistas compactas. El registro de cabeceras terminó con **110 comprobaciones y 0 fallos**. Se verificó el regreso a la pestaña anterior con su filtro y desplazamiento.
+- Se incorporaron `compact_career_headers` y `career_tab_memory`. La batería Release alcanzó **248 pruebas aprobadas**.
+
+### 3. Nueva carrera y aparición de los selectores
+
+**Incidencia y solución**
+
+Al pulsar «Nueva carrera» aparecía un fondo blanco antes del formulario. Se prepararon los campos mientras aún estaban ocultos, se agrupó la presentación de los controles y se dibujó la pantalla en memoria. Después se eliminó una segunda actualización completa para que los selectores aparecieran antes.
+
+- La selección de división y equipo usa el catálogo oficial de la nueva carrera. Preparar el formulario, cambiar de club o volver al menú conserva la carrera que estaba activa.
+- La vista previa responde al nombre del mánager y al equipo elegido. Al reducir la ventana, los selectores y las acciones permanecen accesibles y la vista previa puede desplazarse.
+- En tres aperturas de prueba, el primer dibujo completo pasó de **336–356 ms** a **84–92 ms**. Se comprobaron las cinco divisiones con 16, 16, 14, 14 y 28 equipos, **88 clubes en total**.
+- Se verificó la distribución a 1100 × 560, 1280 × 662, 1366 × 768 y 1920 × 1080. Se añadió `new_career_form_catalog` y pasaron **249 pruebas**.
+- [x] El usuario confirmó que desapareció la pantalla blanca y que la apertura optimizada funcionó después de reiniciar el juego.
+
+### 4. Match Center 2D y cierre de partido
+
+- Se ajustó el ritmo de reproducción a la velocidad de la simulación. Las jugadas de un mismo minuto se reproducen en orden y se evita repetir la última cuando ya se mostró su desenlace.
+- El marcador, el minuto visible, el relato y la cronología esperan a que termine la jugada correspondiente. Se separó el reloj de simulación del minuto presentado y se evitó arrastrar el resultado de un partido anterior.
+- Durante la reproducción se limita el redibujo de la cancha y se actualizan los paneles cuando cambia la información. Se mantuvieron ocultos los controles del club durante la transición al resumen final y se recuperaron al cerrarlo. El resumen se dibuja en memoria antes de presentarlo.
+- Se probaron **56 jugadas por combinación** con intervalos de 1.000, 3.300 y 5.000 ms y velocidades de 1×, 2× y 4×. En las nueve combinaciones se completaron las 56 jugadas respetando las cuatro fases. A 4× se observó como máximo un minuto simulado de desfase en dos combinaciones.
+- La prueba de cierre cubrió cuatro tamaños de ventana. No se detectaron controles del club visibles durante la transición y se verificó su restauración. El usuario confirmó el funcionamiento tras reiniciar.
+- [x] Se añadieron pruebas de ritmo y de publicación del marcador después de cada escena. El registro de Match Center terminó con **59 comprobaciones correctas y 0 fallos**. La batería Release alcanzó **260 pruebas aprobadas**.
+
+### 5. Revisión funcional de Fichajes
+
+**Operaciones, plantillas y finanzas**
+
+- Se habilitó «Vender» desde Fichajes con selección de un jugador propio. La confirmación indica el importe y el sueldo semanal liberado. Se corrigió el uso del nombre del jugador después de retirarlo de la plantilla y se bloqueó la venta de cedidos.
+- Se probaron las negociaciones con el club y el representante, las contraofertas, la cancelación y la confirmación de la compra. Se contrastaron el coste de entrada, el ingreso del vendedor, el salario pactado, la plantilla y el seguimiento del jugador.
+- Para las cesiones salientes se excluyen los destinos que no pueden pagar el cargo. Si la operación se rechaza, ambos clubes conservan su saldo y plantilla. Si se aprueba, el ingreso coincide con lo descontado al receptor.
+- Se limpian las selecciones de alineación, banquillo y lanzadores cuando procede, además del seguimiento de objetivos incorporados. Se comprobó el regreso de dos jugadores cedidos por 20 y 26 semanas.
+- Se añadió `Player::wageBeforeLoan` para recuperar el salario original al volver de una cesión con sueldo parcial, incluso después de guardar y cargar. El dato se escribe como campo opcional. Las cesiones antiguas que solo guardaron el sueldo parcial carecen de información para reconstruir el importe original.
+- Se protegieron los precontratos frente a operaciones duplicadas, traspasos de la IA y el vencimiento del contrato de origen. Se probó el guardado, la carga y el cambio de temporada. El jugador se incorpora una sola vez, empieza a cobrar en destino al llegar y no se vuelve a descontar el paquete de firma.
+
+**Filtros, búsqueda y rendimiento**
+
+- Se sincronizaron la fila visible, la ficha, el jugador y el club. Si el filtro excluye al jugador anterior, se selecciona el primero disponible. Si no quedan resultados, se limpia la ficha y se desactivan las acciones que requieren un objetivo.
+- Se probaron los nueve filtros, la búsqueda global con Ctrl+F, la vuelta al filtro anterior con Escape, la lista de seguimiento y el regreso desde Plantilla y Finanzas.
+- Al seleccionar otra fila se reutilizan los objetivos ya calculados y se actualiza solo el informe. En seis cambios de jugador, la duración medida pasó de **3.407–3.484 ms a 16 ms o menos por selección**. Los tiempos corresponden a este equipo y a la carrera de prueba.
+- [x] Pasaron **43 comprobaciones de interfaz** en una carrera ficticia. Se amplió la cobertura de compras, ventas, cesiones, precontratos, selección y menú contextual. La batería Release alcanzó **261 pruebas aprobadas**. Se instaló la versión y se reinició el juego a petición del usuario.
+
+### 6. Ventanas y menús personalizados de Footballito
+
+- Se incorporaron `include/gui/gui_dialogs.h` y `src/gui/gui_dialogs.cpp` y se registró el nuevo archivo fuente en `CMakeLists.txt`. Se sustituyeron las **80 llamadas a `MessageBoxW`** de la interfaz por avisos y confirmaciones con el diseño del juego.
+- Se aplicó la misma presentación a ofertas de trabajo, ofertas entrantes, renovaciones, negociación con el club, contrato del futbolista, historiales, informes y resumen final. Los avisos largos permiten desplazarse por el texto.
+- El selector de venta muestra posición, nombre, importe y disponibilidad. Se personalizaron los botones, las listas, los desplegables, las barras de desplazamiento y el menú de edición con clic derecho.
+- La ventana principal tiene barra propia con icono, título y controles de minimizar, maximizar, restaurar y cerrar. Se verificó que F11 libera el espacio de la barra al entrar en pantalla completa y la recupera al volver.
+- [x] Se revisaron **15 ventanas y menús** en una copia de prueba. Se comprobaron los títulos, los límites de los controles, la selección de texto, la confirmación negativa por defecto, Enter, Escape, el cierre con la «X» y la recuperación de la ventana principal. Se corrigieron los títulos de los historiales y el comportamiento de «Seleccionar todo».
+- [x] Se añadió `footballito_window_frames`. La batería final Release de Windows terminó con **262 pruebas aprobadas y 0 fallos**. Se comprobó el arranque y el cierre normal del ejecutable en una copia aislada y se revisó la barra principal con escala del 125 %.
+
+### 7. Estado de entrega y pendientes
+
+- Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se abrió la versión personalizada a petición del usuario y se comprobó que la ventana «Footballito» respondía.
+- En la última verificación se compararon por SHA-256 los **109 archivos** de partidas y escudos incluidos en el inventario de esta etapa. Sus contenidos se mantuvieron intactos. Las pruebas de operaciones y cambios de temporada se hicieron con carreras de prueba.
+- [ ] Recoger la confirmación del usuario sobre el aspecto y uso de las ventanas en su partida habitual.
+- [ ] Publicar en GitHub los cambios locales posteriores a `bf3beb4`, incluidos los dos archivos nuevos de diálogos y este anexo, cuando el usuario lo solicite.
+- [ ] Se mantienen los pendientes anteriores de los 42 clubes de Tercera A y B sin PNG propio y las seis pruebas de dificultad aplazadas. Las verificaciones de Match Center de esta etapa cubren los escenarios descritos en el apartado 4.
+
+<!-- FIN_ANEXO_CARRERA_MATCH_CENTER_FICHAJES_VENTANAS_FOOTBALLITO_20261213 -->
+
+<!-- INICIO_ANEXO_RENDIMIENTO_PESTANAS_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Apertura de Fichajes, Finanzas, Noticias e Inicio
+
+### 1. Causa de la demora y cambios aplicados
+
+Al abrir Fichajes por primera vez, el juego evaluaba a 2.086 candidatos para mostrar 20. Durante la búsqueda volvía a preparar el informe completo del vestuario del comprador para cada candidato. Los informes de Finanzas, Noticias e Inicio también consultaban el mercado y repetían parte de ese trabajo.
+
+- [x] Se incorporaron los datos comunes del club a `ClubTransferStrategy`. Cada búsqueda calcula una vez el atractivo del club, el clima del vestuario, las promesas en riesgo y el perfil del equipo. La evaluación de cada jugador conserva sus condiciones individuales.
+- [x] Fichajes reutiliza la estrategia del club y la media de los titulares para calcular el encaje y el rol esperado. Las negociaciones individuales consultan los datos vigentes. Al iniciar otra búsqueda se vuelven a calcular los datos del club.
+
+### 2. Tiempos de la primera apertura
+
+Se midió el tiempo desde el clic hasta completar el dibujo de cada pantalla antes y después del cambio. Ambas versiones cargaron la misma carrera ficticia con CSD Colo-Colo, 90 equipos y 2.187 jugadores, con la escala de Windows al 125 %. Los resultados corresponden a este equipo y a esa partida.
+
+| Pestaña | Antes | Después | Reducción de la espera |
+|---|---:|---:|---:|
+| Fichajes | 3.304 ms | 169 ms | 95 % |
+| Finanzas | 3.610 ms | 170 ms | 95 % |
+| Noticias | 2.247 ms | 127 ms | 94 % |
+| Inicio | 716 ms | 165 ms | 77 % |
+
+### 3. Verificación y entrega
+
+- [x] Se recorrieron dos veces las diez pestañas en cada versión. Coincidieron los textos, las filas de las tablas, los indicadores y los datos de los objetivos de fichaje, incluidos el orden, los importes y los roles.
+- [x] Se añadió la prueba `transfer_appeal_refresh`. Comprueba que la evaluación se actualice al avanzar de semana, cambiar la felicidad de los jugadores o retirar a un futbolista de la plantilla. También compara la decisión y el motivo de rechazo con la negociación individual para los cuatro tipos de promesa.
+- [x] La batería Release de Windows terminó con **263 pruebas aprobadas y 0 fallos**. Se verificó por SHA-256 que los 109 archivos de partidas y escudos del inventario conservaran su contenido.
+- [x] Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se abrió la versión optimizada a petición del usuario y se comprobó que la ventana «Footballito» respondía.
+- [ ] Incluir esta optimización, la prueba y el anexo en la próxima publicación de los cambios locales en GitHub cuando el usuario lo solicite.
+
+<!-- FIN_ANEXO_RENDIMIENTO_PESTANAS_FOOTBALLITO_20261213 -->
+
+<!-- INICIO_ANEXO_CALENDARIO_AUTOGUARDADO_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Avance del calendario y autoguardado
+
+### 1. Causa de la demora y cambios aplicados
+
+El juego esperaba 550 ms al final de cada avance, incluso cuando solo cambiaba la fecha. Al cerrar la semana también redibujaba la pantalla por cada aviso de progreso y copiaba los eventos y los informes de partidos al preparar la partida para guardarla.
+
+- [x] En `src/gui/gui_actions.cpp` se eliminó la pausa fija y se agruparon los avisos consecutivos del calendario para redibujar la pantalla en el siguiente ciclo. Se mantuvo la actualización inmediata de las jugadas en vivo y del aviso previo a la escritura en disco.
+- [x] En `src/io/save_serialization.cpp` se reutiliza la memoria de cada fila para escribir los datos de jugadores y partidos. Se conservan el orden de los campos, los caracteres especiales, los eventos, las estadísticas y el sueldo original de los jugadores cedidos.
+- [x] En `include/io/footballito_save_container.h` se reserva de una vez la memoria necesaria para calcular la huella SHA-256. Se mantienen el formato de guardado, la comprobación de integridad, el autoguardado previo y posterior a la simulación y el respaldo `.bak`.
+
+### 2. Tiempos medidos
+
+Se hicieron tres recorridos de ocho avances por versión con la misma carrera de prueba de CSD Colo-Colo, 90 equipos y 2.187 jugadores. Cada recorrido incluyó seis avances de día, un partido en modo rápido y un cierre de semana. La tabla muestra las medianas obtenidas en este equipo.
+
+| Operación | Antes | Después | Reducción de la espera |
+|---|---:|---:|---:|
+| Avanzar un día | 710 ms | 120 ms | 83 % |
+| Cerrar la semana | 969 ms | 367 ms | 62 % |
+| Simular un partido en modo rápido | 743 ms | 155 ms | 79 % |
+| Ambos autoguardados de un avance | 41 ms | 30 ms | 28 % |
+
+Los tiempos de avance ya incluyen los dos autoguardados. La última fila indica cuánto tardaron en conjunto. La medición del partido corresponde al modo rápido y no incluye la reproducción del Match Center 2D.
+
+### 3. Verificación, entrega y pendientes
+
+- [x] Se cargaron la partida principal y su respaldo después de cada avance. En los 24 avances por versión, los **48 archivos** de la versión optimizada coincidieron byte por byte con sus equivalentes anteriores. También se verificaron la longitud y la huella SHA-256 de cada archivo.
+- [x] Se probaron historiales de 53 y 636 informes de partidos. Los guardados y respaldos conservaron el contenido al comparar ambas versiones y se comprobó la carga de las partidas.
+- [x] Se añadió `daily_autosave_records` en `tests/project_tests.cpp`. Comprueba que el archivo principal conserve el día siguiente y el respaldo el anterior, además de los datos de cesión, los caracteres especiales y el informe del partido.
+- [x] La batería Release de Windows terminó con **264 pruebas aprobadas y 0 fallos**. Se verificó que los 17 archivos de la carpeta `saves/` incluidos en el inventario de esta etapa conservaran su contenido.
+- [x] Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se abrió Footballito y el usuario confirmó que la versión optimizada funciona bien.
+- [ ] Incluir estos cambios, la prueba y el anexo en la próxima publicación en GitHub cuando el usuario lo solicite.
+
+<!-- FIN_ANEXO_CALENDARIO_AUTOGUARDADO_FOOTBALLITO_20261213 -->
+
+<!-- INICIO_ANEXO_NAVEGACION_FICHAJES_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Fichajes por páginas y navegación con el ratón
+
+### 1. Acceso a todos los resultados
+
+- [x] Se amplió la lista de Fichajes para consultar todos los candidatos en páginas de **20 jugadores**. Las flechas permiten avanzar o retroceder una página y el desplegable permite ir directamente a cualquiera de ellas. También se puede usar Re Pág y Av Pág.
+- [x] Al cambiar de página se reutiliza la lista ya ordenada y se conserva el desplazamiento de la pantalla. La búsqueda global tiene su propia página. Al salir de ella se recupera la página del filtro anterior.
+- [x] Al cambiar de filtro o iniciar otra carrera se vuelve a la primera página. Si disminuye el número de candidatos, se ajusta la página al último grupo disponible. Si no hay resultados, se limpia la selección.
+
+### 2. Recorrido de jugadores sin usar el teclado
+
+- [x] Se añadieron los botones **«‹ Anterior»** y **«Siguiente ›»** encima de la ficha. El contador «Jugador 1 de 2086» indica la posición del jugador dentro de los resultados del filtro o de la búsqueda. En ventanas pequeñas se puede bajar con la rueda del ratón hasta la ficha.
+- [x] Al pasar del jugador 20 al 21 se selecciona la primera fila de la página siguiente. Al volver del 21 al 20 se recupera la última fila de la página anterior. Se desactiva el botón correspondiente al llegar al primer o al último jugador.
+- [x] Tanto al pulsar los botones como al elegir una fila con el ratón, la tabla, el contador y el informe muestran el mismo jugador. La selección de jugador y club se mantiene sincronizada con las acciones «Comprar», «Pedir cesión» y «Shortlist».
+
+### 3. Verificación, entrega y pendientes
+
+- [x] Se añadieron las pruebas `transfer_pagination` y `transfer_player_buttons` en `tests/project_tests.cpp`. La primera comprueba la distribución de 54 jugadores en tres páginas, la búsqueda y el mercado vacío. La segunda recorre 36 jugadores en ambos sentidos y comprueba los límites, el filtro de arqueros y el bloqueo durante una acción.
+- [x] En una carrera de prueba con **2.086 candidatos en 105 páginas** se verificaron los clics, los nueve filtros, la búsqueda global y la selección manual en varios tamaños de ventana. Se completaron **3.066 comprobaciones de interfaz**. La batería Release de Windows terminó con **266 pruebas aprobadas y 0 fallos**.
+- [x] Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Los 17 archivos de partidas incluidos en la verificación conservaron su contenido. Se abrió Footballito y el usuario confirmó que pudo recorrer los jugadores con el ratón.
+- [ ] Incluir la paginación, los controles de navegación, las pruebas y este anexo en la próxima publicación en GitHub cuando el usuario lo solicite.
+
+<!-- FIN_ANEXO_NAVEGACION_FICHAJES_FOOTBALLITO_20261213 -->

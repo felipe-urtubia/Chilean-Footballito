@@ -395,8 +395,82 @@ std::string buildTacticalPitchText(const Team& team, const std::vector<int>& sta
 
 namespace gui_win32 {
 
+static void fillSetupPreview(const AppState& state, GuiPageModel& model) {
+    const Career& catalog = state.currentPage == GuiPage::NewCareer ? state.newCareerCatalog : state.career;
+    const Team* setupTeam = nullptr;
+    for (const auto& team : catalog.allTeams) {
+        if (team.division == state.gameSetup.division && team.name == state.gameSetup.club) {
+            setupTeam = &team;
+            break;
+        }
+    }
+    const bool hasDivision = !state.gameSetup.division.empty();
+    const bool hasClub = setupTeam != nullptr;
+    const bool hasManager = !state.gameSetup.manager.empty();
+    const int completedSteps = static_cast<int>(hasDivision) + static_cast<int>(hasClub) + static_cast<int>(hasManager);
+    const std::string stepLine = state.gameSetup.currentStep == 1 ? "Paso actual: 1. Elige division"
+                               : state.gameSetup.currentStep == 2 ? "Paso actual: 2. Elige club"
+                                                                  : (state.gameSetup.ready ? "Paso actual: listo para crear carrera"
+                                                                                           : "Paso actual: 3. Nombra al manager");
+    model.summary.title = "LaunchChecklistPanel";
+    model.detail.title = "GameSetupStatusPanel";
+    model.feed.title = "GameSetupChecklistPanel";
+    if (!hasDivision) {
+        model.summary.content =
+            "Configura tu nueva carrera\r\n\r\n"
+            "Selecciona una division para cargar los clubes disponibles.\r\n\r\n"
+            "Despues podras elegir el club y definir el nombre del manager.";
+    } else if (!hasClub) {
+        model.summary.content =
+            std::string("Division seleccionada\r\n\r\n") +
+            divisionDisplay(state.gameSetup.division) +
+            "\r\n\r\n"
+            "Ahora elige el club que quieres dirigir.";
+    } else {
+        model.summary.content =
+            setupTeam->name + "\r\n\r\n" +
+            "Division: " + divisionDisplay(state.gameSetup.division) + "\r\n" +
+            "Presupuesto inicial: " + formatMoneyValue(setupTeam->budget) + "\r\n" +
+            "Manager: " + (hasManager ? state.gameSetup.manager : std::string("Pendiente")) + "\r\n\r\n" +
+            (state.gameSetup.ready
+                 ? std::string("Tu carrera esta lista. Pulsa Comenzar carrera para asumir el club.")
+                 : std::string("Completa el nombre del manager para habilitar el inicio.")) +
+            "\r\n\r\n"
+            "Al comenzar tendras acceso a plantilla, calendario, liga, mercado, finanzas, cantera, directiva y noticias.";
+    }
+    model.detail.content =
+        "Estado de setup\r\n\r\n"
+        "Division: " + (hasDivision ? divisionDisplay(state.gameSetup.division) : std::string("Pendiente")) + "\r\n"
+        "Club: " + (hasClub ? setupTeam->name : std::string("Pendiente")) + "\r\n"
+        "Manager: " + (hasManager ? state.gameSetup.manager : std::string("Pendiente")) + "\r\n"
+        "Progreso: " + std::to_string(completedSteps) + "/3 pasos completados\r\n"
+        "Inicio habilitado: " + std::string(state.gameSetup.ready ? "SI" : "NO") + "\r\n"
+        + stepLine + "\r\n\r\n"
+        "Validacion automatica\r\n"
+        + (state.gameSetup.ready
+               ? std::string("No hay errores bloqueantes. Puedes crear la partida ahora.")
+               : state.gameSetup.inlineMessage + (state.gameSetup.managerError.empty() ? std::string() : "\r\n" + state.gameSetup.managerError))
+        + "\r\n\r\n"
+        "Acciones disponibles\r\n"
+        "- Nueva partida se activa cuando el checklist queda completo.\r\n"
+        "- Cargar abre un guardado existente sin romper este flujo.";
+    model.feed.lines.clear();
+    model.feed.lines.push_back(std::string(hasDivision ? "[OK] " : "[X] ") + "Division " + (hasDivision ? "elegida" : "pendiente"));
+    model.feed.lines.push_back(std::string(hasClub ? "[OK] " : "[X] ") + "Club " + (hasClub ? ("elegido: " + setupTeam->name) : "pendiente"));
+    model.feed.lines.push_back(std::string(hasManager ? "[OK] " : "[X] ") + "Manager " + (hasManager ? ("listo: " + state.gameSetup.manager) : "pendiente"));
+    model.feed.lines.push_back(std::string(state.gameSetup.ready ? "[OK] " : "[..] ") + stepLine);
+    model.feed.lines.push_back("[Carga] Usa Cargar si quieres retomar un guardado existente.");
+}
+
 GuiPageModel buildDashboardModel(AppState& state) {
     GuiPageModel model;
+    if (state.currentPage == GuiPage::NewCareer) {
+        model.title = pageTitleFor(state.currentPage);
+        model.breadcrumb = breadcrumbFor(state.currentPage);
+        model.infoLine = state.gameSetup.inlineMessage;
+        fillSetupPreview(state, model);
+        return model;
+    }
     std::vector<std::string> alerts = buildAlertLines(state.career);
     const auto actionLines = manager_advice::buildManagerActionLines(state.career, 4);
     const auto storyLines = manager_advice::buildCareerStorylines(state.career, 3);
@@ -419,7 +493,7 @@ GuiPageModel buildDashboardModel(AppState& state) {
     model.metrics = buildMetrics(state, alerts);
     model.infoLine = unemployedCareer && state.currentPage == GuiPage::Dashboard
         ? "Entrenador sin club. Consulta Directiva para ver posibles destinos."
-        : (state.currentPage == GuiPage::NewCareer || !career.myTeam)
+        : !career.myTeam
             ? state.gameSetup.inlineMessage
             : weeklyFocus.headline;
     model.summary.title = "UpcomingMatchWidget";
@@ -489,70 +563,8 @@ GuiPageModel buildDashboardModel(AppState& state) {
         }
     }
 
-    if (state.currentPage == GuiPage::NewCareer || !state.career.myTeam) {
-        const Team* setupTeam = nullptr;
-        for (const auto& team : state.career.allTeams) {
-            if (team.division == state.gameSetup.division && team.name == state.gameSetup.club) {
-                setupTeam = &team;
-                break;
-            }
-        }
-        const bool hasDivision = !state.gameSetup.division.empty();
-        const bool hasClub = setupTeam != nullptr;
-        const bool hasManager = !state.gameSetup.manager.empty();
-        const int completedSteps = static_cast<int>(hasDivision) + static_cast<int>(hasClub) + static_cast<int>(hasManager);
-        const std::string stepLine = state.gameSetup.currentStep == 1 ? "Paso actual: 1. Elige division"
-                                   : state.gameSetup.currentStep == 2 ? "Paso actual: 2. Elige club"
-                                                                      : (state.gameSetup.ready ? "Paso actual: listo para crear carrera"
-                                                                                               : "Paso actual: 3. Nombra al manager");
-        model.summary.title = "LaunchChecklistPanel";
-        model.detail.title = "GameSetupStatusPanel";
-        model.feed.title = "GameSetupChecklistPanel";
-        if (!hasDivision) {
-            model.summary.content =
-                "Configura tu nueva carrera\r\n\r\n"
-                "Selecciona una division para cargar los clubes disponibles.\r\n\r\n"
-                "Despues podras elegir el club y definir el nombre del manager.";
-        } else if (!hasClub) {
-            model.summary.content =
-                std::string("Division seleccionada\r\n\r\n") +
-                divisionDisplay(state.gameSetup.division) +
-                "\r\n\r\n"
-                "Ahora elige el club que quieres dirigir.";
-        } else {
-            model.summary.content =
-                setupTeam->name + "\r\n\r\n" +
-                "Division: " + divisionDisplay(state.gameSetup.division) + "\r\n" +
-                "Presupuesto inicial: " + formatMoneyValue(setupTeam->budget) + "\r\n" +
-                "Manager: " + (hasManager ? state.gameSetup.manager : std::string("Pendiente")) + "\r\n\r\n" +
-                (state.gameSetup.ready
-                     ? std::string("Tu carrera esta lista. Pulsa Comenzar carrera para asumir el club.")
-                     : std::string("Completa el nombre del manager para habilitar el inicio.")) +
-                "\r\n\r\n"
-                "Al comenzar tendras acceso a plantilla, calendario, liga, mercado, finanzas, cantera, directiva y noticias.";
-        }
-        model.detail.content =
-            "Estado de setup\r\n\r\n"
-            "Division: " + (hasDivision ? divisionDisplay(state.gameSetup.division) : std::string("Pendiente")) + "\r\n"
-            "Club: " + (hasClub ? setupTeam->name : std::string("Pendiente")) + "\r\n"
-            "Manager: " + (hasManager ? state.gameSetup.manager : std::string("Pendiente")) + "\r\n"
-            "Progreso: " + std::to_string(completedSteps) + "/3 pasos completados\r\n"
-            "Inicio habilitado: " + std::string(state.gameSetup.ready ? "SI" : "NO") + "\r\n"
-            + stepLine + "\r\n\r\n"
-            "Validacion automatica\r\n"
-            + (state.gameSetup.ready
-                   ? std::string("No hay errores bloqueantes. Puedes crear la partida ahora.")
-                   : state.gameSetup.inlineMessage + (state.gameSetup.managerError.empty() ? std::string() : "\r\n" + state.gameSetup.managerError))
-            + "\r\n\r\n"
-            "Acciones disponibles\r\n"
-            "- Nueva partida se activa cuando el checklist queda completo.\r\n"
-            "- Cargar abre un guardado existente sin romper este flujo.";
-        model.feed.lines.clear();
-        model.feed.lines.push_back(std::string(hasDivision ? "[OK] " : "[X] ") + "Division " + (hasDivision ? "elegida" : "pendiente"));
-        model.feed.lines.push_back(std::string(hasClub ? "[OK] " : "[X] ") + "Club " + (hasClub ? ("elegido: " + setupTeam->name) : "pendiente"));
-        model.feed.lines.push_back(std::string(hasManager ? "[OK] " : "[X] ") + "Manager " + (hasManager ? ("listo: " + state.gameSetup.manager) : "pendiente"));
-        model.feed.lines.push_back(std::string(state.gameSetup.ready ? "[OK] " : "[..] ") + stepLine);
-        model.feed.lines.push_back("[Carga] Usa Cargar si quieres retomar un guardado existente.");
+    if (!state.career.myTeam) {
+        fillSetupPreview(state, model);
         return model;
     }
 

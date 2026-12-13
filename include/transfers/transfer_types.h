@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/team_personality.h"
+
 #include <string>
 #include <vector>
 
@@ -171,6 +173,12 @@ struct RenewalNegotiationResponse {
     int agreementScore = 0;
     std::string message;
 };
+struct ClubAppealFactors {
+    int score = 0;
+    std::string climate;
+    int promiseRiskCount = 0;
+};
+
 struct ClubTransferStrategy {
     std::string weakestPosition;
     std::string surplusPosition;
@@ -190,4 +198,6 @@ struct ClubTransferStrategy {
     std::vector<std::string> thinPositions;
     std::vector<std::string> youthCoverPositions;
     std::vector<std::string> saleCandidates;
+    TeamPersonalityProfile profile;
+    ClubAppealFactors appeal;
 };

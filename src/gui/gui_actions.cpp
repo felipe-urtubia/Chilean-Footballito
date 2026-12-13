@@ -1,9 +1,11 @@
 #include "gui/footballito_world_legacy_report_1454n8.h"
+#include "transfers/transfer_market.h"
 #include <map>
 #include <cwctype>
 #include <set>
 #include <fstream>
 #include "footballito_final_dashboard.h"
+#include "footballito_match_playback_1454q14d4.h"
 #ifdef _WIN32
 #ifndef _WIN32_IE
 #define _WIN32_IE 0x0700
@@ -13,6 +15,7 @@
 #include "career/league_fixture_dates.h"
 #include "io/save_manager.h"
 #include "gui/gui_internal.h"
+#include "gui/gui_dialogs.h"
 #include "gui/gui_audio.h"
 
 #ifdef _WIN32
@@ -108,7 +111,7 @@ void showServiceMessages(AppState& state, const ServiceResult& result, const std
         if (i) out << "\n";
         out << result.messages[i];
     }
-    MessageBoxW(state.window,
+    dialogs::message(state.window,
                 utf8ToWide(out.str()).c_str(),
                 utf8ToWide(title).c_str(),
                 MB_OK | (result.ok ? MB_ICONINFORMATION : MB_ICONWARNING));
@@ -165,7 +168,7 @@ void showLoadMessagesCompact(AppState& state, const ServiceResult& result, const
     }
     out << "\n\nDetalle completo disponible en saves/roster_validation_report.txt";
 
-    MessageBoxW(state.window,
+    dialogs::message(state.window,
                 utf8ToWide(out.str()).c_str(),
                 utf8ToWide(title).c_str(),
                 MB_OK | MB_ICONINFORMATION);
@@ -207,24 +210,6 @@ bool dashboardShowsPostWeekDigest(const AppState& state) {
     return state.currentPage == GuiPage::Dashboard &&
            (state.currentModel.summary.content.find("Cierre post-semana") != std::string::npos ||
             state.currentModel.detail.content.find("Cierre post-semana") != std::string::npos);
-}
-
-void pumpGuiMessagesFor(int delay) {
-    if (delay <= 0) return;
-
-    const DWORD stopTime = GetTickCount() + static_cast<DWORD>(delay);
-    MSG msg{};
-    while (GetTickCount() < stopTime) {
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) {
-                PostQuitMessage(static_cast<int>(msg.wParam));
-                return;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        Sleep(4);
-    }
 }
 
 void pulseFrontendTiming(AppState& state) {
@@ -438,7 +423,7 @@ INT_PTR CALLBACK incomingOfferDialogProc(
             }
 
             if (!valid) {
-                MessageBoxW(
+                dialogs::message(
                     dialog,
                     L"La contraoferta debe superar la oferta actual "
                     L"y no exceder el máximo permitido.",
@@ -495,7 +480,7 @@ INT_PTR CALLBACK managerJobDialogProc(
             return TRUE;
         }
 
-        SetWindowTextW(dialog, L"Ofertas de trabajo - Footballito");
+        SetWindowTextW(dialog, L"Ofertas de trabajo");
 
         RECT client{};
         GetClientRect(dialog, &client);
@@ -547,7 +532,7 @@ INT_PTR CALLBACK managerJobDialogProc(
             L"LISTBOX",
             L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-                WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
             18, 75,
             width - 36,
             height - 145,
@@ -669,62 +654,23 @@ INT_PTR CALLBACK managerJobDialogProc(
 int showManagerJobDialog(
     AppState& state, const ManagerJobPayload& payload) {
 
-    struct alignas(DWORD) DialogTemplate {
-        DLGTEMPLATE header{};
-        WORD menu = 0;
-        WORD windowClass = 0;
-        WORD title = 0;
-    };
-
-    DialogTemplate layout{};
-    layout.header.style =
-        WS_POPUP | WS_CAPTION | WS_SYSMENU |
-        DS_MODALFRAME | DS_CENTER;
-
-    layout.header.cdit = 0;
-    layout.header.cx = 390;
-    layout.header.cy = 270;
-
     ManagerJobDialogState data;
     data.payload = &payload;
 
-    const INT_PTR result = DialogBoxIndirectParamW(
-        state.instance,
-        &layout.header,
-        state.window,
-        managerJobDialogProc,
-        reinterpret_cast<LPARAM>(&data)
-    );
+    const INT_PTR result = dialogs::form(state.window, dialogs::Panel::Job,
+                      managerJobDialogProc, reinterpret_cast<LPARAM>(&data));
 
     return result == IDOK ? data.selectedIndex : -1;
 }
 IncomingOfferDecision showIncomingOfferDialog(
     AppState& state, const IncomingOfferPayload& offer) {
 
-    struct alignas(DWORD) DialogTemplate {
-        DLGTEMPLATE header{};
-        WORD menu = 0;
-        WORD windowClass = 0;
-        WORD title = 0;
-    };
-
-    DialogTemplate layout{};
-    layout.header.style =
-        WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER;
-    layout.header.cdit = 0;
-    layout.header.cx = 315;
-    layout.header.cy = 205;
-
     IncomingOfferDialogState data;
     data.offer = &offer;
     data.decision.action = 3;
 
-    DialogBoxIndirectParamW(
-        state.instance,
-        &layout.header,
-        state.window,
-        incomingOfferDialogProc,
-        reinterpret_cast<LPARAM>(&data));
+    dialogs::form(state.window, dialogs::Panel::Incoming,
+                      incomingOfferDialogProc, reinterpret_cast<LPARAM>(&data));
 
     return data.decision;
 }
@@ -824,7 +770,7 @@ INT_PTR CALLBACK renewalContractDialogProc(
 
         SetWindowTextW(
             dialog,
-            L"Footballito - Negociacion de renovacion"
+            L"Renovaci\u00f3n de contrato"
         );
 
         RECT client{};
@@ -897,7 +843,7 @@ INT_PTR CALLBACK renewalContractDialogProc(
 
         addControl(
             L"STATIC",
-            L"Condicion",
+            L"Condici\u00f3n",
             SS_LEFT,
             18, 103, 170, 22, 0
         );
@@ -918,12 +864,12 @@ INT_PTR CALLBACK renewalContractDialogProc(
 
         const wchar_t* labels[7] = {
             L"Salario semanal",
-            L"Duracion (semanas)",
+            L"Duraci\u00f3n (semanas)",
             L"Prima de firma",
-            L"Comision del agente",
+            L"Comisi\u00f3n del agente",
             L"Prima de fidelidad",
             L"Bonus por partido",
-            L"Clausula de salida"
+            L"Cl\u00e1usula de salida"
         };
 
         const ContractOffer& requested =
@@ -1040,7 +986,7 @@ INT_PTR CALLBACK renewalContractDialogProc(
                 for (int i = 0; i < 7; ++i) {
                     if (!readRenewalContractEdit(
                             data->edits[i], values[i])) {
-                        MessageBoxW(
+                        dialogs::message(
                             dialog,
                             L"Introduce cantidades enteras "
                             L"y no negativas.",
@@ -1052,7 +998,7 @@ INT_PTR CALLBACK renewalContractDialogProc(
                 }
 
                 if (values[1] < 26 || values[1] > 260) {
-                    MessageBoxW(
+                    dialogs::message(
                         dialog,
                         L"La duracion debe estar entre "
                         L"26 y 260 semanas.",
@@ -1107,7 +1053,7 @@ INT_PTR CALLBACK renewalContractDialogProc(
                     errorText += line;
                 }
 
-                MessageBoxW(
+                dialogs::message(
                     dialog,
                     utf8ToWide(errorText).c_str(),
                     L"No se pudo firmar el contrato",
@@ -1163,7 +1109,7 @@ INT_PTR CALLBACK renewalContractDialogProc(
             }
 
             if (!data->session.completed) {
-                MessageBoxW(
+                dialogs::message(
                     dialog,
                     utf8ToWide(response.message).c_str(),
                     L"Oferta no valida",
@@ -1172,7 +1118,7 @@ INT_PTR CALLBACK renewalContractDialogProc(
                 return TRUE;
             }
 
-            MessageBoxW(
+            dialogs::message(
                 dialog,
                 utf8ToWide(response.message).c_str(),
                 L"Negociacion terminada",
@@ -1204,28 +1150,6 @@ RenewalContractDialogResult showRenewalContractDialog(
     Player& player,
     NegotiationPromise promise) {
 
-    struct alignas(DWORD) DialogTemplate {
-        DLGTEMPLATE header{};
-        WORD menu = 0;
-        WORD windowClass = 0;
-        WORD title = 0;
-    };
-
-    DialogTemplate layout{};
-
-    layout.header.style =
-        WS_POPUP |
-        WS_CAPTION |
-        WS_SYSMENU |
-        DS_MODALFRAME |
-        DS_CENTER;
-
-    layout.header.cdit = 0;
-    // Las dimensiones del dialogo se expresan en unidades
-    // de dialogo de Windows, no en pixeles.
-    layout.header.cx = 330;
-    layout.header.cy = 255;
-
     RenewalContractDialogState data;
     data.career = &state.career;
     data.team = &team;
@@ -1239,16 +1163,11 @@ RenewalContractDialogResult showRenewalContractDialog(
         state.career.currentWeek
     );
 
-    const INT_PTR dialogResult = DialogBoxIndirectParamW(
-        state.instance,
-        &layout.header,
-        state.window,
-        renewalContractDialogProc,
-        reinterpret_cast<LPARAM>(&data)
-    );
+    const INT_PTR dialogResult = dialogs::form(state.window, dialogs::Panel::Renewal,
+                      renewalContractDialogProc, reinterpret_cast<LPARAM>(&data));
 
     if (dialogResult == -1) {
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"No se pudo abrir la ventana de negociacion.",
             L"Error de interfaz",
@@ -1320,7 +1239,7 @@ INT_PTR CALLBACK clubTransferDialogProc(
 
         SetWindowTextW(
             dialog,
-            L"Footballito - Negociacion de traspaso"
+            L"Negociaci\u00f3n de traspaso"
         );
 
         RECT client{};
@@ -1508,7 +1427,7 @@ INT_PTR CALLBACK clubTransferDialogProc(
                         data->feeEdit, amount) ||
                     amount <= 0) {
 
-                    MessageBoxW(
+                    dialogs::message(
                         dialog,
                         L"Introduce un importe entero "
                         L"y mayor que cero.",
@@ -1550,7 +1469,7 @@ INT_PTR CALLBACK clubTransferDialogProc(
                     L".\nAhora puedes negociar "
                     L"el contrato del futbolista.";
 
-                MessageBoxW(
+                dialogs::message(
                     dialog,
                     acceptedText.c_str(),
                     L"Oferta aceptada por el club",
@@ -1594,7 +1513,7 @@ INT_PTR CALLBACK clubTransferDialogProc(
             }
 
             if (!data->session.completed) {
-                MessageBoxW(
+                dialogs::message(
                     dialog,
                     utf8ToWide(response.message).c_str(),
                     L"Oferta no valida",
@@ -1608,7 +1527,7 @@ INT_PTR CALLBACK clubTransferDialogProc(
                 L"El club vendedor rechazo la oferta.\n" +
                 utf8ToWide(response.message);
 
-            MessageBoxW(
+            dialogs::message(
                 dialog,
                 rejectionText.c_str(),
                 L"Oferta rechazada por el club",
@@ -1653,7 +1572,7 @@ ClubTransferDialogResult showClubTransferDialog(
     );
 
     if (outcome.session.completed) {
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"No se puede iniciar la negociacion "
             L"con este club.",
@@ -1664,26 +1583,6 @@ ClubTransferDialogResult showClubTransferDialog(
         return outcome;
     }
 
-    struct alignas(DWORD) DialogTemplate {
-        DLGTEMPLATE header{};
-        WORD menu = 0;
-        WORD windowClass = 0;
-        WORD title = 0;
-    };
-
-    DialogTemplate layout{};
-
-    layout.header.style =
-        WS_POPUP |
-        WS_CAPTION |
-        WS_SYSMENU |
-        DS_MODALFRAME |
-        DS_CENTER;
-
-    layout.header.cdit = 0;
-    layout.header.cx = 330;
-    layout.header.cy = 210;
-
     ClubTransferDialogState data;
 
     data.career = &state.career;
@@ -1693,16 +1592,11 @@ ClubTransferDialogResult showClubTransferDialog(
     data.session = outcome.session;
 
     const INT_PTR dialogResult =
-        DialogBoxIndirectParamW(
-            state.instance,
-            &layout.header,
-            state.window,
-            clubTransferDialogProc,
-            reinterpret_cast<LPARAM>(&data)
-        );
+        dialogs::form(state.window, dialogs::Panel::Club,
+                      clubTransferDialogProc, reinterpret_cast<LPARAM>(&data));
 
     if (dialogResult == -1) {
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"No se pudo abrir la ventana "
             L"de negociacion de traspaso.",
@@ -1886,7 +1780,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
 
         addControl(
             L"STATIC",
-            L"Condicion",
+            L"Condici\u00f3n",
             SS_LEFT,
             18, 104, 175, 24, 0
         );
@@ -1907,12 +1801,12 @@ INT_PTR CALLBACK playerTransferDialogProc(
 
         const wchar_t* labels[7] = {
             L"Salario semanal",
-            L"Duracion (semanas)",
+            L"Duraci\u00f3n (semanas)",
             L"Prima de firma",
-            L"Comision del agente",
+            L"Comisi\u00f3n del agente",
             L"Prima de fidelidad",
             L"Bonus por partido",
-            L"Clausula de salida"
+            L"Cl\u00e1usula de salida"
         };
 
         const ContractOffer& requested =
@@ -2040,7 +1934,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
                     if (!readRenewalContractEdit(
                             data->edits[i], values[i])) {
 
-                        MessageBoxW(
+                        dialogs::message(
                             dialog,
                             L"Introduce cantidades enteras "
                             L"y no negativas.",
@@ -2057,7 +1951,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
                     values[1] > 260 ||
                     values[6] <= 0) {
 
-                    MessageBoxW(
+                    dialogs::message(
                         dialog,
                         L"El salario y la clausula deben "
                         L"ser mayores que cero. "
@@ -2113,7 +2007,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
                     L" semanas.\nEl fichaje se formalizara "
                     L"despues de las validaciones finales.";
 
-                MessageBoxW(
+                dialogs::message(
                     dialog,
                     acceptedText.c_str(),
                     L"Contrato aceptado por el jugador",
@@ -2160,7 +2054,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
             }
 
             if (!data->session.completed) {
-                MessageBoxW(
+                dialogs::message(
                     dialog,
                     utf8ToWide(response.message).c_str(),
                     L"Oferta no valida",
@@ -2174,7 +2068,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
                 L"El representante rechazo el contrato.\n" +
                 utf8ToWide(response.message);
 
-            MessageBoxW(
+            dialogs::message(
                 dialog,
                 rejectionText.c_str(),
                 L"Contrato rechazado por el jugador",
@@ -2230,7 +2124,7 @@ PlayerTransferDialogResult showPlayerTransferDialog(
                 ? "No es posible negociar el contrato."
                 : outcome.session.rejectionReason;
 
-        MessageBoxW(
+        dialogs::message(
             state.window,
             utf8ToWide(reason).c_str(),
             L"Contrato no disponible",
@@ -2239,26 +2133,6 @@ PlayerTransferDialogResult showPlayerTransferDialog(
 
         return outcome;
     }
-
-    struct alignas(DWORD) DialogTemplate {
-        DLGTEMPLATE header{};
-        WORD menu = 0;
-        WORD windowClass = 0;
-        WORD title = 0;
-    };
-
-    DialogTemplate layout{};
-
-    layout.header.style =
-        WS_POPUP |
-        WS_CAPTION |
-        WS_SYSMENU |
-        DS_MODALFRAME |
-        DS_CENTER;
-
-    layout.header.cdit = 0;
-    layout.header.cx = 330;
-    layout.header.cy = 345;
 
     PlayerTransferDialogState data;
 
@@ -2270,16 +2144,11 @@ PlayerTransferDialogResult showPlayerTransferDialog(
     data.session = outcome.session;
 
     const INT_PTR dialogResult =
-        DialogBoxIndirectParamW(
-            state.instance,
-            &layout.header,
-            state.window,
-            playerTransferDialogProc,
-            reinterpret_cast<LPARAM>(&data)
-        );
+        dialogs::form(state.window, dialogs::Panel::Player,
+                      playerTransferDialogProc, reinterpret_cast<LPARAM>(&data));
 
     if (dialogResult == -1) {
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"No se pudo abrir la ventana "
             L"de negociacion contractual.",
@@ -2359,20 +2228,24 @@ void setSimulationProgress(AppState& state,
     if (state.window && IsWindow(state.window)) {
         if (!wasActive) layoutWindow(state);
         InvalidateRect(state.window, nullptr, TRUE);
-        UpdateWindow(state.window);
+        // Agrupar los avisos consecutivos del calendario en el siguiente WM_PAINT.
+        // El autoguardado fuerza el dibujo antes de escribir en disco.
+        if (!wasActive || phase.rfind("EN VIVO |", 0) == 0) UpdateWindow(state.window);
     }
 }
 
 void clearSimulationProgress(AppState& state) {
-    const bool wasActive = state.simulationProgressActive;
     state.simulationProgressActive = false;
     state.simulationProgressPhase.clear();
     state.simulationProgressDetail.clear();
     state.simulationProgressEvents.clear();
     state.simulationProgressPercent = 0;
+    // Restaurar el club una sola vez, una vez cerrado el resumen modal.
+    refreshAll(state);
     if (state.window && IsWindow(state.window)) {
-        if (wasActive) layoutWindow(state);
-        InvalidateRect(state.window, nullptr, TRUE);
+        KillTimer(state.window, 0x4D32);
+        RedrawWindow(state.window, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
     }
 }
 
@@ -2396,6 +2269,7 @@ std::string recommendedLoanDestination(const Career& career, const Player& playe
     for (const Team& candidate : career.allTeams) {
         if (&candidate == career.myTeam) continue;
         if (candidate.name == player.parentClub) continue;
+        if (candidate.budget < transfer_market::outgoingLoanFee(player)) continue;
         const int maxSquadSize = getCompetitionConfig(candidate.division).maxSquadSize;
         if (maxSquadSize > 0 && static_cast<int>(candidate.players.size()) >= maxSquadSize) continue;
 
@@ -2430,15 +2304,12 @@ std::string recommendedLoanDestination(const Career& career, const Player& playe
 }
 
 bool selectedTransferTarget(AppState& state, std::string& sellerTeamName, std::string& playerName) {
-    int row = selectedListViewRow(state.tableList);
-    if (row >= 0) {
-        playerName = listViewText(state.tableList, row, 0);
-        sellerTeamName = listViewText(state.tableList, row, 10);
-        return !playerName.empty() && !sellerTeamName.empty();
-    }
-    playerName = state.selectedTransferPlayer;
-    sellerTeamName = state.selectedTransferClub;
-    return !playerName.empty() && !sellerTeamName.empty();
+    const int row = selectedListViewRow(state.tableList);
+    if (state.currentPage != GuiPage::Transfers || row < 0) return false;
+    playerName = listViewText(state.tableList, row, 0);
+    sellerTeamName = listViewText(state.tableList, row, 10);
+    return !playerName.empty() && !sellerTeamName.empty() && sellerTeamName != "-" &&
+           playerName == state.selectedTransferPlayer && sellerTeamName == state.selectedTransferClub;
 }
 
 bool selectedManagedPlayerName(AppState& state, std::string& playerName) {
@@ -3303,7 +3174,7 @@ void markSettingsDirty(AppState& state, const std::string& status) {
 
 void startNewCareer(AppState& state) {
     if (state.career.divisions.empty()) {
-        MessageBoxW(state.window, L"No se encontraron divisiones disponibles.", L"Football Manager", MB_OK | MB_ICONWARNING);
+        dialogs::message(state.window, L"No se encontraron divisiones disponibles.", L"Football Manager", MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -3331,7 +3202,7 @@ void startNewCareer(AppState& state) {
     }
     if (!result.ok) {
         std::string message = result.messages.empty() ? "No se pudo iniciar la carrera." : result.messages.front();
-        MessageBoxW(state.window, utf8ToWide(message).c_str(), L"Football Manager", MB_OK | MB_ICONWARNING);
+        dialogs::message(state.window, utf8ToWide(message).c_str(), L"Football Manager", MB_OK | MB_ICONWARNING);
         setStatus(state, message);
         refreshCurrentPage(state);
         return;
@@ -3339,6 +3210,7 @@ void startNewCareer(AppState& state) {
     syncCombosFromCareer(state);
     state.selectedPlayerName.clear();
     state.selectedTransferPlayer.clear();
+    resetCareerNavigation(state);
     setCurrentPage(state, GuiPage::Dashboard);
     setStatus(state, result.messages.empty()
                          ? (result.ok ? "Nueva carrera iniciada." : "No se pudo iniciar la carrera.")
@@ -3409,7 +3281,7 @@ void loadCareer(AppState& state) {
         backupProbe.saveFile = originalPath + ".bak";
 
         if (backupProbe.loadCareer()) {
-            const int decision = MessageBoxW(
+            const int decision = dialogs::message(
                 state.window,
                 L"No se pudo cargar la partida principal.\n\n"
                 L"Se encontro un respaldo valido.\n\n"
@@ -3435,7 +3307,7 @@ void loadCareer(AppState& state) {
                         state.selectedSavePath = recoveredPath;
                         recovered = true;
                     } else {
-                        MessageBoxW(
+                        dialogs::message(
                             state.window,
                             L"Se creo una copia independiente, pero "
                             L"no se pudo cargar. Los archivos originales "
@@ -3445,7 +3317,7 @@ void loadCareer(AppState& state) {
                         );
                     }
                 } else {
-                    MessageBoxW(
+                    dialogs::message(
                         state.window,
                         L"No se pudo crear la copia recuperada.\n"
                         L"El archivo original y su respaldo no "
@@ -3463,7 +3335,7 @@ void loadCareer(AppState& state) {
             ? "No se pudo cargar la partida."
             : result.messages.front();
 
-        MessageBoxW(
+        dialogs::message(
             state.window,
             utf8ToWide(message).c_str(),
             L"Football Manager",
@@ -3479,6 +3351,7 @@ void loadCareer(AppState& state) {
 
     // FOOTBALLITO_SWITCH_VIEW_SYNC_1454O9
     // La carrera ya fue cargada: descartar modelos de la carrera anterior.
+    resetCareerNavigation(state);
     state.selectedSavePath = state.career.saveFile;
     state.modelCache.clear();
     state.modelCacheSignatures.clear();
@@ -3515,7 +3388,7 @@ void loadCareer(AppState& state) {
             "\n\nEl guardado original y su .bak "
             "permanecen intactos.";
 
-        MessageBoxW(
+        dialogs::message(
             state.window,
             utf8ToWide(notice).c_str(),
             L"Footballito - Recuperacion completada",
@@ -3543,7 +3416,7 @@ void saveCareer(AppState& state) {
     setStatus(state, saveFeedback);
 
     if (!result.ok) {
-        MessageBoxW(
+        dialogs::message(
             state.window,
             utf8ToWide(saveFeedback).c_str(),
             L"Error al guardar la carrera",
@@ -3555,7 +3428,7 @@ void saveCareer(AppState& state) {
 void deleteCareerSave(AppState& state) {
     if (state.career.myTeam ||
         hasActiveUnemployedCareer(state.career)) {
-        MessageBoxW(state.window,
+        dialogs::message(state.window,
                     L"No se puede borrar un guardado mientras hay una carrera activa.",
                     L"Football Manager", MB_OK | MB_ICONWARNING);
         setStatus(state, "No se puede borrar un guardado con carrera activa.");
@@ -3570,7 +3443,7 @@ void deleteCareerSave(AppState& state) {
                   state.selectedSavePath) != state.saveSlotPaths.end();
 
     if (!validSelection) {
-        MessageBoxW(state.window,
+        dialogs::message(state.window,
                     L"Selecciona una partida valida antes de borrarla.",
                     L"Football Manager", MB_OK | MB_ICONWARNING);
         setStatus(state, "No hay una partida valida seleccionada.");
@@ -3581,7 +3454,7 @@ void deleteCareerSave(AppState& state) {
     const std::string backupPath = savePath + ".bak";
 
     if (!pathExists(savePath)) {
-        MessageBoxW(state.window, L"No se encontro el guardado seleccionado.",
+        dialogs::message(state.window, L"No se encontro el guardado seleccionado.",
                     L"Football Manager", MB_OK | MB_ICONWARNING);
         setStatus(state, "La partida seleccionada ya no existe.");
         refreshAll(state);
@@ -3597,7 +3470,7 @@ void deleteCareerSave(AppState& state) {
         "\n\nPodras intentar restaurarla desde la Papelera."
     );
 
-    const int answer = MessageBoxW(
+    const int answer = dialogs::message(
         state.window,
         confirmation.c_str(),
         L"Confirmar envio a la Papelera",
@@ -3613,7 +3486,7 @@ void deleteCareerSave(AppState& state) {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     if (FAILED(initResult)) {
-        MessageBoxW(state.window,
+        dialogs::message(state.window,
                     L"No se pudo iniciar la Papelera de Windows. No se eliminara la partida.",
                     L"Football Manager", MB_OK | MB_ICONERROR);
         setStatus(state, "No fue posible iniciar el reciclaje.");
@@ -3698,7 +3571,7 @@ void deleteCareerSave(AppState& state) {
     if (!complete) {
         refreshAll(state);
         setStatus(state, "No se completo el envio a la Papelera.");
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"No se completo el envio a la Papelera.\n\n"
             L"Revisa los guardados y la Papelera de Windows. "
@@ -3718,7 +3591,7 @@ void deleteCareerSave(AppState& state) {
     refreshAll(state);
     setStatus(state, "Partida enviada a la Papelera de Windows.");
 
-    MessageBoxW(
+    dialogs::message(
         state.window,
         L"La partida y su respaldo, si existia, se enviaron a la Papelera.",
         L"Football Manager",
@@ -3750,14 +3623,13 @@ void simulateWeek(AppState& state) {
         const std::string message = autosave.messages.empty()
             ? std::string("No se pudo crear el autosave antes de simular.")
             : autosave.messages.back();
-        const int choice = MessageBoxW(state.window,
+        const int choice = dialogs::message(state.window,
                                        utf8ToWide(message + "\n\nQuieres simular igual?").c_str(),
                                        L"Autosave",
                                        MB_YESNO | MB_ICONWARNING);
         if (choice != IDYES) {
             clearSimulationProgress(state);
             setStatus(state, "Simulacion cancelada: autosave no disponible.");
-            refreshAll(state);
             return;
         }
         setSimulationProgress(state, "Autosave", "Autosave no disponible; simulando por decision del manager.", 18);
@@ -3808,8 +3680,7 @@ void simulateWeek(AppState& state) {
         state.managerJobDecisionBridge.reset();
         if (state.simulateButton) setWindowTextUtf8(state.simulateButton, "Simular");
         clearSimulationProgress(state);
-        refreshAll(state);
-        MessageBoxW(state.window,
+        dialogs::message(state.window,
                     L"No se pudo iniciar la simulacion en segundo plano.",
                     L"Simulacion",
                     MB_OK | MB_ICONERROR);
@@ -3976,8 +3847,13 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
 
     if (state.window && IsWindow(state.window)) {
         // FOOTBALLITO_LIVE2D_1454Q6: activar solo durante el partido en vivo.
-        if (state.simulationProgressActive) SetTimer(state.window, 0x4D32, 100, nullptr);
-        else KillTimer(state.window, 0x4D32);
+        if (state.simulationProgressActive) {
+            const int interval = footballito_match_playback_1454q14d4::frameIntervalMs(
+                liveMatchMinuteDelayMs(state.settings));
+            SetTimer(state.window, 0x4D32, interval, nullptr);
+        } else {
+            KillTimer(state.window, 0x4D32);
+        }
         InvalidateRect(state.window, nullptr, FALSE);
     }
 }
@@ -4632,7 +4508,7 @@ static void footballitoShowArchivedMatch1411(
         SendMessageW(picker.list, LB_GETCURSEL, 0, 0);
 
     if (selected == LB_ERR) {
-        MessageBoxW(parent, L"Selecciona un partido.",
+        dialogs::message(parent, L"Selecciona un partido.",
                     L"Historial", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -4717,7 +4593,7 @@ static void footballitoShowArchivedMatch1411(
     }
 
     if (!footballito_final_dashboard::show(parent, summary)) {
-        MessageBoxW(parent, L"No se pudo abrir el informe.",
+        dialogs::message(parent, L"No se pudo abrir el informe.",
                     L"Historial", MB_OK | MB_ICONWARNING);
     }
 }
@@ -5381,7 +5257,7 @@ static void footballitoOpenWorldReport1437(
         SendMessageW(picker.list, LB_GETCURSEL, 0, 0);
 
     if (selected == LB_ERR) {
-        MessageBoxW(
+        dialogs::message(
             parent, L"Selecciona primero un encuentro.",
             L"Informe del partido", MB_OK | MB_ICONINFORMATION
         );
@@ -5521,7 +5397,7 @@ static void footballitoOpenWorldReport1437(
         }
 
         if (!footballito_final_dashboard::show(parent, summary)) {
-            MessageBoxW(
+            dialogs::message(
                 parent,
                 L"No se pudo abrir el resumen visual del partido.",
                 L"Historial global",
@@ -5545,7 +5421,7 @@ static void footballitoOpenWorldReport1437(
 
     if (!RegisterClassW(&wc) &&
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        MessageBoxW(
+        dialogs::message(
             parent, L"No se pudo abrir el visor del informe.",
             L"Footballito", MB_OK | MB_ICONWARNING
         );
@@ -5560,11 +5436,10 @@ static void footballitoOpenWorldReport1437(
     const int height = 710;
 
     HWND reportWindow = CreateWindowExW(
-        WS_EX_DLGMODALFRAME,
+        0,
         className,
         L"Footballito - Informe del partido",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU |
-            WS_THICKFRAME | WS_CLIPCHILDREN,
+        WS_POPUP | WS_CLIPCHILDREN,
         (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
         (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
         width, height,
@@ -5573,7 +5448,7 @@ static void footballitoOpenWorldReport1437(
     );
 
     if (!reportWindow) {
-        MessageBoxW(
+        dialogs::message(
             parent, L"No se pudo crear el visor del informe.",
             L"Footballito", MB_OK | MB_ICONWARNING
         );
@@ -5586,6 +5461,7 @@ static void footballitoOpenWorldReport1437(
         EnableWindow(parent, FALSE);
     }
 
+    dialogs::styleWindow(reportWindow, dialogs::Panel::Report);
     ShowWindow(reportWindow, SW_SHOW);
     UpdateWindow(reportWindow);
     SetForegroundWindow(reportWindow);
@@ -5605,6 +5481,7 @@ static void footballitoOpenWorldReport1437(
             break;
         }
 
+        if (dialogs::routeKey(reportWindow, message)) continue;
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
@@ -5736,7 +5613,7 @@ static LRESULT CALLBACK footballitoWorldProc1425(
             picker->list = CreateWindowExW(
                 WS_EX_CLIENTEDGE, L"LISTBOX", L"",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL |
-                WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
                 20, 160, 1030, 335,
                 hwnd, reinterpret_cast<HMENU>(45120),
                 inst, nullptr
@@ -5982,7 +5859,7 @@ static void footballitoOpenWorld1425(
     HWND parent, const Career& career
 ) {
     if (career.worldMatchHistory.empty()) {
-        MessageBoxW(
+        dialogs::message(
             parent,
             L"Aun no existen partidos en el historial global.",
             L"Historial global", MB_OK | MB_ICONINFORMATION
@@ -6002,7 +5879,7 @@ static void footballitoOpenWorld1425(
 
     if (!RegisterClassW(&wc) &&
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        MessageBoxW(
+        dialogs::message(
             parent, L"No se pudo abrir el historial global.",
             L"Footballito", MB_OK | MB_ICONWARNING
         );
@@ -6016,11 +5893,10 @@ static void footballitoOpenWorld1425(
     const int height = 670;
 
     HWND hwnd = CreateWindowExW(
-        WS_EX_DLGMODALFRAME,
+        0,
         className,
         L"Footballito - Historial global de resultados",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU |
-            WS_CLIPCHILDREN,
+        WS_POPUP | WS_CLIPCHILDREN,
         (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
         (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
         width, height, parent, nullptr,
@@ -6028,7 +5904,7 @@ static void footballitoOpenWorld1425(
     );
 
     if (!hwnd) {
-        MessageBoxW(
+        dialogs::message(
             parent, L"No se pudo crear la ventana.",
             L"Footballito", MB_OK | MB_ICONWARNING
         );
@@ -6039,6 +5915,7 @@ static void footballitoOpenWorld1425(
 
     if (enabled) EnableWindow(parent, FALSE);
 
+    dialogs::styleWindow(hwnd, dialogs::Panel::World);
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
     SetForegroundWindow(hwnd);
@@ -6058,6 +5935,7 @@ static void footballitoOpenWorld1425(
             break;
         }
 
+        if (dialogs::routeKey(hwnd, message)) continue;
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
@@ -6101,7 +5979,7 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
             picker->list = CreateWindowExW(
                 WS_EX_CLIENTEDGE, L"LISTBOX", L"",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL |
-                    LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                    LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
                 20, 46, 810, 340,
                 hwnd, reinterpret_cast<HMENU>(45111),
                 instance, nullptr
@@ -6262,7 +6140,7 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
 void openMatchArchive(AppState& state) {
     // FOOTBALLITO_ARCHIVE_UI_1411
     if (state.career.matchArchive.empty()) {
-        MessageBoxW(
+        dialogs::message(
             state.window, L"Todavia no hay partidos archivados.",
             L"Historial de partidos", MB_OK | MB_ICONINFORMATION);
         return;
@@ -6280,7 +6158,7 @@ void openMatchArchive(AppState& state) {
 
     if (!RegisterClassW(&wc) &&
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        MessageBoxW(state.window, L"No se pudo iniciar el historial.",
+        dialogs::message(state.window, L"No se pudo iniciar el historial.",
                     L"Footballito", MB_OK | MB_ICONWARNING);
         return;
     }
@@ -6292,9 +6170,9 @@ void openMatchArchive(AppState& state) {
     const int height = 520;
 
     HWND hwnd = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, className,
+        0, className,
         L"Footballito - Historial de partidos",
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        WS_POPUP | WS_CLIPCHILDREN,
         (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
         (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
         width, height, state.window, nullptr,
@@ -6302,7 +6180,7 @@ void openMatchArchive(AppState& state) {
     );
 
     if (!hwnd) {
-        MessageBoxW(state.window, L"No se pudo abrir el historial.",
+        dialogs::message(state.window, L"No se pudo abrir el historial.",
                     L"Footballito", MB_OK | MB_ICONWARNING);
         return;
     }
@@ -6311,6 +6189,7 @@ void openMatchArchive(AppState& state) {
 
     if (enabled) EnableWindow(state.window, FALSE);
 
+    dialogs::styleWindow(hwnd, dialogs::Panel::Archive);
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
     SetForegroundWindow(hwnd);
@@ -6326,6 +6205,7 @@ void openMatchArchive(AppState& state) {
             break;
         }
 
+        if (dialogs::routeKey(hwnd, message)) continue;
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
@@ -6339,7 +6219,7 @@ void openLastSavedMatchSummary(AppState& state) {
     // FOOTBALLITO_LAST_MATCH_ENTRY_1400
     if (!state.career.myTeam ||
         state.career.lastMatchCenter.opponentName.empty()) {
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"No existe un ultimo partido guardado para consultar.",
             L"Footballito",
@@ -6418,7 +6298,7 @@ void openLastSavedMatchSummary(AppState& state) {
     }
 
     if (!footballito_final_dashboard::show(state.window, screen)) {
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"No fue posible abrir el resumen guardado.",
             L"Footballito",
@@ -6443,9 +6323,6 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
     }
 
     setSimulationProgress(state, "Finalizando", "Refrescando paneles y estado de carrera.", 100);
-    refreshAll(state);
-    UpdateWindow(state.window);
-    pumpGuiMessagesFor(550);
 
     state.actionInProgress = false;
     if (state.simulateButton) setWindowTextUtf8(state.simulateButton, "Simular");
@@ -6567,16 +6444,14 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
             screen.ratings.push_back(toWide(line));
         }
         if (!footballito_final_dashboard::show(state.window, screen)) {
-            MessageBoxW(state.window, report.c_str(),
+            dialogs::message(state.window, report.c_str(),
                         L"Footballito - Resumen final", MB_OK | MB_ICONINFORMATION);
         }
     }
     clearSimulationProgress(state);
-    // Restore button states after the simulation is no longer busy.
-    refreshAll(state);
     if (postSimulationSaveFailed) {
         setStatus(state, "La simulacion termino, pero no se pudo guardar el progreso.");
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"La simulacion termino, pero no se pudo guardar automaticamente.\n"
             L"Usa Guardar antes de cerrar Footballito.",
@@ -6599,7 +6474,7 @@ void validateSystem(AppState& state) {
     ValidationSuiteSummary summary = runValidationService();
     const std::wstring dialogText = buildValidationDialogText(summary);
     if (summary.ok) {
-        MessageBoxW(state.window, dialogText.c_str(), L"Football Manager", MB_OK | MB_ICONINFORMATION);
+        dialogs::message(state.window, dialogText.c_str(), L"Football Manager", MB_OK | MB_ICONINFORMATION);
         setStatus(state, "Auditoria completada sin fallas.");
     } else {
         career_events::EventNotificationSystem::recordEvent(
@@ -6607,7 +6482,7 @@ void validateSystem(AppState& state) {
             "Auditoria con fallas",
             "La auditoria del sistema detecto errores o advertencias que requieren revision."
         );
-        MessageBoxW(state.window, dialogText.c_str(), L"Football Manager", MB_OK | MB_ICONWARNING);
+        dialogs::message(state.window, dialogText.c_str(), L"Football Manager", MB_OK | MB_ICONWARNING);
         setStatus(state, "Auditoria completada con fallas.");
     }
 }
@@ -6624,13 +6499,13 @@ void runBuyAction(AppState& state) {
     std::string sellerTeamName;
     std::string playerName;
     if (!selectedTransferTarget(state, sellerTeamName, playerName)) {
-        MessageBoxW(state.window, L"Selecciona un objetivo del mercado.", L"Mercado", MB_OK | MB_ICONINFORMATION);
+        dialogs::message(state.window, L"Selecciona un objetivo del mercado.", L"Mercado", MB_OK | MB_ICONINFORMATION);
         return;
     }
     Team* seller = state.career.findTeamByName(sellerTeamName);
     const Player* player = seller ? findPlayerInTeam(*seller, playerName) : nullptr;
     if (!state.career.myTeam || !seller || !player) {
-        MessageBoxW(state.window, L"No se pudo leer el objetivo seleccionado.", L"Mercado", MB_OK | MB_ICONWARNING);
+        dialogs::message(state.window, L"No se pudo leer el objetivo seleccionado.", L"Mercado", MB_OK | MB_ICONWARNING);
         return;
     }
     const NegotiationProfile profile = guiTransferProfileForTarget(state.career, *seller, *player);
@@ -6715,7 +6590,7 @@ void runBuyAction(AppState& state) {
         L"Si eliges No, no se formalizara el fichaje.\n\n"
         L"Deseas confirmar esta compra?";
 
-    const int confirmationAnswer = MessageBoxW(
+    const int confirmationAnswer = dialogs::message(
         state.window,
         confirmation.c_str(),
         L"Confirmar fichaje",
@@ -6755,7 +6630,7 @@ void runBuyAction(AppState& state) {
         if (saveResult.ok) {
             // FOOTBALLITO_TRANSFER_SAVE_FEEDBACK_1454Q14H177
             setStatus(state, "Fichaje completado y guardado correctamente.");
-            MessageBoxW(
+            dialogs::message(
                 state.window,
                 L"El fichaje se completo y la carrera se guardo correctamente.",
                 L"Fichaje guardado",
@@ -6766,7 +6641,7 @@ void runBuyAction(AppState& state) {
                 ? "No se pudo guardar la carrera."
                 : saveResult.messages.back();
             setStatus(state, "Fichaje completado, pero SIN GUARDAR. " + detail);
-            MessageBoxW(
+            dialogs::message(
                 state.window,
                 L"El fichaje se completo, pero no pudo guardarse.\n"
                 L"Usa Guardar (Ctrl+S) antes de salir.",
@@ -6782,13 +6657,13 @@ void runPreContractAction(AppState& state) {
     std::string sellerTeamName;
     std::string playerName;
     if (!selectedTransferTarget(state, sellerTeamName, playerName)) {
-        MessageBoxW(state.window, L"Selecciona un objetivo del mercado.", L"Precontrato", MB_OK | MB_ICONINFORMATION);
+        dialogs::message(state.window, L"Selecciona un objetivo del mercado.", L"Precontrato", MB_OK | MB_ICONINFORMATION);
         return;
     }
     Team* seller = state.career.findTeamByName(sellerTeamName);
     const Player* player = seller ? findPlayerInTeam(*seller, playerName) : nullptr;
     if (!state.career.myTeam || !seller || !player) {
-        MessageBoxW(state.window, L"No se pudo leer el objetivo seleccionado.", L"Precontrato", MB_OK | MB_ICONWARNING);
+        dialogs::message(state.window, L"No se pudo leer el objetivo seleccionado.", L"Precontrato", MB_OK | MB_ICONWARNING);
         return;
     }
     const NegotiationPromise promise = guiPromiseForTarget(*state.career.myTeam, *player);
@@ -6806,7 +6681,7 @@ void runLoanAction(AppState& state) {
         std::string sellerTeamName;
         std::string playerName;
         if (!selectedTransferTarget(state, sellerTeamName, playerName)) {
-            MessageBoxW(state.window, L"Selecciona un objetivo del mercado.", L"Cesion", MB_OK | MB_ICONINFORMATION);
+            dialogs::message(state.window, L"Selecciona un objetivo del mercado.", L"Cesion", MB_OK | MB_ICONINFORMATION);
             return;
         }
         ServiceResult result = loanInPlayerService(state.career, sellerTeamName, playerName, kDefaultLoanWeeks);
@@ -6817,18 +6692,18 @@ void runLoanAction(AppState& state) {
     if (state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth) {
         std::string playerName;
         if (!selectedManagedPlayerName(state, playerName)) {
-            MessageBoxW(state.window, L"Selecciona un jugador de tu plantilla.", L"Ceder jugador", MB_OK | MB_ICONINFORMATION);
+            dialogs::message(state.window, L"Selecciona un jugador de tu plantilla.", L"Ceder jugador", MB_OK | MB_ICONINFORMATION);
             return;
         }
         const Player* player = findManagedPlayer(state.career, playerName);
         if (!player) {
-            MessageBoxW(state.window, L"No se encontro el jugador seleccionado.", L"Ceder jugador", MB_OK | MB_ICONWARNING);
+            dialogs::message(state.window, L"No se encontro el jugador seleccionado.", L"Ceder jugador", MB_OK | MB_ICONWARNING);
             return;
         }
         const std::string destination = recommendedLoanDestination(state.career, *player);
         if (destination.empty()) {
-            MessageBoxW(state.window,
-                        L"No hay un club destino con cupo para recibir la cesion.",
+            dialogs::message(state.window,
+                        L"No hay un club destino con cupo y presupuesto para recibir la cesion.",
                         L"Ceder jugador",
                         MB_OK | MB_ICONINFORMATION);
             return;
@@ -6838,26 +6713,26 @@ void runLoanAction(AppState& state) {
         return;
     }
 
-    MessageBoxW(state.window, L"Abre Fichajes para pedir cesiones o Plantilla para ceder jugadores.", L"Cesion", MB_OK | MB_ICONINFORMATION);
+    dialogs::message(state.window, L"Abre Fichajes para pedir cesiones o Plantilla para ceder jugadores.", L"Cesion", MB_OK | MB_ICONINFORMATION);
 }
 
 void runRenewAction(AppState& state) {
     int row = selectedListViewRow(state.squadList);
     if (row < 0 || (state.currentPage != GuiPage::Squad && state.currentPage != GuiPage::Youth && state.currentPage != GuiPage::Finances)) {
-        MessageBoxW(state.window, L"Selecciona un jugador.", L"Renovar", MB_OK | MB_ICONINFORMATION);
+        dialogs::message(state.window, L"Selecciona un jugador.", L"Renovar", MB_OK | MB_ICONINFORMATION);
         return;
     }
     const std::string playerName = listViewText(state.squadList, row, 0);
     Team* team = state.career.myTeam;
     Player* player = team ? findMutablePlayer(*team, playerName) : nullptr;
     if (!team || !player) {
-        MessageBoxW(state.window, L"No se pudo leer el jugador seleccionado.", L"Renovar", MB_OK | MB_ICONWARNING);
+        dialogs::message(state.window, L"No se pudo leer el jugador seleccionado.", L"Renovar", MB_OK | MB_ICONWARNING);
         return;
     }
     if (player->lastRenewedSeason ==
         state.career.currentSeason) {
 
-        MessageBoxW(
+        dialogs::message(
             state.window,
             L"Este jugador ya ha renovado su contrato "
             L"esta temporada.\n\n"
@@ -6891,19 +6766,38 @@ void runRenewAction(AppState& state) {
 }
 
 void runSellAction(AppState& state) {
-    int row = selectedListViewRow(state.squadList);
-    if (row < 0 || state.currentPage == GuiPage::Transfers) {
-        MessageBoxW(state.window, L"Selecciona un jugador de tu plantilla.", L"Venta", MB_OK | MB_ICONINFORMATION);
+    const Team* team = state.career.myTeam;
+    if (!team) return;
+    std::string playerName;
+    if (state.currentPage == GuiPage::Transfers) {
+        playerName = dialogs::pickSalePlayer(state.window, state.career);
+        if (playerName.empty()) return;
+    } else if (state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth) {
+        const int row = selectedListViewRow(state.squadList);
+        if (row >= 0) playerName = listViewText(state.squadList, row, 0);
+    }
+
+    const Player* player = findPlayerInTeam(*team, playerName);
+    if (!player) {
+        dialogs::message(state.window, L"Selecciona un jugador de tu plantilla.", L"Venta", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    ServiceResult result = sellPlayerService(state.career, listViewText(state.squadList, row, 0));
+    if (transfer_market::isTransferWindowOpen(state.career) && team->players.size() > 18 &&
+        !player->onLoan && !transfer_market::hasPendingPreContract(state.career, team->name, playerName)) {
+        const std::wstring prompt = utf8ToWide("Vender a " + playerName + " por " +
+            formatMoneyValue(transfer_market::directSaleFee(*player)) + "?\n\nSueldo semanal liberado: " +
+            formatMoneyValue(player->wage) + "\nEl jugador dejara el club de inmediato.");
+        if (dialogs::message(state.window, prompt.c_str(), L"Confirmar venta",
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    }
+    ServiceResult result = sellPlayerService(state.career, playerName);
     finalizeAction(state, result, "Venta");
 }
 
 void runPlanAction(AppState& state) {
     int row = selectedListViewRow(state.squadList);
     if (row < 0 || (state.currentPage != GuiPage::Squad && state.currentPage != GuiPage::Youth)) {
-        MessageBoxW(state.window, L"Selecciona un jugador.", L"Plan individual", MB_OK | MB_ICONINFORMATION);
+        dialogs::message(state.window, L"Selecciona un jugador.", L"Plan individual", MB_OK | MB_ICONINFORMATION);
         return;
     }
     ServiceResult result = state.currentPage == GuiPage::Squad
@@ -6936,7 +6830,7 @@ void runInstructionAction(AppState& state) {
     if (state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth) {
         int row = selectedListViewRow(state.squadList);
         if (row < 0) {
-            MessageBoxW(state.window, L"Selecciona un jugador.", L"Charla", MB_OK | MB_ICONINFORMATION);
+            dialogs::message(state.window, L"Selecciona un jugador.", L"Charla", MB_OK | MB_ICONINFORMATION);
             return;
         }
         finalizeAction(state, talkToPlayerService(state.career, listViewText(state.squadList, row, 0)), "Charla");
@@ -6951,14 +6845,12 @@ void runInstructionAction(AppState& state) {
 
 void runShortlistAction(AppState& state) {
     if (state.currentPage != GuiPage::Transfers) return;
-    int row = selectedListViewRow(state.tableList);
-    if (row < 0) {
-        MessageBoxW(state.window, L"Selecciona un objetivo del mercado.", L"Shortlist", MB_OK | MB_ICONINFORMATION);
+    std::string sellerTeamName, playerName;
+    if (!selectedTransferTarget(state, sellerTeamName, playerName)) {
+        dialogs::message(state.window, L"Selecciona un objetivo del mercado.", L"Shortlist", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    ServiceResult result = shortlistPlayerService(state.career,
-                                                  listViewText(state.tableList, row, 10),
-                                                  listViewText(state.tableList, row, 0));
+    ServiceResult result = shortlistPlayerService(state.career, sellerTeamName, playerName);
     finalizeAction(state, result, "Shortlist");
 }
 
@@ -7060,7 +6952,7 @@ void applyFrontendSettings(AppState& state) {
     }
     refreshCurrentPage(state);
     if (!saved) {
-        MessageBoxW(state.window,
+        dialogs::message(state.window,
                     L"No se pudieron guardar los ajustes en disco.",
                     L"Configuraciones",
                     MB_OK | MB_ICONWARNING);

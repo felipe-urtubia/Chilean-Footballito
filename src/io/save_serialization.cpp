@@ -5,6 +5,8 @@
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <charconv>
+#include <limits>
 #include <fstream>
 #include <sstream>
 #include <utility>
@@ -134,31 +136,28 @@ bool validateLoadedCareerBasics(const Career& career) {
     return true;
 }
 
+void appendEscapedSaveField(string& out, const string& value) {
+    size_t start = 0;
+    for (size_t i = 0; i < value.size(); ++i) {
+        char c = value[i];
+        switch (c) {
+            case '\\': case '|': case ';': case '^': case '~': case '=': break;
+            case '\n': c = 'n'; break;
+            case '\r': c = 'r'; break;
+            default: continue;
+        }
+        out.append(value, start, i - start);
+        out.push_back('\\');
+        out.push_back(c);
+        start = i + 1;
+    }
+    out.append(value, start, string::npos);
+}
+
 string escapeSaveField(const string& value) {
     string out;
     out.reserve(value.size());
-    for (char c : value) {
-        switch (c) {
-            case '\\':
-            case '|':
-            case ';':
-            case '^':
-            case '~':
-            case '=':
-                out.push_back('\\');
-                out.push_back(c);
-                break;
-            case '\n':
-                out += "\\n";
-                break;
-            case '\r':
-                out += "\\r";
-                break;
-            default:
-                out.push_back(c);
-                break;
-        }
-    }
+    appendEscapedSaveField(out, value);
     return out;
 }
 
@@ -194,7 +193,7 @@ string joinEscapedFields(const vector<string>& fields, char delimiter) {
     string out;
     for (size_t i = 0; i < fields.size(); ++i) {
         if (i) out.push_back(delimiter);
-        out += escapeSaveField(fields[i]);
+        appendEscapedSaveField(out, fields[i]);
     }
     return out;
 }
@@ -548,70 +547,149 @@ vector<HumanManagerProfile> decodeHumanManagers(const string& encoded) {
     return managers;
 }
 
-string encodePlayerFields(const Player& player) {
-    return joinEscapedFields({
-        player.name,
-        player.position,
-        to_string(player.attack),
-        to_string(player.defense),
-        to_string(player.stamina),
-        to_string(player.fitness),
-        to_string(player.skill),
-        to_string(player.potential),
-        to_string(player.age),
-        to_string(player.value),
-        to_string(player.onLoan ? 1 : 0),
-        player.parentClub,
-        to_string(player.loanWeeksRemaining),
-        to_string(player.injured ? 1 : 0),
-        player.injuryType,
-        to_string(player.injuryWeeks),
-        to_string(player.goals),
-        to_string(player.assists),
-        to_string(player.matchesPlayed),
-        to_string(player.lastTrainedSeason),
-        to_string(player.lastTrainedWeek),
-        to_string(player.wage),
-        to_string(player.releaseClause),
-        to_string(player.contractWeeks),
-        to_string(player.injuryHistory),
-        to_string(player.yellowAccumulation),
-        to_string(player.seasonYellowCards),
-        to_string(player.seasonRedCards),
-        to_string(player.matchesSuspended),
-        player.role,
-        player.roleDuty,
-        player.individualInstruction,
-        to_string(player.setPieceSkill),
-        to_string(player.leadership),
-        to_string(player.professionalism),
-        to_string(player.ambition),
-        to_string(player.happiness),
-        to_string(player.chemistry),
-        to_string(player.desiredStarts),
-        to_string(player.startsThisSeason),
-        to_string(player.wantsToLeave ? 1 : 0),
-        player.developmentPlan,
-        player.promisedRole,
-        encodeStringList(player.traits),
-        player.preferredFoot,
-        encodeStringList(player.secondaryPositions),
-        to_string(player.consistency),
-        to_string(player.bigMatches),
-        to_string(player.currentForm),
-        to_string(player.tacticalDiscipline),
-        player.personality,
-        to_string(player.discipline),
-        to_string(player.injuryProneness),
-        to_string(player.adaptation),
-        to_string(player.versatility),
-        to_string(player.moraleMomentum),
-        to_string(player.fatigueLoad),
-        to_string(player.unhappinessWeeks),
-        player.promisedPosition,
-        player.socialGroup,
-        to_string(player.lastRenewedSeason)
-    }, '|');
+// Reutilizar la memoria de una fila sin crear una lista de cadenas por cada
+// jugador o copiar todos los eventos de cada partido del historial.
+class SaveRecord {
+public:
+    explicit SaveRecord(char separator) : separator_(separator) {}
+
+    void clear() {
+        line_.clear();
+        first_ = true;
+    }
+
+    void text(const string& value) {
+        separate();
+        appendEscapedSaveField(line_, value);
+    }
+
+    void number(long long value) {
+        char digits[numeric_limits<long long>::digits10 + 3];
+        const auto result = to_chars(digits, digits + sizeof(digits), value);
+        separate();
+        line_.append(digits, result.ptr);
+    }
+
+    const string& str() const { return line_; }
+
+private:
+    void separate() {
+        if (!first_) line_.push_back(separator_);
+        first_ = false;
+    }
+
+    string line_;
+    const char separator_;
+    bool first_ = true;
+};
+
+void encodeWorldMatchFields(const WorldMatchRecord& match, SaveRecord& row) {
+    row.clear();
+    row.number(match.season);
+    row.number(match.week);
+    row.number(match.round);
+    row.text(match.playedDate);
+    row.text(match.divisionId);
+    row.text(match.groupLabel);
+    row.text(match.competition);
+    row.text(match.homeTeam);
+    row.text(match.awayTeam);
+    row.number(match.homeGoals);
+    row.number(match.awayGoals);
+    row.text(match.stadiumName);
+    row.number(match.neutralVenue);
+    row.text(match.verdict);
+
+    // FOOTBALLITO_WORLD_REPORT_1434
+    if (!match.hasDetailedReport) return;
+    row.number(match.homeShots);
+    row.number(match.awayShots);
+    row.number(match.homePossession);
+    row.number(match.awayPossession);
+    row.number(match.homeCorners);
+    row.number(match.awayCorners);
+    row.number(match.homeSubstitutions);
+    row.number(match.awaySubstitutions);
+    row.text(match.weather);
+    row.text(match.playerOfMatch);
+    row.number(match.events.size());
+    for (const auto& event : match.events) row.text(event);
+    row.number(match.reportLines.size());
+    for (const auto& line : match.reportLines) row.text(line);
+
+    // FOOTBALLITO_WORLD_SAVE_1454N2
+    if (!match.hasAdvancedStatistics) return;
+    row.text("WORLD_ADVANCED_1454N2");
+    row.number(match.homeShotsOnTarget);
+    row.number(match.awayShotsOnTarget);
+    row.number(match.homeExpectedGoalsTenths);
+    row.number(match.awayExpectedGoalsTenths);
+}
+
+void encodePlayerFields(const Player& player, SaveRecord& row) {
+    row.clear();
+    row.text(player.name);
+    row.text(player.position);
+    row.number(player.attack);
+    row.number(player.defense);
+    row.number(player.stamina);
+    row.number(player.fitness);
+    row.number(player.skill);
+    row.number(player.potential);
+    row.number(player.age);
+    row.number(player.value);
+    row.number(player.onLoan ? 1 : 0);
+    row.text(player.parentClub);
+    row.number(player.loanWeeksRemaining);
+    row.number(player.injured ? 1 : 0);
+    row.text(player.injuryType);
+    row.number(player.injuryWeeks);
+    row.number(player.goals);
+    row.number(player.assists);
+    row.number(player.matchesPlayed);
+    row.number(player.lastTrainedSeason);
+    row.number(player.lastTrainedWeek);
+    row.number(player.wage);
+    row.number(player.releaseClause);
+    row.number(player.contractWeeks);
+    row.number(player.injuryHistory);
+    row.number(player.yellowAccumulation);
+    row.number(player.seasonYellowCards);
+    row.number(player.seasonRedCards);
+    row.number(player.matchesSuspended);
+    row.text(player.role);
+    row.text(player.roleDuty);
+    row.text(player.individualInstruction);
+    row.number(player.setPieceSkill);
+    row.number(player.leadership);
+    row.number(player.professionalism);
+    row.number(player.ambition);
+    row.number(player.happiness);
+    row.number(player.chemistry);
+    row.number(player.desiredStarts);
+    row.number(player.startsThisSeason);
+    row.number(player.wantsToLeave ? 1 : 0);
+    row.text(player.developmentPlan);
+    row.text(player.promisedRole);
+    row.text(encodeStringList(player.traits));
+    row.text(player.preferredFoot);
+    row.text(encodeStringList(player.secondaryPositions));
+    row.number(player.consistency);
+    row.number(player.bigMatches);
+    row.number(player.currentForm);
+    row.number(player.tacticalDiscipline);
+    row.text(player.personality);
+    row.number(player.discipline);
+    row.number(player.injuryProneness);
+    row.number(player.adaptation);
+    row.number(player.versatility);
+    row.number(player.moraleMomentum);
+    row.number(player.fatigueLoad);
+    row.number(player.unhappinessWeeks);
+    row.text(player.promisedPosition);
+    row.text(player.socialGroup);
+    row.number(player.lastRenewedSeason);
+    if (player.onLoan && player.wageBeforeLoan >= 0) row.number(player.wageBeforeLoan);
 }
 
 Player decodePlayerFields(const vector<string>& fields) {
@@ -702,6 +780,7 @@ Player decodePlayerFields(const vector<string>& fields) {
     if (idx < fields.size()) player.socialGroup = fields[idx++]; else player.socialGroup.clear();
     if (idx < fields.size()) player.lastRenewedSeason = parseIntField(fields[idx++], -1);
     else player.lastRenewedSeason = -1;
+    if (player.onLoan && idx < fields.size()) player.wageBeforeLoan = parseLongField(fields[idx++], -1);
     ensurePlayerProfile(player, player.traits.empty());
     return player;
 }
@@ -867,64 +946,10 @@ bool serializeCareer(ostream& file, const Career& career) {
     file << "WORLD_MATCH_COUNT "
          << career.worldMatchHistory.size() << "\n";
 
-    for (const WorldMatchRecord& match : career.worldMatchHistory) {
-        // FOOTBALLITO_WORLD_REPORT_1434
-        vector<string> fields = {
-            std::to_string(match.season),
-            std::to_string(match.week),
-            std::to_string(match.round),
-            match.playedDate,
-            match.divisionId,
-            match.groupLabel,
-            match.competition,
-            match.homeTeam,
-            match.awayTeam,
-            std::to_string(match.homeGoals),
-            std::to_string(match.awayGoals),
-            match.stadiumName,
-            match.neutralVenue ? "1" : "0",
-            match.verdict
-        };
-
-        if (match.hasDetailedReport) {
-            fields.push_back(std::to_string(match.homeShots));
-            fields.push_back(std::to_string(match.awayShots));
-            fields.push_back(std::to_string(match.homePossession));
-            fields.push_back(std::to_string(match.awayPossession));
-            fields.push_back(std::to_string(match.homeCorners));
-            fields.push_back(std::to_string(match.awayCorners));
-            fields.push_back(std::to_string(match.homeSubstitutions));
-            fields.push_back(std::to_string(match.awaySubstitutions));
-            fields.push_back(match.weather);
-            fields.push_back(match.playerOfMatch);
-
-            fields.push_back(std::to_string(match.events.size()));
-            fields.insert(
-                fields.end(),
-                match.events.begin(),
-                match.events.end()
-            );
-
-            fields.push_back(std::to_string(match.reportLines.size()));
-            fields.insert(
-                fields.end(),
-                match.reportLines.begin(),
-                match.reportLines.end()
-            );
-
-            // FOOTBALLITO_WORLD_SAVE_1454N2
-            // Extension opcional despues del informe antiguo.
-            if (match.hasAdvancedStatistics) {
-                fields.push_back("WORLD_ADVANCED_1454N2");
-                fields.push_back(std::to_string(match.homeShotsOnTarget));
-                fields.push_back(std::to_string(match.awayShotsOnTarget));
-                fields.push_back(std::to_string(match.homeExpectedGoalsTenths));
-                fields.push_back(std::to_string(match.awayExpectedGoalsTenths));
-            }
-        }
-
-        file << "WORLD_MATCH_ROW "
-             << encodeStringList(fields) << "\n";
+    SaveRecord matchRecord(';');
+    for (const auto& match : career.worldMatchHistory) {
+        encodeWorldMatchFields(match, matchRecord);
+        file << "WORLD_MATCH_ROW " << matchRecord.str() << "\n";
     }
     // Serialize new gameplay systems
     file << "GAMEPLAY_SYSTEMS " 
@@ -1004,6 +1029,7 @@ bool serializeCareer(ostream& file, const Career& career) {
     
     file << "TEAMS " << allTeams.size() << "\n";
 
+    SaveRecord playerRecord('|');
     for (const auto& team : allTeams) {
         const int storedPrestige = team.clubPrestige > 0 ? team.clubPrestige : teamPrestigeScore(team);
         const string storedClubStyle = team.clubStyle.empty() ? "Equilibrio competitivo" : team.clubStyle;
@@ -1077,7 +1103,8 @@ bool serializeCareer(ostream& file, const Career& career) {
              << "\n";
         file << "PLAYERS " << team.players.size() << "\n";
         for (const auto& player : team.players) {
-            file << "PLAYER " << encodePlayerFields(player) << "\n";
+            encodePlayerFields(player, playerRecord);
+            file << "PLAYER " << playerRecord.str() << "\n";
         }
         file << "ENDTEAM\n";
     }

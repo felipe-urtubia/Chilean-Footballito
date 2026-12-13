@@ -33,7 +33,8 @@ void CareerService::processIncomingOffers() {
     vector<int> candidates;
     for (size_t i = 0; i < career.myTeam->players.size(); ++i) {
         const Player& player = career.myTeam->players[i];
-        if (!player.injured && player.contractWeeks > 8) {
+        if (!player.onLoan && !player.injured && player.contractWeeks > 8 &&
+            !transfer_market::hasPendingPreContract(career, career.myTeam->name, player.name)) {
             candidates.push_back(static_cast<int>(i));
             if (player.wantsToLeave) candidates.push_back(static_cast<int>(i));
         }

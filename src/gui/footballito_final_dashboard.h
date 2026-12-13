@@ -3,6 +3,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "gui/gui_dialogs.h"
 #include <algorithm>
 #include <cstdlib>
 #include <string>
@@ -414,7 +415,7 @@ inline LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (PtInRect(&view->visibleEvents[i], p)) {
                         const size_t index = static_cast<size_t>(view->firstEvent) + i;
                         if (index < view->summary.timeline.size()) {
-                            MessageBoxW(hwnd, view->summary.timeline[index].c_str(),
+                            gui_win32::dialogs::message(hwnd, view->summary.timeline[index].c_str(),
                                         L"Footballito - Detalle del acontecimiento",
                                         MB_OK | MB_ICONINFORMATION);
                         }
@@ -442,7 +443,22 @@ inline LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HDC dc = BeginPaint(hwnd, &ps);
             RECT rect{};
             GetClientRect(hwnd, &rect);
-            if (view) draw(*view, dc, rect.right - rect.left, rect.bottom - rect.top);
+            if (view && !IsRectEmpty(&rect)) {
+                // Presentar el fondo y todos los paneles en el mismo fotograma.
+                HDC buffer = CreateCompatibleDC(dc);
+                HBITMAP frame = buffer ? CreateCompatibleBitmap(dc, rect.right, rect.bottom) : nullptr;
+                HGDIOBJ previous = frame ? SelectObject(buffer, frame) : nullptr;
+                if (previous && previous != HGDI_ERROR) {
+                    draw(*view, buffer, rect.right, rect.bottom);
+                    SetViewportOrgEx(buffer, 0, 0, nullptr);
+                    BitBlt(dc, 0, 0, rect.right, rect.bottom, buffer, 0, 0, SRCCOPY);
+                    SelectObject(buffer, previous);
+                } else {
+                    draw(*view, dc, rect.right, rect.bottom);
+                }
+                if (frame) DeleteObject(frame);
+                if (buffer) DeleteDC(buffer);
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -481,12 +497,13 @@ inline bool show(HWND parent, const Summary& summary) {
     const int x = std::max(0, (sw - width) / 2);
     const int y = std::max(0, (sh - height) / 2);
     HWND hwnd = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, name, L"Footballito - Resumen final del partido",
-        WS_OVERLAPPEDWINDOW | WS_VSCROLL, x, y, width, height,
+        0, name, L"Footballito - Resumen final del partido",
+        WS_POPUP | WS_VSCROLL, x, y, width, height,
         parent, nullptr, instance, &view);
     if (!hwnd) return false;
     const BOOL wasEnabled = parent && IsWindow(parent) && IsWindowEnabled(parent);
     if (wasEnabled) EnableWindow(parent, FALSE);
+    gui_win32::dialogs::styleWindow(hwnd, gui_win32::dialogs::Panel::Summary);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
     UpdateWindow(hwnd);

@@ -2,6 +2,7 @@
 #include "career/career_runtime.h"
 #include "career/team_management.h"
 #include "transfers/negotiation_system.h"
+#include "transfers/transfer_market.h"
 #include "utils.h"
 
 #include <algorithm>
@@ -26,6 +27,12 @@ void CareerService::processContractUpdates() {
         ensureTeamIdentity(*team);
         for (size_t i = 0; i < team->players.size();) {
             Player& player = team->players[i];
+            // Leave the final week to the owner or the scheduled season transfer.
+            if (player.contractWeeks <= 1 &&
+                (player.onLoan || transfer_market::hasPendingPreContract(career, team->name, player.name))) {
+                ++i;
+                continue;
+            }
             if (player.contractWeeks > 0) player.contractWeeks--;
             if (player.contractWeeks > 0) {
                 ++i;

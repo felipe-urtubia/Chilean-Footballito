@@ -31,6 +31,13 @@ int agentDifficulty(const Player& player);
 int squadCompetitionAtRole(const Team& team, const Player& target);
 long long rivalrySurcharge(const Team& buyer, const Team& seller, long long baseFee);
 int clubAppealScore(const Career& career, const Team& team);
+ClubAppealFactors buildClubAppealFactors(const Career& career, const Team& team);
+bool playerRejectsMove(const ClubAppealFactors& factors,
+                       const Team& buyer,
+                       const Team& seller,
+                       const Player& player,
+                       NegotiationPromise promise,
+                       std::string& reason);
 bool playerRejectsMove(const Career& career,
                        const Team& buyer,
                        const Team& seller,

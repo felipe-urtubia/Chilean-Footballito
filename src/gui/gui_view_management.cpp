@@ -271,7 +271,7 @@ GuiPageModel buildTransfersModel(AppState& state) {
     Team& team = *state.career.myTeam;
     const ClubTransferStrategy strategy = ai_transfer_manager::buildClubTransferStrategy(state.career, team);
     model.summary.content = "Presupuesto: " + formatMoneyValue(team.budget) + "\r\n"
-                            "Filtro: " + state.currentFilter + "\r\n"
+                            "Filtro: " + (state.globalSearchActive ? "Busqueda global" : state.currentFilter) + "\r\n"
                             "Pendientes: " + std::to_string(state.career.pendingTransfers.size()) + "\r\n"
                             "Shortlist: " + std::to_string(state.career.scoutingShortlist.size()) + "\r\n"
                             "Scouting: " + (team.scoutingRegions.empty() ? std::string("-") : joinStringValues(team.scoutingRegions, ", ")) +
@@ -284,12 +284,25 @@ GuiPageModel buildTransfersModel(AppState& state) {
     model.secondary.rows.push_back({"Politica", team.transferPolicy, "Define si el club compra valor, cantera o urgencia"});
     model.secondary.rows.push_back({"Venta IA", std::to_string(strategy.salePressure), "Presion para liberar suplentes marginales"});
 
-    std::vector<TransferPreviewItem> targets = buildTransferTargets(state.career, state.currentFilter, state.globalSearchActive ? state.globalSearchQuery : std::string());
-    if (state.selectedTransferPlayer.empty() && !targets.empty()) {
-        state.selectedTransferPlayer = targets.front().player;
-        state.selectedTransferClub = targets.front().club;
-    }
-    for (const auto& target : targets) {
+    model.transferResults = std::make_shared<const std::vector<TransferPreviewItem>>(
+        buildTransferTargets(state.career, strategy, state.globalSearchActive ? "Todos" : state.currentFilter,
+                             state.globalSearchActive ? state.globalSearchQuery : std::string()));
+    updateTransferPage(state, model);
+    return model;
+}
+
+void updateTransferPage(AppState& state, GuiPageModel& model) {
+    if (!model.transferResults) return;
+    const auto& results = *model.transferResults;
+    int& page = state.activeTransferPage();
+    page = std::clamp(page, 0, std::max(0, model.transferPageCount() - 1));
+    const size_t first = static_cast<size_t>(page) * GuiPageModel::transferPageSize;
+    const size_t end = std::min(first + GuiPageModel::transferPageSize, results.size());
+    model.infoLine = results.empty() ? "Sin resultados"
+        : "Jugadores " + std::to_string(first + 1) + "-" + std::to_string(end) + " de " + std::to_string(results.size());
+    model.transferTargets.assign(results.begin() + first, results.begin() + end);
+    model.primary.rows.clear();
+    for (const auto& target : model.transferTargets) {
         model.primary.rows.push_back({
             target.player,
             target.position,
@@ -308,14 +321,27 @@ GuiPageModel buildTransfersModel(AppState& state) {
         model.primary.rows.push_back({"Sin objetivos", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-"});
     }
 
-    const Team* myTeam = state.career.myTeam;
-    const Team* seller = state.career.findTeamByName(state.selectedTransferClub);
-    const Player* player = seller ? findPlayerByName(*seller, state.selectedTransferPlayer) : nullptr;
+    updateTransferDetail(state, model);
+}
+
+void updateTransferDetail(AppState& state, GuiPageModel& model) {
+    const auto& targets = model.transferTargets;
     auto selectedPreview = std::find_if(targets.begin(), targets.end(), [&](const TransferPreviewItem& item) {
         return item.player == state.selectedTransferPlayer && item.club == state.selectedTransferClub;
     });
+    if (selectedPreview == targets.end()) {
+        selectedPreview = targets.begin();
+        state.selectedTransferPlayer = targets.empty() ? "" : selectedPreview->player;
+        state.selectedTransferClub = targets.empty() ? "" : selectedPreview->club;
+    }
+    model.selectedTransferIndex = targets.empty() ? -1 :
+        state.activeTransferPage() * GuiPageModel::transferPageSize + static_cast<int>(selectedPreview - targets.begin());
+    const Team* myTeam = state.career.myTeam;
+    const Team* seller = state.career.findTeamByName(state.selectedTransferClub);
+    const Player* player = seller ? findPlayerByName(*seller, state.selectedTransferPlayer) : nullptr;
     if (!myTeam || !seller || !player) {
-        model.detail.content = "Selecciona un objetivo para ver detalle.";
+        model.detail.content = targets.empty() ? "Sin objetivos. Prueba otro filtro o busca otro jugador."
+                                               : "Selecciona un objetivo para ver detalle.";
     } else {
         // Q14H.306FL: formato legible solo para Objetivo observado.
         std::ostringstream detail;
@@ -359,7 +385,6 @@ GuiPageModel buildTransfersModel(AppState& state) {
                                            selectedPreview != targets.end() ? &(*selectedPreview) : nullptr);
         model.detail.content = detail.str();
     }
-    return model;
 }
 
 GuiPageModel buildFinancesModel(AppState& state) {

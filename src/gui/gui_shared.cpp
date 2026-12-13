@@ -1,4 +1,5 @@
 #include "gui/gui_internal.h"
+#include "gui/gui_dialogs.h"
 
 #ifdef _WIN32
 
@@ -17,7 +18,10 @@ constexpr int kHiddenControlOrigin = -32000;
 
 void clearWindowRegion(HWND hwnd, bool redraw = true) {
     if (!hwnd || !IsWindow(hwnd)) return;
-    SetWindowRgn(hwnd, nullptr, redraw ? TRUE : FALSE);
+    RECT box{};
+    if (GetWindowRgnBox(hwnd, &box) != ERROR) {
+        SetWindowRgn(hwnd, nullptr, redraw ? TRUE : FALSE);
+    }
 }
 
 bool isComboBoxControl(HWND hwnd) {
@@ -168,9 +172,10 @@ void moveControlAndInvalidate(AppState& state, HWND hwnd, int x, int y, int widt
         oldRect.bottom - oldRect.top == height) {
         return;
     }
-    // Q14H.306FT: redibujar inmediatamente solo el detalle de Fichajes.
+    // Al abrir Nueva carrera se presenta todo el formulario al terminar el layout.
     const bool redrawImmediately =
-        state.currentPage != GuiPage::Transfers || hwnd == state.detailEdit;
+        !(state.currentPage == GuiPage::NewCareer && state.pageRefreshInProgress) &&
+        (state.currentPage != GuiPage::Transfers || hwnd == state.detailEdit);
     MoveWindow(hwnd, x, y, width, height, redrawImmediately ? TRUE : FALSE);
     RECT newRect = childRectOnParent(hwnd, state.window);
 
@@ -283,6 +288,10 @@ HWND createControl(AppState& state,
                                 nullptr);
     if (hwnd && state.font) {
         SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(state.font), TRUE);
+    }
+
+    if (hwnd && (lstrcmpiW(className,L"EDIT")==0 || lstrcmpiW(className,L"COMBOBOX")==0)) {
+        dialogs::styleInput(hwnd);
     }
 
     // Q14H.306P: 17 botones anteriores y 8 acciones de fichajes.
@@ -1424,6 +1433,12 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
         border = RGB(242, 225, 164);
     }
 
+    const bool playerButton = id == IDC_TRANSFER_PREV_PLAYER || id == IDC_TRANSFER_NEXT_PLAYER;
+    if (playerButton || id == IDC_TRANSFER_PREV_PAGE || id == IDC_TRANSFER_NEXT_PAGE) {
+        const COLORREF previous = SetDCBrushColor(hdc, playerButton ? kThemePanel : kThemeShell);
+        FillRect(hdc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        SetDCBrushColor(hdc, previous);
+    }
     drawRoundedPanel(hdc, rect, fill, border, isFrontMenuButtonId(id) ? 16 : 12);
 
     RECT accentRect = rect;
@@ -1769,7 +1784,8 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
          id == IDC_FRONT_MENU_BUTTON);
 
     RECT textRect = rect;
-    if (usesButtonBadge(id) && !centeredSettingsAction) {
+    const bool showBadge = usesButtonBadge(id) && !centeredSettingsAction && !usesClubPageStyle(state.currentPage);
+    if (showBadge) {
         RECT badgeRect{rect.left + 14, rect.top + 8, rect.left + 38, rect.bottom - 8};
         COLORREF badgeFill = RGB(28, 46, 58);
         if (id == IDC_DISPLAY_MODE_BUTTON) badgeFill = kThemeAccentBlue;
@@ -1803,7 +1819,7 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
         SelectObject(hdc, oldBadgeFont);
 
         textRect.left += 46;
-    } else if (!centeredSettingsAction) {
+    } else if (!centeredSettingsAction && !usesClubPageStyle(state.currentPage)) {
         textRect.left += 6;
     }
     if (pressed) OffsetRect(&textRect, 0, 1);
@@ -1817,7 +1833,7 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
               textBuffer,
               -1,
               &textRect,
-              (usesButtonBadge(id) && !centeredSettingsAction ? DT_LEFT : DT_CENTER) | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+              (showBadge ? DT_LEFT : DT_CENTER) | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     SelectObject(hdc, oldFont);
 }
 
@@ -1826,136 +1842,160 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header);
 
 namespace {
 
-constexpr wchar_t kDashboardPreviousProc221[] =
-    L"Footballito.Dashboard.PreviousListProc.221";
+// El sistema conserva los rangos, la captura del raton, el teclado y la rueda.
+// Solo se pinta la parte no cliente de las barras nativas.
+RECT drawScrollTrack(HWND window, HDC dc, bool vertical, const RECT& bounds) {
+    SCROLLBARINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetScrollBarInfo(window, vertical ? OBJID_VSCROLL : OBJID_HSCROLL, &info) ||
+        (info.rgstate[0] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN))) return {};
 
-constexpr wchar_t kDashboardState221[] =
-    L"Footballito.Dashboard.AppState.221";
-constexpr DWORD kScrollbarStateInvisible = 0x00008000u;
-
-void drawDarkMarketScrollbar(HWND list) {
-    SCROLLBARINFO scrollbar{};
-    scrollbar.cbSize = sizeof(scrollbar);
-    if (!GetScrollBarInfo(list, OBJID_VSCROLL, &scrollbar) ||
-        (scrollbar.rgstate[0] & kScrollbarStateInvisible) != 0) {
-        return;
-    }
-
-    RECT windowRect{};
-    if (!GetWindowRect(list, &windowRect)) return;
-
-    RECT barRect{
-        scrollbar.rcScrollBar.left - windowRect.left,
-        scrollbar.rcScrollBar.top - windowRect.top,
-        scrollbar.rcScrollBar.right - windowRect.left,
-        scrollbar.rcScrollBar.bottom - windowRect.top
+    RECT bar = info.rcScrollBar;
+    POINT pointer{};
+    GetCursorPos(&pointer);
+    const bool hover = PtInRect(&bar, pointer) != FALSE;
+    OffsetRect(&bar, -bounds.left, -bounds.top);
+    const int length = vertical ? bar.bottom - bar.top : bar.right - bar.left;
+    const int width = vertical ? bar.right - bar.left : bar.bottom - bar.top;
+    if (length <= 0 || width <= 0) return {};
+    const int arrow = std::clamp(static_cast<int>(info.dxyLineButton), 0, length / 2);
+    const int inset = std::max(1, width / (hover ? 5 : 4));
+    auto point = [&](int along, int across) -> POINT {
+        return vertical ? POINT{bar.left + across, bar.top + along}
+                        : POINT{bar.left + along, bar.top + across};
     };
-    if (barRect.right <= barRect.left || barRect.bottom <= barRect.top) return;
 
-    HDC dc = GetWindowDC(list);
-    if (!dc) return;
-
-    HBRUSH trackBrush = CreateSolidBrush(RGB(15, 26, 36));
-    if (trackBrush) {
-        FillRect(dc, &barRect, trackBrush);
-        DeleteObject(trackBrush);
+    SelectObject(dc, GetStockObject(DC_BRUSH));
+    SelectObject(dc, GetStockObject(NULL_PEN));
+    SetDCBrushColor(dc, RGB(12, 26, 37));
+    FillRect(dc, &bar, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    if (info.xyThumbBottom > info.xyThumbTop) {
+        const POINT start = point(std::max<int>(arrow, info.xyThumbTop), inset);
+        const POINT end = point(std::min<int>(length - arrow, info.xyThumbBottom), width - inset);
+        const int radius = std::max(2, width - 2 * inset);
+        SetDCBrushColor(dc, hover ? RGB(82, 201, 160) : RGB(81, 117, 137));
+        RoundRect(dc, start.x, start.y, end.x, end.y, radius, radius);
     }
 
-    const LONG thumbTop = barRect.top + scrollbar.xyThumbTop;
-    const LONG thumbBottom = barRect.top + scrollbar.xyThumbBottom;
-    RECT thumbRect{
-        barRect.left + 3,
-        std::max(barRect.top, thumbTop),
-        barRect.right - 3,
-        std::min(barRect.bottom, thumbBottom)
-    };
-    if (thumbRect.right > thumbRect.left && thumbRect.bottom > thumbRect.top) {
-        HBRUSH thumbBrush = CreateSolidBrush(RGB(66, 89, 106));
-        HBRUSH borderBrush = CreateSolidBrush(RGB(89, 113, 129));
-        if (thumbBrush) {
-            FillRect(dc, &thumbRect, thumbBrush);
-            DeleteObject(thumbBrush);
-        }
-        if (borderBrush) {
-            FrameRect(dc, &thumbRect, borderBrush);
-            DeleteObject(borderBrush);
+    if (arrow >= 6) {
+        const int r = std::max(2, std::min(arrow, width) / 5);
+        const int mid = width / 2;
+        for (int sign : {-1, 1}) {
+            const int center = sign < 0 ? arrow / 2 : length - arrow / 2;
+            const bool disabled = (info.rgstate[sign < 0 ? 1 : 5] & STATE_SYSTEM_UNAVAILABLE) != 0;
+            SetDCBrushColor(dc, disabled ? RGB(55, 80, 94) : RGB(161, 191, 203));
+            POINT points[] = {point(center + sign * r, mid),
+                              point(center - sign * r, mid - r),
+                              point(center - sign * r, mid + r)};
+            Polygon(dc, points, 3);
         }
     }
-
-    const LONG buttonHeight = std::min<LONG>(
-        static_cast<LONG>(scrollbar.dxyLineButton),
-        (barRect.bottom - barRect.top) / 2);
-    if (buttonHeight > 0) {
-        HBRUSH arrowBrush = CreateSolidBrush(RGB(164, 181, 193));
-        HPEN arrowPen = CreatePen(PS_SOLID, 1, RGB(164, 181, 193));
-        if (arrowBrush && arrowPen) {
-            HGDIOBJ oldBrush = SelectObject(dc, arrowBrush);
-            HGDIOBJ oldPen = SelectObject(dc, arrowPen);
-            const int centerX = (barRect.left + barRect.right) / 2;
-            if ((scrollbar.rgstate[1] & kScrollbarStateInvisible) == 0) {
-                const int centerY = barRect.top + buttonHeight / 2;
-                POINT arrow[] = {
-                    {centerX, centerY - 3},
-                    {centerX - 4, centerY + 2},
-                    {centerX + 4, centerY + 2}
-                };
-                Polygon(dc, arrow, 3);
-            }
-            if ((scrollbar.rgstate[2] & kScrollbarStateInvisible) == 0) {
-                const int centerY = barRect.bottom - buttonHeight / 2;
-                POINT arrow[] = {
-                    {centerX - 4, centerY - 2},
-                    {centerX + 4, centerY - 2},
-                    {centerX, centerY + 3}
-                };
-                Polygon(dc, arrow, 3);
-            }
-            SelectObject(dc, oldPen);
-            SelectObject(dc, oldBrush);
-        }
-        if (arrowPen) DeleteObject(arrowPen);
-        if (arrowBrush) DeleteObject(arrowBrush);
-    }
-
-    ReleaseDC(list, dc);
+    return bar;
 }
 
-LRESULT CALLBACK dashboardListWindowProc221(
-    HWND list,
-    UINT message,
-    WPARAM wParam,
-    LPARAM lParam) {
+void paintScrollbars(HWND window, HDC supplied) {
+    const auto styles = GetWindowLongPtrW(window, GWL_STYLE);
+    if (!(styles & (WS_VSCROLL | WS_HSCROLL)) || !IsWindowVisible(window)) return;
+    RECT bounds{};
+    if (!GetWindowRect(window, &bounds)) return;
+    HDC dc = supplied ? supplied : GetWindowDC(window);
+    if (!dc) return;
+    const int saved = SaveDC(dc);
+    if (saved) {
+        const RECT vertical = styles & WS_VSCROLL ? drawScrollTrack(window, dc, true, bounds) : RECT{};
+        const RECT horizontal = styles & WS_HSCROLL ? drawScrollTrack(window, dc, false, bounds) : RECT{};
+        if (!IsRectEmpty(&vertical) && !IsRectEmpty(&horizontal)) {
+            RECT corner{vertical.left, horizontal.top, vertical.right, horizontal.bottom};
+            SetDCBrushColor(dc, RGB(12, 26, 37));
+            FillRect(dc, &corner, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        }
+        RestoreDC(dc, saved);
+    }
+    if (!supplied) ReleaseDC(window, dc);
+}
 
-    const WNDPROC previous = reinterpret_cast<WNDPROC>(
-        GetPropW(list, kDashboardPreviousProc221));
-
-    auto* state = reinterpret_cast<AppState*>(
-        GetPropW(list, kDashboardState221));
-
-    if (message == WM_NOTIFY && lParam != 0 && state &&
-        isCareerPage(state->currentPage)) {
-        auto* notification = reinterpret_cast<LPNMHDR>(lParam);
-
-        if (notification->code == NM_CUSTOMDRAW &&
-            notification->hwndFrom == ListView_GetHeader(list)) {
-
-            return handleListCustomDraw(*state, notification);
+LRESULT CALLBACK scrollControlProc(HWND window, UINT message, WPARAM wp, LPARAM lp,
+                                   UINT_PTR id, DWORD_PTR data) {
+    auto* state = reinterpret_cast<AppState*>(data);
+    const bool table = state && (window == state->tableList || window == state->squadList ||
+                                 window == state->transferList);
+    if (table && message == WM_NOTIFY && lp && isCareerPage(state->currentPage)) {
+        auto* note = reinterpret_cast<LPNMHDR>(lp);
+        if (note->code == NM_CUSTOMDRAW && note->hwndFrom == ListView_GetHeader(window)) {
+            return handleListCustomDraw(*state, note);
         }
     }
-
-    const LRESULT result = previous
-        ? CallWindowProcW(previous, list, message, wParam, lParam)
-        : DefWindowProcW(list, message, wParam, lParam);
-
     if (message == WM_NCDESTROY) {
-        RemovePropW(list, kDashboardPreviousProc221);
-        RemovePropW(list, kDashboardState221);
+        RemoveWindowSubclass(window, scrollControlProc, id);
+        return DefSubclassProc(window, message, wp, lp);
     }
 
+    const LRESULT result = DefSubclassProc(window, message, wp, lp);
+    if (table && (message == WM_HSCROLL || message == WM_VSCROLL || message == WM_MOUSEWHEEL) &&
+        usesClubPageStyle(state->currentPage)) {
+        pinTableHeader(window, state->layout.scrollViewport.top, state->window);
+    }
+    switch (message) {
+        case WM_NCMOUSEMOVE:
+            if (wp == HTVSCROLL || wp == HTHSCROLL) {
+                TRACKMOUSEEVENT track{sizeof(track), TME_NONCLIENT | TME_LEAVE, window, 0};
+                TrackMouseEvent(&track);
+                paintScrollbars(window, nullptr);
+            }
+            break;
+        case WM_PAINT:
+        case WM_NCPAINT:
+        case WM_NCMOUSELEAVE:
+        case WM_NCLBUTTONDOWN:
+        case WM_VSCROLL:
+        case WM_HSCROLL:
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+        case WM_KEYUP:
+            paintScrollbars(window, nullptr);
+            break;
+        case WM_PRINT:
+            if (lp & PRF_NONCLIENT) paintScrollbars(window, reinterpret_cast<HDC>(wp));
+            break;
+    }
     return result;
 }
 
-} // namespace
+}  // namespace
+
+void dialogs::styleScrollbar(HWND control) {
+    SetWindowSubclass(control, scrollControlProc, 1, 0);
+}
+
+void installScrollStyles(AppState& state) {
+    for (HWND window : {state.window, state.tableList, state.squadList, state.transferList,
+                        state.summaryEdit, state.detailEdit, state.newsList}) {
+        if (window) SetWindowSubclass(window, scrollControlProc, 1, reinterpret_cast<DWORD_PTR>(&state));
+    }
+}
+
+void pinTableHeader(HWND list, int viewportTop, HWND parent) {
+    if (!list || !parent) return;
+    HWND heading = ListView_GetHeader(list);
+    if (!heading) return;
+    RECT client{};
+    GetClientRect(list, &client);
+    const RECT current = childRectOnParent(heading, list);
+    const int height = current.bottom - current.top;
+    if (height <= 0) return;
+
+    // Mover el encabezado real mantiene el orden y los anchos de las columnas.
+    // Su posicion horizontal sigue bajo el control de la lista.
+    POINT top{0, viewportTop};
+    MapWindowPoints(parent, list, &top, 1);
+    const LONG y = viewportTop <= 0 || top.y >= client.bottom ? 0 :
+        std::clamp(top.y, 0L, std::max(0L, client.bottom - height));
+    if (y != current.top) {
+        SetWindowPos(heading, nullptr, current.left, y, 0, 0,
+                     SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+        InvalidateRect(heading, nullptr, FALSE);
+    }
+}
 
 LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
     if (header->code != NM_CUSTOMDRAW)
@@ -2023,7 +2063,7 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
 
             // FOOTBALLITO_DASHBOARD_TEXT_SPACING_223
             const bool compactPositionHeader =
-                state.currentPage == GuiPage::Dashboard &&
+                (state.currentPage == GuiPage::Dashboard || state.currentPage == GuiPage::League) &&
                 header->hwndFrom == ListView_GetHeader(state.tableList) &&
                 item == 0;
 
@@ -2036,13 +2076,10 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
                 header->hwndFrom == ListView_GetHeader(state.squadList) &&
                 (item == 4 || item == 7);
 
-            textRect.left += compactPositionHeader
-                ? 2
-                : (compactTacticsHeader ? 2 : 10);
-
-            textRect.right -= compactPositionHeader
-                ? 2
-                : (compactTacticsHeader ? 2 : 8);
+            const bool narrow = compactPositionHeader || compactTacticsHeader ||
+                                rect.right - rect.left < scaleByDpi(state, 55);
+            textRect.left += narrow ? 2 : 10;
+            textRect.right -= narrow ? 2 : 8;
 
             SetBkMode(draw->hdc, TRANSPARENT);
             SetTextColor(draw->hdc, RGB(232, 238, 242));
@@ -2059,75 +2096,9 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
         return CDRF_DODEFAULT;
     }
 
-    // Las tres listas comparten encabezados oscuros en toda la carrera.
-    if (isCareerPage(state.currentPage) &&
-        (header->hwndFrom == state.tableList ||
-         header->hwndFrom == state.transferList ||
-         header->hwndFrom == state.squadList)) {
-
-        HWND dashboardList = header->hwndFrom;
-
-        if (!GetPropW(dashboardList, kDashboardPreviousProc221)) {
-
-            const WNDPROC previous = reinterpret_cast<WNDPROC>(
-                GetWindowLongPtrW(dashboardList, GWLP_WNDPROC));
-
-            if (previous &&
-                SetPropW(
-                    dashboardList,
-                    kDashboardPreviousProc221,
-                    reinterpret_cast<HANDLE>(previous))) {
-
-                if (SetPropW(
-                        dashboardList,
-                        kDashboardState221,
-                        reinterpret_cast<HANDLE>(&state))) {
-
-                    SetLastError(0);
-
-                    const LONG_PTR installed = SetWindowLongPtrW(
-                        dashboardList,
-                        GWLP_WNDPROC,
-                        reinterpret_cast<LONG_PTR>(
-                            dashboardListWindowProc221));
-
-                    if (installed != 0) {
-                        HWND heading = ListView_GetHeader(dashboardList);
-
-                        if (heading) {
-                            InvalidateRect(heading, nullptr, TRUE);
-                        }
-                    } else {
-                        RemovePropW(
-                            dashboardList,
-                            kDashboardPreviousProc221);
-                        RemovePropW(
-                            dashboardList,
-                            kDashboardState221);
-                    }
-
-                } else {
-                    RemovePropW(
-                        dashboardList,
-                        kDashboardPreviousProc221);
-                }
-            }
-        }
-    }
-
     auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(header);
-    const bool darkTransferMarketScrollbar =
-        header->hwndFrom == state.tableList &&
-        state.currentPage == GuiPage::Transfers &&
-        state.currentModel.primary.title == "TransferMarketView";
     if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-        return CDRF_NOTIFYITEMDRAW |
-            (darkTransferMarketScrollbar ? CDRF_NOTIFYPOSTPAINT : 0);
-    }
-    if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT &&
-        darkTransferMarketScrollbar) {
-        drawDarkMarketScrollbar(state.tableList);
-        return CDRF_DODEFAULT;
+        return CDRF_NOTIFYITEMDRAW;
     }
     // FOOTBALLITO_DASHBOARD_POSITION_FINAL_PAINT_229
     // Cubrir la franja nativa de iconos y centrar la posicion.

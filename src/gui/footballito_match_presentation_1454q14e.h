@@ -4,13 +4,19 @@
 // Nunca cambia el estado real del partido ni genera eventos nuevos.
 #include <string>
 #include <vector>
+#include <deque>
+#include <utility>
 #include <algorithm>
 namespace footballito_match_presentation_1454q14e {
-struct Cache {
-    bool hasSettled = false;
+struct Snapshot {
+    int minute = -1;
     std::string phase;
     std::string detail;
     std::vector<std::string> events;
+};
+struct Cache {
+    Snapshot settled;
+    std::deque<Snapshot> waiting;
     std::string home;
     std::string away;
     int lastMinute = -1;
@@ -29,24 +35,24 @@ inline void present(Cache& cache, View& view, bool playingClip,
     view.simulationClockMinute = std::max(0, shownMinute);
     view.playbackHoldingResult = playingClip;
     if (playingClip) {
-        if (cache.hasSettled) {
-            view.phase = cache.phase;
-            view.detail = cache.detail;
-            view.events = cache.events;
-        } else {
-            // Si no existe un marcador anterior seguro, no revelar el futuro.
-            view.phase.clear();
-            view.detail.clear();
-            view.events.clear();
+        // Si hay jugadas consecutivas, publicar los minutos ya terminados
+        // sin adelantar el marcador ni los comentarios de la escena actual.
+        if (cache.waiting.empty() || cache.waiting.back().minute != shownMinute) {
+            cache.waiting.push_back({shownMinute, view.phase, view.detail, view.events});
         }
+        while (!cache.waiting.empty() && cache.waiting.front().minute < clipMinute) {
+            cache.settled = std::move(cache.waiting.front());
+            cache.waiting.pop_front();
+        }
+        view.phase = cache.settled.phase;
+        view.detail = cache.settled.detail;
+        view.events = cache.settled.events;
         view.minute = std::max(0, clipMinute);
         view.events.push_back("REPRODUCIENDO JUGADA DEL MINUTO " +
                               std::to_string(std::max(0, clipMinute)) + "'");
     } else {
-        cache.hasSettled = true;
-        cache.phase = view.phase;
-        cache.detail = view.detail;
-        cache.events = view.events;
+        cache.settled = {shownMinute, view.phase, view.detail, view.events};
+        cache.waiting.clear();
     }
     cache.lastFrame = frame;
     cache.lastMinute = shownMinute;

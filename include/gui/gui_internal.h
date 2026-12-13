@@ -103,7 +103,12 @@ enum ControlId {
     IDC_EMPTY_NEW_BUTTON,
     IDC_EMPTY_LOAD_BUTTON,
     IDC_EMPTY_VALIDATE_BUTTON,
-    IDC_GLOBAL_SEARCH_EDIT
+    IDC_GLOBAL_SEARCH_EDIT,
+    IDC_TRANSFER_PREV_PAGE,
+    IDC_TRANSFER_PAGE_COMBO,
+    IDC_TRANSFER_NEXT_PAGE,
+    IDC_TRANSFER_PREV_PLAYER,
+    IDC_TRANSFER_NEXT_PLAYER
 };
 
 enum class GuiPage {
@@ -186,6 +191,35 @@ struct GameSetupState {
     std::string inlineMessage;
 };
 
+struct TransferPreviewItem {
+    std::string player;
+    std::string position;
+    int age = 0;
+    int skill = 0;
+    int potential = 0;
+    std::string skillLabel;
+    std::string potentialLabel;
+    long long expectedFee = 0;
+    long long expectedWage = 0;
+    long long expectedAgentFee = 0;
+    std::string expectedFeeLabel;
+    std::string expectedWageLabel;
+    std::string expectedAgentFeeLabel;
+    std::string club;
+    std::string scoutingLabel;
+    std::string marketLabel;
+    std::string expectedRole;
+    std::string scoutingNote;
+    std::string competitionLabel;
+    std::string actionLabel;
+    std::string packageLabel;
+    bool onShortlist = false;
+    bool urgentNeed = false;
+    int scoutingConfidence = 0;
+    int affordabilityScore = 0;
+    double totalScore = 0.0;
+};
+
 struct GuiPageModel {
     std::string title;
     std::string breadcrumb;
@@ -197,6 +231,16 @@ struct GuiPageModel {
     TextPanelModel detail;
     FeedPanelModel feed;
     std::vector<DashboardMetric> metrics;
+    // La vista y la copia en cache comparten el mercado ordenado. Las acciones
+    // solo consultan los objetivos de la pagina que se muestra en la tabla.
+    static constexpr int transferPageSize = 20;
+    std::shared_ptr<const std::vector<TransferPreviewItem>> transferResults;
+    std::vector<TransferPreviewItem> transferTargets;
+    int selectedTransferIndex = -1;  // Indice en el mercado filtrado completo.
+
+    int transferPageCount() const {
+        return transferResults ? static_cast<int>((transferResults->size() + transferPageSize - 1) / transferPageSize) : 0;
+    }
 };
 
 struct InsightHotspot {
@@ -267,6 +311,8 @@ struct VisualMatchAction2D {
     bool away = false;
 };
 
+struct MatchVisualPlayback;
+
 struct MatchCenterUiState {
     bool live = false;
     bool awaitingDecision = false;
@@ -280,6 +326,8 @@ struct MatchCenterUiState {
     int visualClockMinute = -1;
     int visualStartFrame = 0;
     RECT visualPitchRect{};
+    std::shared_ptr<MatchVisualPlayback> playback;
+    bool refreshMatchPanels = false;
 
     bool userIsHome = true;
     int substitutionsUsed = 0;
@@ -308,6 +356,15 @@ struct MatchCenterUiState {
     RECT tacticsRect{};
     RECT instructionRect{};
 };
+struct PagePosition {
+    std::string filter;
+    int scrollY = 0;
+    POINT primary{}, secondary{}, footer{};
+    int summaryLine = 0;
+    int detailLine = 0;
+    int newsTop = 0;
+};
+
 struct WheelScroll {
     int from = 0;
     int target = 0;
@@ -365,7 +422,11 @@ struct AppState {
     GuiPage queuedPage = GuiPage::MainMenu;
     GuiPage currentPage = GuiPage::Dashboard;
     std::string currentFilter = "Todo";
+    std::map<GuiPage, PagePosition> pagePositions;
     std::string globalSearchQuery;
+    int transferPage = 0;
+    int transferSearchPage = 0;
+    int& activeTransferPage() { return globalSearchActive ? transferSearchPage : transferPage; }
     GameSetupState gameSetup;
     SortState squadSort;
     std::string selectedPlayerName;
@@ -422,6 +483,11 @@ struct AppState {
     HWND tacticLineupSlotLabel = nullptr;
     HWND tacticLineupSlotCombo = nullptr;
     HWND globalSearchEdit = nullptr;
+    HWND transferPrevPage = nullptr;
+    HWND transferPageCombo = nullptr;
+    HWND transferNextPage = nullptr;
+    HWND transferPrevPlayer = nullptr;
+    HWND transferNextPlayer = nullptr;
     HWND managerHelpLabel = nullptr;
     HWND newCareerButton = nullptr;
     HWND loadButton = nullptr;
@@ -580,6 +646,8 @@ bool isHeavyPage(GuiPage page);
 void initializeInterface(AppState& state);
 void rebuildFonts(AppState& state);
 void applyInterfaceFonts(AppState& state);
+void installScrollStyles(AppState& state);
+void pinTableHeader(HWND list, int viewportTop, HWND parent);
 void stopWheelScroll(AppState& state);
 void layoutWindow(AppState& state, bool scrolling = false);
 void paintWindowChrome(AppState& state, HDC hdc);
@@ -607,12 +675,15 @@ void set_club(AppState& state, const std::string& clubName);
 void set_manager(AppState& state, const std::string& managerName);
 bool check_game_ready(AppState& state);
 void setStatus(AppState& state, const std::string& text);
-void setCurrentPage(AppState& state, GuiPage page);
+void resetCareerNavigation(AppState& state);
+void setCurrentPage(AppState& state, GuiPage page, const std::string& requestedFilter = {});
 void queuePageTransition(AppState& state, GuiPage page);
 void refreshAll(AppState& state);
 void refreshCurrentPage(AppState& state);
 void autosizeCurrentLists(AppState& state);
 void handleFilterChange(AppState& state);
+void changeTransferPage(AppState& state, int page);
+void stepTransferPlayer(AppState& state, int direction);
 void handleListSelectionChange(AppState& state, int controlId);
 void handleFeedSelectionChange(AppState& state, int controlId);
 void activateListAction(AppState& state, int controlId);

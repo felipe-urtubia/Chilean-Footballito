@@ -1,6 +1,7 @@
 #include "gui/gui.h"
 #include "gui/gui_audio.h"
 #include "gui/gui_internal.h"
+#include "gui/gui_dialogs.h"
 #include "ui/global_search.h"
 #include <algorithm>
 #include <cstring>
@@ -162,15 +163,6 @@ void syncDisplayModeButton(AppState& state) {
     if (!state.displayModeButton) return;
     setWindowTextUtf8(state.displayModeButton, displayModeButtonText(state));
     InvalidateRect(state.displayModeButton, nullptr, TRUE);
-}
-
-void openPageWithFilter(AppState& state, GuiPage page, const std::string& filter) {
-    if (state.currentPage != page) {
-        state.pageScrollY = 0;
-    }
-    state.currentPage = page;
-    state.currentFilter = filter;
-    refreshCurrentPage(state);
 }
 
 bool applyScrollPosition(AppState& state, int target) {
@@ -371,15 +363,15 @@ void executeInsightAction(AppState& state, InsightAction action) {
             startNewCareer(state);
             return;
         case InsightAction::OpenLeague:
-            openPageWithFilter(state, GuiPage::League, "Grupo actual");
+            setCurrentPage(state, GuiPage::League, "Grupo actual");
             setStatus(state, "Insight: se abrio la vista de liga para revisar la carrera competitiva.");
             return;
         case InsightAction::OpenSquad:
-            openPageWithFilter(state, GuiPage::Squad, "Todos");
+            setCurrentPage(state, GuiPage::Squad, "Todos");
             setStatus(state, "Insight: se abrio la plantilla para revisar forma, moral y salud.");
             return;
         case InsightAction::OpenBoard:
-            openPageWithFilter(state, GuiPage::Board, "Resumen");
+            setCurrentPage(state, GuiPage::Board, "Resumen");
             setStatus(state, "Insight: se abrio la directiva para revisar confianza y objetivos.");
             return;
         case InsightAction::RefreshMarketPulse:
@@ -389,27 +381,27 @@ void executeInsightAction(AppState& state, InsightAction action) {
             runScoutingAction(state);
             return;
         case InsightAction::OpenFinanceSummary:
-            openPageWithFilter(state, GuiPage::Finances, "Resumen");
+            setCurrentPage(state, GuiPage::Finances, "Resumen");
             setStatus(state, "Insight: se abrio el resumen financiero del club.");
             return;
         case InsightAction::OpenFinanceSalaries:
-            openPageWithFilter(state, GuiPage::Finances, "Salarios");
+            setCurrentPage(state, GuiPage::Finances, "Salarios");
             setStatus(state, "Insight: se abrio la vista salarial para revisar contratos y masa salarial.");
             return;
         case InsightAction::OpenFinanceInfrastructure:
-            openPageWithFilter(state, GuiPage::Finances, "Infraestructura");
+            setCurrentPage(state, GuiPage::Finances, "Infraestructura");
             setStatus(state, "Insight: se abrio infraestructura para revisar capacidad de crecimiento.");
             return;
         case InsightAction::OpenBoardSummary:
-            openPageWithFilter(state, GuiPage::Board, "Resumen");
+            setCurrentPage(state, GuiPage::Board, "Resumen");
             setStatus(state, "Insight: se abrio el resumen de la directiva.");
             return;
         case InsightAction::OpenBoardObjectives:
-            openPageWithFilter(state, GuiPage::Board, "Objetivos");
+            setCurrentPage(state, GuiPage::Board, "Objetivos");
             setStatus(state, "Insight: se abrio el seguimiento de objetivos mensuales.");
             return;
         case InsightAction::OpenBoardHistory:
-            openPageWithFilter(state, GuiPage::Board, "Historial");
+            setCurrentPage(state, GuiPage::Board, "Historial");
             setStatus(state, "Insight: se abrio el historial para evaluar la presion del cargo.");
             return;
         case InsightAction::None:
@@ -670,11 +662,17 @@ bool handleCareerShortcut(AppState& state, const MSG& msg) {
         return true;
     }
 
+    if (state.currentPage == GuiPage::Transfers && (key == VK_PRIOR || key == VK_NEXT)) {
+        if (!repeated) changeTransferPage(state, state.activeTransferPage() + (key == VK_NEXT ? 1 : -1));
+        return true;
+    }
+
     if (key == 'F') {
         if (repeated) return true;
         if (hasCareer) {
             setCurrentPage(state, GuiPage::Transfers);
             state.globalSearchActive = true;
+            state.transferSearchPage = 0;
             state.globalSearchQuery.clear();
             setWindowTextUtf8(state.globalSearchEdit, "");
             refreshCurrentPage(state);
@@ -1920,6 +1918,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 if (control == state->divisionCombo ||
     control == state->teamCombo ||
     control == state->filterCombo ||
+    control == state->transferPageCombo ||
     control == state->tacticFormationCombo ||
     control == state->tacticMentalityCombo ||
     control == state->tacticPressingCombo ||
@@ -2061,6 +2060,24 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                         set_manager(*state, getWindowTextUtf8(state->managerEdit));
                     }
                     return 0;
+                case IDC_TRANSFER_PREV_PLAYER:
+                case IDC_TRANSFER_NEXT_PLAYER:
+                    if (HIWORD(wParam) == BN_CLICKED) {
+                        stepTransferPlayer(*state, LOWORD(wParam) == IDC_TRANSFER_NEXT_PLAYER ? 1 : -1);
+                    }
+                    return 0;
+                case IDC_TRANSFER_PREV_PAGE:
+                case IDC_TRANSFER_NEXT_PAGE:
+                    if (HIWORD(wParam) == BN_CLICKED) {
+                        const int delta = LOWORD(wParam) == IDC_TRANSFER_NEXT_PAGE ? 1 : -1;
+                        changeTransferPage(*state, state->activeTransferPage() + delta);
+                    }
+                    return 0;
+                case IDC_TRANSFER_PAGE_COMBO:
+                    if (HIWORD(wParam) == CBN_SELCHANGE) {
+                        changeTransferPage(*state, comboIndex(state->transferPageCombo));
+                    }
+                    return 0;
                 case IDC_FILTER_COMBO:
                     if (HIWORD(wParam) == CBN_SELCHANGE && !state->suppressFilterEvents) {
                         handleFilterChange(*state);
@@ -2146,6 +2163,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
                 case IDC_GLOBAL_SEARCH_EDIT:
                     if (HIWORD(wParam) == EN_CHANGE && state->globalSearchActive) {
+                        state->transferSearchPage = 0;
                         state->globalSearchQuery = getWindowTextUtf8(state->globalSearchEdit);
                         refreshCurrentPage(*state);
                     }
@@ -2233,7 +2251,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                     }
 
                     if (!validCatalog) {
-                        MessageBoxW(
+                        dialogs::message(
                             state->window,
                             L"Las ligas de 2026 no coinciden con los equipos esperados. Revisa los archivos de datos.",
                             L"Footballito",
@@ -2244,19 +2262,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
                     // Mostrar solo las cinco ligas oficiales, no la experimental.
                     state->newCareerCatalog.divisions = officialDivisions;
-                    state->gameSetup.division.clear();
-                    state->gameSetup.club.clear();
-                    state->gameSetup.manager.clear();
-                    state->gameSetup.managerError.clear();
-                    state->gameSetup.inlineMessage.clear();
-                    state->gameSetup.ready = false;
-                    state->gameSetup.currentStep = 1;
                     setCurrentPage(*state, GuiPage::NewCareer);
-                    fillDivisionCombo(*state, "");
-                    fillTeamCombo(*state, "", "");
-                    setWindowTextUtf8(state->managerEdit, "");
-                    check_game_ready(*state);
-                    refreshCurrentPage(*state);
                     setStatus(*state, "Elige division, club y nombre del manager para comenzar.");
                     if (state->divisionCombo) SetFocus(state->divisionCombo);
                     return 0;
@@ -2492,10 +2498,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                             state->matchCenter.animationFrame += delta;
                             // FOOTBALLITO_PARTIAL_PAINT_1454Q10B
                             const RECT& field = state->matchCenter.visualPitchRect;
-                            if (field.right > field.left && field.bottom > field.top)
-                                InvalidateRect(hwnd, &field, FALSE);
-                            else
-                                InvalidateRect(hwnd, nullptr, FALSE);
+                            // Al cerrar la escena tambien cambian reloj, marcador y cronologia.
+                            const bool pitchOnly = !state->matchCenter.refreshMatchPanels &&
+                                field.right > field.left && field.bottom > field.top;
+                            InvalidateRect(hwnd, pitchOnly ? &field : nullptr, FALSE);
                         }
                     }
                 } else {
@@ -2511,7 +2517,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 HDC hdc = BeginPaint(hwnd, &paint);
                 // Pintar el area afectada en memoria antes de mostrarla, tambien en carrera.
                 const RECT& dirty = paint.rcPaint;
-                HDC buffer = isCareerPage(state->currentPage) || state->simulationProgressActive
+                HDC buffer = isCareerPage(state->currentPage) || state->currentPage == GuiPage::NewCareer ||
+                             state->simulationProgressActive
                     ? windowPaintBuffer(*state, hdc) : nullptr;
                 const int saved = buffer ? SaveDC(buffer) : 0;
                 if (saved != 0) {
@@ -2620,7 +2627,8 @@ int runGuiApp(GameSettings& settings) {
     HWND window = CreateWindowExW(0,
                                   windowClass.lpszClassName,
                                   L"Chilean Footballito",
-                                  WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MAXIMIZE | WS_VSCROLL | WS_CLIPCHILDREN,
+                                  WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
+                                  WS_VSCROLL | WS_CLIPCHILDREN,
                                   workArea.left,
                                   workArea.top,
                                   workArea.right - workArea.left,
@@ -2633,6 +2641,7 @@ int runGuiApp(GameSettings& settings) {
         return 1;
     }
 
+    gui_win32::dialogs::styleMain(window);
     ShowWindow(window, SW_MAXIMIZE);
     UpdateWindow(window);
 
