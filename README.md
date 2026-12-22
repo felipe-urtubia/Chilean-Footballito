@@ -807,7 +807,7 @@ La release para Windows contiene únicamente lo necesario para jugar.
 Estructura:
 
 ```text
-FootballManager-v0.1.2.3-alpha/
+Chilean-Footballito-v0.1.2.3-alpha/
 ├── assets/
 ├── data/
 ├── saves/
