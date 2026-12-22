@@ -139,6 +139,34 @@
 - [x] `build.bat --verify` paso CTest 1/1, auditoria sin errores y metadatos `v0.1.2.3-alpha`.
 - [x] Commit `57dda7d` y push a `origin/main` completados; GitHub Actions puede volver a ejecutar el workflow con la correccion.
 
+## 22/12/2026 - Contexto previo en conferencias de prensa
+
+- [x] La previa identifica si el encuentro es de Liga, Copa de Chile, Copa de la Liga, Supercopa o amistoso.
+- [x] La conferencia muestra el estadio o la sede neutral del proximo partido.
+- [x] El resultado posterior incluye la competicion junto al marcador y conserva veredicto, clima y figura.
+- [x] La linea de contexto admite varias lineas para no cortar la informacion en ventanas estrechas.
+
+## 22/12/2026 - Lectura de carga y recuperacion
+
+- [x] El estado del plantel muestra el plan semanal activo y si la semana esta congestionada.
+- [x] Se agrego una siguiente accion visible: recuperar, rotar o mantener, calculada con lesiones, fisico y carga acumulada.
+- [x] La recomendacion usa los mismos umbrales de la simulacion para evitar consejos contradictorios antes de avanzar el dia.
+- [x] Las acciones se distinguen por color en el panel: rojo para recuperar, dorado para rotar y verde para mantener.
+- [x] El microciclo muestra la carga total, la media semanal y la carga individual de cada sesion.
+
+## 22/12/2026 - Lectura fisica del plan tactico
+
+- [x] Tacticas muestra el fisico medio y la carga media del XI seleccionado.
+- [x] La recomendacion avisa si conviene bajar presion/ritmo, preparar cambios o mantener el plan.
+- [x] La misma lectura aparece en el resumen tactico y en el panel de impacto para evitar decisiones contradictorias.
+
+## 22/12/2026 - Compatibilidad Linux y paquete CI
+
+- [x] La prueba de simetria del Match Center usa tolerancia numerica para no depender de igualdades exactas entre GCC y MinGW.
+- [x] El workflow Linux genera tambien el paquete portable `Chilean-Footballito-Linux-*.tar.gz`.
+- [x] El paquete Linux queda publicado como artefacto de GitHub Actions despues de compilar, probar y validar.
+- [x] Los empaquetadores Windows y Linux excluyen `data/LigaChilena_respaldos` y fallan si un snapshot de desarrollo entra al paquete.
+
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
 ## 22/12/2026 - Paquetizacion reproducible

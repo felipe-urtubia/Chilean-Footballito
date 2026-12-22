@@ -160,6 +160,8 @@ struct TacticalRead {
     int roleWarnings = 0;
     int averageDiscipline = 0;
     int averageChemistry = 0;
+    int averageFitness = 0;
+    int averageFatigue = 0;
 };
 
 std::string activeDutyFor(const Player& player) {
@@ -258,6 +260,7 @@ TacticalRead buildTacticalRead(const Team& team, const std::vector<int>& startin
     int totalChemistry = 0;
     int totalForm = 0;
     int totalFitness = 0;
+    int totalFatigue = 0;
     int count = 0;
 
     for (int index : startingXi) {
@@ -276,6 +279,7 @@ TacticalRead buildTacticalRead(const Team& team, const std::vector<int>& startin
         totalChemistry += player.chemistry;
         totalForm += player.currentForm;
         totalFitness += player.fitness;
+        totalFatigue += player.fatigueLoad;
         if (needsTacticalRest(player)) ++read.lowFitnessPlayers;
         if (roleFitScore(team, player) < 58) ++read.roleWarnings;
         ++count;
@@ -286,6 +290,8 @@ TacticalRead buildTacticalRead(const Team& team, const std::vector<int>& startin
     read.averageChemistry = totalChemistry / count;
     const int averageForm = totalForm / count;
     const int averageFitness = totalFitness / count;
+    read.averageFitness = averageFitness;
+    read.averageFatigue = totalFatigue / count;
 
     int familiarity = (read.averageDiscipline * 3 + read.averageChemistry * 2 +
                        averageForm + averageFitness + team.morale) / 8;
@@ -343,6 +349,21 @@ std::string tacticalRecommendation(const Team& team, const TacticalRead& read) {
         return "Plan estable: conviene mantener roles y ajustar solo por rival.";
     }
     return "Plan util, revisar rival y forma antes de simular.";
+}
+
+std::string tacticalPhysicalRecommendation(const Team& team,
+                                           const TacticalRead& read,
+                                           bool congestedWeek) {
+    if (read.averageFitness < 62 || read.averageFatigue >= 60) {
+        return "Riesgo alto: baja presion/ritmo y rota titulares antes de simular.";
+    }
+    if (congestedWeek || read.averageFitness < 70 || read.averageFatigue >= 45) {
+        return "Riesgo medio: prepara cambios y limita la intensidad tras el descanso.";
+    }
+    if (team.pressingIntensity >= 4 || team.tempo >= 4) {
+        return "Fisico suficiente, pero el plan intenso exige suplentes preparados.";
+    }
+    return "Base fisica adecuada para sostener el plan del partido.";
 }
 
 std::string compactTacticalToken(const Team& team, const Player& player) {
@@ -1160,6 +1181,8 @@ GuiPageModel buildTacticsModel(AppState& state) {
         buildTacticalRead(team, startingXi, congestedWeek);
     const std::string familiarityLabel = tacticalFamiliarityLabel(tacticalRead.familiarity);
     const std::string riskLabel = tacticalRiskLabel(tacticalRead.risk);
+    const std::string physicalRecommendation =
+        tacticalPhysicalRecommendation(team, tacticalRead, congestedWeek);
 
     const auto mentalityLabel = tacticMentalityLabel(team);
 
@@ -1174,6 +1197,8 @@ GuiPageModel buildTacticsModel(AppState& state) {
         " | Riesgo del plan: " + riskLabel + " " + std::to_string(tacticalRead.risk) + "/100" +
         "\r\nRoles XI: " + tacticalRoleBalanceLine(tacticalRead) +
         " | Alertas de encaje: " + std::to_string(tacticalRead.roleWarnings) +
+        "\r\nFisico XI: " + std::to_string(tacticalRead.averageFitness) + "/100" +
+        " | Carga media: " + std::to_string(tacticalRead.averageFatigue) + "/100" +
         "\r\nInstruccion actual: " + team.matchInstruction +
         " | Plan semanal: " + team.trainingFocus +
         "\r\nFiltro tactico: " + state.currentFilter +
@@ -1212,6 +1237,11 @@ GuiPageModel buildTacticsModel(AppState& state) {
                                   tacticalRecommendation(team, tacticalRead)});
     model.primary.rows.push_back({"Riesgo plan", riskLabel + " " + std::to_string(tacticalRead.risk) + "/100",
                                   tacticalRead.risk >= 60 ? "Gestiona minutos y cambios antes de simular" : "Carga asumible para el XI"});
+    model.primary.rows.push_back({"Fisico XI", std::to_string(tacticalRead.averageFitness) + "/100",
+                                  physicalRecommendation});
+    model.primary.rows.push_back({"Carga XI", std::to_string(tacticalRead.averageFatigue) + "/100",
+                                  tacticalRead.averageFatigue >= 60 ? "Hay sobrecarga: baja intensidad y rota" :
+                                  (tacticalRead.averageFatigue >= 45 ? "Carga intermedia: prepara cambios" : "Carga controlada")});
     model.primary.rows.push_back({"Balance roles", tacticalRoleBalanceLine(tacticalRead),
                                   tacticalRead.roleWarnings > 0 ? "Hay roles que conviene ajustar" : "XI coherente con el plan"});
 
@@ -1370,7 +1400,10 @@ GuiPageModel buildTacticsModel(AppState& state) {
     model.footer.rows.push_back({"Posesion", team.tempo >= 4 ? "Vertical" : "Controlada", team.pressingIntensity >= 4 ? "Transiciones largas" : "Menor recuperacion alta"});
     model.footer.rows.push_back({"Ocasiones", team.width >= 4 ? "Ataque por fuera" : "Juego interior", team.tempo >= 4 ? "Mas error tecnico" : "Menos volumen"});
     model.footer.rows.push_back({"Defensa", team.defensiveLine >= 4 ? "Bloque adelantado" : "Bloque medio/bajo", team.defensiveLine >= 4 ? "Espalda expuesta" : "Mayor asedio rival"});
-    model.footer.rows.push_back({"Fatiga", congestedWeek ? "Gestion conservadora" : "Carga normal", team.pressingIntensity >= 4 ? "El XI llega mas exigido" : "Riesgo medio"});
+    model.footer.rows.push_back({"Fatiga", congestedWeek ? "Gestion conservadora" : "Carga normal",
+                                 "Fisico XI " + std::to_string(tacticalRead.averageFitness) +
+                                 " | carga " + std::to_string(tacticalRead.averageFatigue) +
+                                 " | " + physicalRecommendation});
 
     std::ostringstream detail;
     if (highPressFocus) {

@@ -29,8 +29,15 @@ jobs:
       - name: Check Linux shell scripts
         run: bash -n tools/build-linux.sh tools/create_linux_release_package.sh
 
-      - name: Build, test and validate
-        run: bash tools/build-linux.sh
+      - name: Build, test, validate and package
+        run: bash tools/build-linux.sh --package
+
+      - name: Upload Linux package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chilean-Footballito-Linux
+          path: build-linux/release-*/Chilean-Footballito-Linux-*.tar.gz
+          if-no-files-found: error
 
       - name: Test roster importer
         run: |

@@ -99,9 +99,13 @@ bool isCongestedWeek(const Career& career) {
 std::string trainingSchedulePreview(const Team& team, bool congestedWeek, size_t limit) {
     std::ostringstream out;
     const auto schedule = development::buildWeeklyTrainingSchedule(team, congestedWeek);
+    int totalLoad = 0;
+    for (const auto& session : schedule) totalLoad += session.load;
+    const int averageLoad = schedule.empty() ? 0 : totalLoad / static_cast<int>(schedule.size());
+    out << "Carga prevista " << totalLoad << " | media " << averageLoad << "/3";
     for (size_t i = 0; i < schedule.size() && i < limit; ++i) {
-        if (i) out << "\r\n";
-        out << schedule[i].day << ": " << schedule[i].focus << " | " << schedule[i].note;
+        out << "\r\n" << schedule[i].day << ": " << schedule[i].focus
+            << " | carga " << schedule[i].load << "/3 | " << schedule[i].note;
     }
     return out.str();
 }
@@ -934,6 +938,16 @@ ListPanelModel buildTeamStatusModel(const Career& career) {
     int squadSize = std::max(1, static_cast<int>(team.players.size()));
     int averageFitness = fitnessTotal / squadSize;
     int averageLoad = fatigueLoad / squadSize;
+    const bool congestedWeek = isCongestedWeek(career);
+    const bool needsRecovery = injured > 0 || lowFitness >= 3 || averageLoad >= 60;
+    const std::string physicalAction = needsRecovery
+        ? "Bajar carga, rotar y priorizar Recuperacion antes de simular."
+        : (congestedWeek || lowFitness >= 1 || averageLoad >= 40
+            ? "Microciclo corto: vigilar minutos y evitar acumular otra carga alta."
+            : "Carga sostenible: mantener el plan y revisar el fisico antes del partido.");
+    const std::string weeklyPlanDetail = congestedWeek
+        ? "Semana congestionada: el calendario recomienda sesiones mas conservadoras."
+        : "Semana regular: hay margen para completar el microciclo de preparacion.";
 
     model.rows.push_back({"Fatiga", teamConditionLabel(averageFitness), "Promedio fisico " + std::to_string(averageFitness) + " / 100"});
     model.rows.push_back({"Moral", teamMoraleLabel(team.morale), "Moral colectiva " + std::to_string(team.morale) + " / 100"});
@@ -942,6 +956,8 @@ ListPanelModel buildTeamStatusModel(const Career& career) {
     model.rows.push_back({"Carga alta", severityLabel(lowFitness, 4, 2), std::to_string(lowFitness) + " jugadores con fisico bajo"});
     model.rows.push_back({"Vestuario", severityLabel(lowMorale, 4, 2), std::to_string(lowMorale) + " jugadores con moral baja"});
     model.rows.push_back({"Carga acumulada", severityLabel(averageLoad, 65, 40), "Promedio de carga " + std::to_string(averageLoad) + " / 100"});
+    model.rows.push_back({"Plan semanal", team.trainingFocus.empty() ? "Balanceado" : team.trainingFocus, weeklyPlanDetail});
+    model.rows.push_back({"Siguiente accion", needsRecovery ? "Recuperar" : (congestedWeek ? "Rotar" : "Mantener"), physicalAction});
     model.rows.push_back({"Promesas", severityLabel(static_cast<int>(career.activePromises.size()), 3, 1), std::to_string(career.activePromises.size()) + " compromisos activos"});
     model.rows.push_back({"Conflictos", severityLabel(dressing.conflictCount, 3, 1), std::to_string(dressing.conflictCount) + " focos de tension interna"});
     return model;

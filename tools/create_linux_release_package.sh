@@ -44,7 +44,9 @@ mkdir -p "${PACKAGE}/saves"
 cp -- "${BIN_DIR}/FootballManager" "${PACKAGE}/FootballManager"
 cp -- "${BIN_DIR}/FootballManagerCLI" "${PACKAGE}/FootballManagerCLI"
 cp -a -- "${ROOT_DIR}/assets" "${PACKAGE}/assets"
-cp -a -- "${ROOT_DIR}/data" "${PACKAGE}/data"
+mkdir -p "${PACKAGE}/data"
+find "${ROOT_DIR}/data" -mindepth 1 -maxdepth 1 ! -name 'LigaChilena_respaldos' \
+    -exec cp -a -- {} "${PACKAGE}/data/" \;
 cp -- "${ROOT_DIR}/saves/.gitkeep" "${PACKAGE}/saves/.gitkeep"
 
 cat > "${PACKAGE}/LEEME_LINUX.txt" <<EOF
@@ -79,6 +81,11 @@ fi
 
 if find "${PACKAGE}/saves" -type f ! -name .gitkeep -print -quit | grep -q .; then
     printf 'El paquete contiene partidas personales.\n' >&2
+    exit 1
+fi
+
+if find "${PACKAGE}/data" -type d -name LigaChilena_respaldos -print -quit | grep -q .; then
+    printf 'El paquete contiene snapshots de desarrollo en data/LigaChilena_respaldos.\n' >&2
     exit 1
 fi
 

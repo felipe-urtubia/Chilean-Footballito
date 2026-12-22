@@ -38,6 +38,15 @@ El archivo `Chilean-Footballito-Linux-vX.Y.Z-alpha.tar.gz` se crea dentro de
 `include/app_version.h`, incluye solo los binarios, `assets`, `data` y una
 carpeta `saves` vacia, y muestra el SHA-256 final.
 
+En cada ejecucion del workflow Linux de GitHub Actions se ejecutan tambien las
+pruebas, la validacion y este empaquetado. Si el workflow termina correctamente,
+el archivo queda disponible como artefacto `Chilean-Footballito-Linux` para
+descargarlo desde la ejecucion correspondiente.
+
+La compilacion POSIX utiliza el modo consola de `FootballManager` y
+`FootballManagerCLI`. La interfaz grafica actual es Win32 y requiere Windows;
+una GUI nativa para Linux (por ejemplo SDL o Qt) queda fuera de esta version.
+
 Para iniciar el juego desde el paquete:
 
 ```bash

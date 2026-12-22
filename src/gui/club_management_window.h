@@ -124,7 +124,7 @@ inline void draw(Window& v,HDC dc) {
                 const auto outcome=cm::pressOutcome(c);
                 const string result=outcome==cm::PressOutcome::Victory?"Victoria":
                     outcome==cm::PressOutcome::Defeat?"Derrota":"Empate";
-                fixture=result+"  ·  "+team.name+"   "+to_string(gf)+" - "+to_string(ga)+"   "+
+                fixture=(it->competition.empty()?"Partido":it->competition)+" | "+result+" | "+team.name+"   "+to_string(gf)+" - "+to_string(ga)+"   "+
                         (local?it->awayTeam:it->homeTeam);
                 if (it->verdict.rfind("Penales",0)==0)
                     fixture+="  ·  "+it->verdict;
@@ -139,9 +139,27 @@ inline void draw(Window& v,HDC dc) {
         } else if (available && (season_cup::opponentToday(c) || domestic::opponentToday(c))) {
             const auto* rival=season_cup::opponentToday(c);
             if (!rival) rival=domestic::opponentToday(c);
-            if (rival) fixture=(domestic::opponentToday(c) ? "Copa de la Liga" : season_cup::label(c))+" · Hoy ante "+rival->name;
-        } else if (next.opponent) fixture="Próximo rival · "+next.opponent->name+"   ·   "+footballito_calendar::fixtureDateLabel(c,next);
-        line(234,fixture.empty()?"Sin partido programado":fixture,mint);
+            if (rival) {
+                fixture=(domestic::opponentToday(c) ? "Copa de la Liga" : season_cup::label(c))+" | Hoy ante "+rival->name;
+                if (next.opponent==rival) {
+                    const string venue=next.neutral ? "Sede neutral" :
+                        cm::stadiumName(c,next.home?team:*next.opponent);
+                    if (!venue.empty()) fixture+=" | Estadio: "+venue;
+                }
+            }
+        } else if (next.opponent) {
+            const string competition=next.superDay ? domestic::superName :
+                next.leagueCup ? domestic::leagueName :
+                next.cup ? season_cup::label(c) :
+                next.friendlyDay ? "Amistoso" : "Liga";
+            fixture=competition+" | Proximo rival | "+next.opponent->name+" | "+
+                    footballito_calendar::fixtureDateLabel(c,next);
+            const string venue=next.neutral ? "Sede neutral" :
+                cm::stadiumName(c,next.home?team:*next.opponent);
+            if (!venue.empty()) fixture+=" | Estadio: "+venue;
+        }
+        text({44,230,946,270},fixture.empty()?"Sin partido programado":fixture,
+             mint,v.small,DT_LEFT,true);
         if (available) {
             text({44,274,946,323},after?"¿Cómo analiza el resultado?":"¿Qué espera del equipo hoy?",ui::white(),v.title);
             std::array<string,3> answers;

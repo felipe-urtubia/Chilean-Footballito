@@ -666,6 +666,9 @@ void testLivePitchMotion() {
                "Movimiento 2D conserva jugadas independientes y orienta una atajada local");
 
     bool mirrored = true, smooth = true;
+    const auto near = [](double lhs, double rhs) {
+        return std::abs(lhs - rhs) <= 1e-8;
+    };
     for (int type : {1,2,3,4,5,7,9}) {
         for (int zone=1; zone<=9; ++zone) {
             auto last = seq::build(type,zone,false,false,0);
@@ -674,9 +677,10 @@ void testLivePitchMotion() {
                 const auto s = seq::build(type,zone,false,false,t);
                 const auto reverse = seq::build(type,zone,false,true,t);
                 const auto away = seq::build(type,zone,true,false,t);
-                mirrored &= std::abs(s.ball.x+reverse.ball.x-1)<1e-8 &&
-                            reverse.ball.x==away.ball.x && s.ball.y==reverse.ball.y &&
-                            s.keeperTarget.x+reverse.keeperTarget.x==1.0;
+                mirrored &= near(s.ball.x + reverse.ball.x, 1.0) &&
+                            near(reverse.ball.x, away.ball.x) &&
+                            near(s.ball.y, reverse.ball.y) &&
+                            near(s.keeperTarget.x + reverse.keeperTarget.x, 1.0);
                 smooth &= s.active && s.phase>=last.phase && s.phase<=3 && s.height>=0 &&
                           s.ball.x>=0 && s.ball.x<=1 && s.ball.y>=0 && s.ball.y<=1 &&
                           std::hypot(s.ball.x-last.ball.x,s.ball.y-last.ball.y)<0.02;

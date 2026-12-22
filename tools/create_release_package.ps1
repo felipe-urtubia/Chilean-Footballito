@@ -32,7 +32,13 @@ foreach ($required in @('FootballManager.exe', 'assets', 'data', 'LEEME.txt')) {
 
 Copy-Item -LiteralPath (Join-Path $root 'FootballManager.exe') -Destination (Join-Path $package 'FootballManager.exe')
 Copy-Item -LiteralPath (Join-Path $root 'assets') -Destination (Join-Path $package 'assets') -Recurse
-Copy-Item -LiteralPath (Join-Path $root 'data') -Destination (Join-Path $package 'data') -Recurse
+$packageData = Join-Path $package 'data'
+New-Item -ItemType Directory -Path $packageData -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $root 'data') -Force |
+    Where-Object { $_.Name -ne 'LigaChilena_respaldos' } |
+    ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $packageData -Recurse -Force
+    }
 Copy-Item -LiteralPath (Join-Path $root 'saves\.gitkeep') -Destination (Join-Path $package 'saves\.gitkeep')
 Copy-Item -LiteralPath (Join-Path $root 'LEEME.txt') -Destination (Join-Path $package 'LEEME.txt')
 
@@ -45,6 +51,11 @@ $savedFiles = @(Get-ChildItem -LiteralPath (Join-Path $package 'saves') -File -F
     Where-Object { $_.Name -ne '.gitkeep' })
 if ($savedFiles.Count -gt 0) {
     throw 'El paquete no puede contener partidas personales en saves.'
+}
+$backupSnapshots = @(Get-ChildItem -LiteralPath (Join-Path $package 'data') -Recurse -Force -Directory |
+    Where-Object { $_.Name -eq 'LigaChilena_respaldos' })
+if ($backupSnapshots.Count -gt 0) {
+    throw 'El paquete no puede contener snapshots de desarrollo en data/LigaChilena_respaldos.'
 }
 $leeme = Get-Content -LiteralPath (Join-Path $package 'LEEME.txt') -Raw -Encoding UTF8
 if ($leeme -notmatch [regex]::Escape($Version)) {

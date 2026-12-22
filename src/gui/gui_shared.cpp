@@ -2649,8 +2649,18 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
             }
 
         } else if (titleMatches(state.currentModel.secondary.title, "TeamStatusPanel")) {
+            std::string indicator = listViewText(state.squadList, row, 0);
             std::string level = listViewText(state.squadList, row, 1);
-            if (level == "Alta" && row >= 2) {
+            if (indicator == "Siguiente accion" && level == "Recuperar") {
+                bg = RGB(88, 34, 38);
+                text = RGB(255, 237, 237);
+            } else if (indicator == "Siguiente accion" && level == "Rotar") {
+                bg = RGB(84, 68, 24);
+                text = RGB(255, 244, 208);
+            } else if (indicator == "Siguiente accion" && level == "Mantener") {
+                bg = RGB(21, 69, 52);
+                text = RGB(235, 248, 241);
+            } else if (level == "Alta" && row >= 2) {
                 bg = RGB(88, 34, 38);
                 text = RGB(255, 237, 237);
             } else if (level == "Alta") {
