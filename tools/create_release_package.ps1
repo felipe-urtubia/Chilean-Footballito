@@ -36,6 +36,24 @@ Copy-Item -LiteralPath (Join-Path $root 'data') -Destination (Join-Path $package
 Copy-Item -LiteralPath (Join-Path $root 'saves\.gitkeep') -Destination (Join-Path $package 'saves\.gitkeep')
 Copy-Item -LiteralPath (Join-Path $root 'LEEME.txt') -Destination (Join-Path $package 'LEEME.txt')
 
+$expectedEntries = @('assets', 'data', 'saves', 'FootballManager.exe', 'LEEME.txt')
+$actualEntries = @(Get-ChildItem -LiteralPath $package -Force | ForEach-Object { $_.Name } | Sort-Object)
+if ((Compare-Object $expectedEntries $actualEntries).Count -gt 0) {
+    throw "El paquete contiene elementos inesperados: $($actualEntries -join ', ')"
+}
+$savedFiles = @(Get-ChildItem -LiteralPath (Join-Path $package 'saves') -File -Force |
+    Where-Object { $_.Name -ne '.gitkeep' })
+if ($savedFiles.Count -gt 0) {
+    throw 'El paquete no puede contener partidas personales en saves.'
+}
+$leeme = Get-Content -LiteralPath (Join-Path $package 'LEEME.txt') -Raw -Encoding UTF8
+if ($leeme -notmatch [regex]::Escape($Version)) {
+    throw 'LEEME.txt no coincide con la version del paquete.'
+}
+if ((Get-Item -LiteralPath (Join-Path $package 'FootballManager.exe')).Length -le 0) {
+    throw 'FootballManager.exe esta vacio.'
+}
+
 Compress-Archive -LiteralPath $package -DestinationPath $zip -CompressionLevel Optimal
 $hash = Get-FileHash -LiteralPath $zip -Algorithm SHA256
 

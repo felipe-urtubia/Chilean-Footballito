@@ -7,6 +7,7 @@
 - [x] Se agrego `tools/create_release_package.ps1` para generar el ZIP limpio desde la version central.
 - [x] El script excluye partidas personales, CLI, tests y artefactos de compilacion.
 - [x] El nombre generado sigue el formato `Chilean-Footballito-vX.Y.Z-alpha.zip`.
+- [x] El empaquetador valida el contenido final, la version del `LEEME.txt`, el ejecutable y el `saves` vacio antes de comprimir.
 
 ## 22/12/2026 - Comprobacion automatica de metadatos de release
 
