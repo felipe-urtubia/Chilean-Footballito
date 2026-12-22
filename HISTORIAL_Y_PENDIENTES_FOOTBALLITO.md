@@ -2,13 +2,18 @@
 
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
+## 21/12/2026 - Version visible dentro del juego
+
+- [x] Se corrigio la insignia de version de la pantalla principal: `v0.1.2.2-alpha` -> `v0.1.2.3-alpha`.
+- [x] Se recompilo el ejecutable, CTest y validacion pasaron, y se actualizo el asset de la release con el ejecutable corregido.
+
 ## 21/12/2026 - Release v0.1.2.3-alpha publicada
 
 - [x] Paquete limpio generado: `FootballManager-v0.1.2.3-alpha.zip`.
 - [x] El paquete incluye `FootballManager.exe`, `assets`, `data`, `saves` vacio y `LEEME.txt`; no incluye CLI, tests ni partidas personales.
 - [x] Tag anotado `v0.1.2.3-alpha` creado y publicado en GitHub.
 - [x] GitHub Release publicada como prerelease: https://github.com/felipe-urtubia/Chilean-Footballito/releases/tag/v0.1.2.3-alpha.
-- [x] Asset remoto verificado: 13.468.326 bytes; SHA-256 `3AC19BA21469A3064FCE7FC417C2C708CCF140C22A4F499462303334FA00B46D` coincide con el ZIP local.
+- [x] Asset remoto verificado: 13.468.328 bytes; SHA-256 `A796C8B6CA2AC51F8DBD749ED3D974FD7CE009B27181AD482A33C2E320E3A359` coincide con el ZIP local.
 
 ## 21/12/2026 - Verificacion tecnica previa al release
 
@@ -21,7 +26,7 @@
 
 - [x] Se corrigio la version objetivo de `v0.2.0-alpha` a `v0.1.2.3-alpha` en README, CHANGELOG, roadmap, arquitectura e informes.
 - [x] Se verifico que no quedaran referencias activas a `v0.2.0-alpha` en la documentacion de release.
-- [ ] Pendiente: crear la etiqueta y la pagina GitHub Release `v0.1.2.3-alpha`.
+- [x] Etiqueta y pagina GitHub Release `v0.1.2.3-alpha` creadas y verificadas.
 
 ## 21/12/2026 - Auditoria previa al release
 
@@ -29,7 +34,7 @@
 - [x] Se sincronizaron `README.md` y `CHANGELOG.md` con el candidato `v0.1.2.3-alpha`.
 - [x] Se regenero `docs/data_cleanup_report.md`: las cinco divisiones no tienen carpetas huerfanas.
 - [x] La documentacion conserva como evidencia la ultima verificacion: CTest 1/1, 88 equipos, 2.151 jugadores, 0 errores y 0 advertencias.
-- [ ] Pendiente despues del push: crear la etiqueta y la pagina GitHub Release cuando se confirme el commit de preparacion.
+- [x] La etiqueta y la pagina GitHub Release quedaron creadas despues del push de preparacion.
 
 ## 21/12/2026 - Cumplimiento de roles y clausulas de rendimiento
 
