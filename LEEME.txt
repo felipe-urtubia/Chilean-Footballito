@@ -1,0 +1,44 @@
+CHILEAN FOOTBALLITO
+v0.1.2.3-alpha
+
+MENSAJE DEL DESARROLLADOR
+
+Lamento no haber podido avanzar durante un tiempo debido a trabajos y responsabilidades de mis estudios personales. Ya he terminado esa etapa y ahora puedo continuar trabajando con más dedicación en Chilean Footballito.
+
+Muchas gracias por el apoyo y la paciencia. Les deseo una muy feliz Navidad y unas excelentes fiestas.
+
+CONTENIDO
+
+- FootballManager.exe
+- assets
+- data
+- saves
+
+NOVEDADES PRINCIPALES
+
+- Editor táctico personalizable.
+- Selección manual de los 11 titulares.
+- Puestos específicos para cada titular.
+- Selección y orden de 7 suplentes.
+- Jugadores fuera de convocatoria.
+- Selector Destino.
+- Convocatoria automática.
+- Integración del XI y la banca con el Match Center.
+- Persistencia de la alineación y los suplentes.
+- Contratos y negociaciones con roles de jugador.
+- Seguimiento de minutos y promesas contractuales.
+- Calendario de liga y copas nacionales.
+- Mejoras visuales del tablero táctico.
+
+EJECUCIÓN
+
+1. Extrae completamente el ZIP.
+2. Mantén FootballManager.exe junto a las carpetas assets y data.
+3. Ejecuta FootballManager.exe.
+
+NOTA
+
+Esta es una versión Alpha en desarrollo.
+
+¡Disfruten el juego!
+Gracias por apoyar el desarrollo de Chilean Footballito.
