@@ -137,7 +137,7 @@
 - [x] Su registro de ejecucion era multiplataforma, por lo que GCC no encontraba la funcion en Linux.
 - [x] El test se movio al bloque comun y Windows conserva su compilacion habitual.
 - [x] `build.bat --verify` paso CTest 1/1, auditoria sin errores y metadatos `v0.1.2.3-alpha`.
-- [ ] Pendiente: hacer commit y push para que GitHub Actions vuelva a ejecutar el workflow con la correccion.
+- [x] Commit `57dda7d` y push a `origin/main` completados; GitHub Actions puede volver a ejecutar el workflow con la correccion.
 
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
