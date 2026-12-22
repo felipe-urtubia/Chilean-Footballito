@@ -43,7 +43,7 @@ La rama `main` contiene la versión publicada como prerelease:
 
 GitHub Release: https://github.com/felipe-urtubia/Chilean-Footballito/releases/tag/v0.1.2.3-alpha
 
-### Cambios principales del candidato
+### Cambios principales de la release
 
 - Editor táctico personalizable con formación, mentalidad, presión, ritmo, anchura, línea defensiva, marcaje e instrucciones.
 - Selección manual de los 11 titulares.
@@ -92,7 +92,7 @@ Actualmente dispone de:
 - ✅ Interfaz Win32.
 - ✅ Frontend CLI.
 
-El candidato `v0.1.2.3-alpha` fue verificado con:
+La release `v0.1.2.3-alpha` fue verificada con:
 
 - Build completo correcto.
 - 100% de los tests configurados aprobados.
@@ -787,7 +787,7 @@ La CLI incluye un modo de auditoría general:
 .\build-ci\bin\FootballManagerCLI.exe --validate
 ```
 
-Resultado verificado para el candidato `v0.1.2.3-alpha`:
+Resultado verificado para la release `v0.1.2.3-alpha`:
 
 ```text
 Divisiones: 5

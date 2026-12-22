@@ -13,7 +13,7 @@
 - [x] El paquete incluye `FootballManager.exe`, `assets`, `data`, `saves` vacio y `LEEME.txt`; no incluye CLI, tests ni partidas personales.
 - [x] Tag anotado `v0.1.2.3-alpha` creado y publicado en GitHub.
 - [x] GitHub Release publicada como prerelease: https://github.com/felipe-urtubia/Chilean-Footballito/releases/tag/v0.1.2.3-alpha.
-- [x] Asset remoto verificado: 13.473.720 bytes; SHA-256 `398C5BCC4A3ADC28256B190A7DDFFE1963327D760108F651CDFB7B34AA0DE87E` coincide con el ZIP local.
+- [x] Asset remoto verificado: 13.473.716 bytes; SHA-256 `26E035723FB7F8F8DC8EC8E2C4D7CCCBC36570EC530EF34D5151F4264025A4E9` coincide con el ZIP local.
 
 ## 21/12/2026 - Verificacion tecnica previa al release
 
