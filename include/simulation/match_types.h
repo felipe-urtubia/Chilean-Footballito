@@ -79,6 +79,13 @@ struct MatchEventImpact {
     double awayExpectedGoalsDelta = 0.0;
 };
 
+struct MatchStartingLineup {
+    std::string formation;
+    std::vector<int> starters;
+    std::vector<std::string> playerNames{};
+    std::vector<int> shirtNumbers{};
+};
+
 struct MatchEvent {
     int minute = 0;
     std::string teamName;
@@ -87,7 +94,18 @@ struct MatchEvent {
     std::string description;
     MatchEventImpact impact;
     MatchFieldZone zone = MatchFieldZone::Unknown;
+    // Índices de plantilla para reproducir los cambios en su minuto, sin leer el relato.
+    int playerOutIndex = -1;
+    int playerInIndex = -1;
+    int shooterIndex = -1;
+    int assisterIndex = -1;
+    std::string newFormation{};
+    int addedMinute = 0;
 };
+
+inline std::string matchClock(int minute, int added = 0) {
+    return std::to_string(minute) + (added > 0 ? "+" + std::to_string(added) : "") + "'";
+}
 
 struct MatchPhaseReport {
     int minuteStart = 0;
@@ -119,9 +137,25 @@ struct MatchPhaseReport {
     bool awayTacticalChange = false;
 };
 
+// Energía de la plantilla en los minutos en que el motor aplica el desgaste.
+struct MatchEnergyFrame {
+    int minute = 0;
+    std::vector<int> home, away;
+};
+
+inline int matchEnergyAt(const std::vector<MatchEnergyFrame>& frames, bool away, int player, int minute) {
+    for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+        if (it->minute > minute) continue;
+        const auto& values = away ? it->away : it->home;
+        return player >= 0 && player < static_cast<int>(values.size()) ? values[player] : -1;
+    }
+    return -1;
+}
+
 struct MatchTimeline {
     std::vector<MatchEvent> events;
     std::vector<MatchPhaseReport> phases;
+    std::vector<MatchEnergyFrame> energy{};
 };
 
 struct MatchStats {

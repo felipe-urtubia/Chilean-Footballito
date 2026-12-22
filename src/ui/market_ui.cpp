@@ -60,8 +60,8 @@ NegotiationPromise promptNegotiationPromise() {
     cout << "Promesa al jugador:" << endl;
     cout << "1. Sin promesa" << endl;
     cout << "2. Titular" << endl;
-    cout << "3. Rotacion" << endl;
-    cout << "4. Proyecto" << endl;
+    cout << "3. Cambio / rotacion" << endl;
+    cout << "4. Proyecto / cantera" << endl;
     int choice = readInt("Elige promesa: ", 1, 4);
     if (choice == 2) return NegotiationPromise::Starter;
     if (choice == 3) return NegotiationPromise::Rotation;

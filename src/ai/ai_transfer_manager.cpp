@@ -111,8 +111,8 @@ TransferTarget evaluateTarget(const Career& career,
     target.expectedFee = max(player.value, player.releaseClause * 55 / 100) + rivalrySurcharge(buyer, seller, player.value);
     target.expectedWage = max(wageDemandFor(player), player.wage);
     target.expectedAgentFee = estimatedAgentFee(player, target.expectedFee);
-    target.contractRunningOut = player.contractWeeks <= 20;
-    target.availableForLoan = player.age <= 24 && player.contractWeeks > 18;
+    target.contractRunningOut = player.contractWeeks <= kShortContractWeeks;
+    target.availableForLoan = player.age <= kLoanCandidateMaxAge && player.contractWeeks >= kLoanCandidateMinWeeks;
     target.squadNeedScore = ai_squad_planner::positionNeedScore(buyer, normalizePosition(player.position));
     target.onShortlist = onScoutingShortlist(career, seller, player);
     target.urgentNeed = find(strategy.thinPositions.begin(), strategy.thinPositions.end(), normalizePosition(player.position)) != strategy.thinPositions.end();

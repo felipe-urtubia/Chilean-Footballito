@@ -1,9 +1,12 @@
 #include "simulation/match_center.h"
 #include "simulation/match_center_renderer.h"
 #include "simulation/match_center_state.h"
+#include "gui/match_pitch_picker.h"
+#include "gui/match_live_rating.h"
 #include "../src/gui/footballito_match_playback_1454q14d4.h"
 #include "../src/gui/footballito_match_presentation_1454q14e.h"
 #include "../src/gui/footballito_match_sequence_1454q14d.h"
+#include "../src/gui/footballito_match_motion_1454q14c.h"
 
 #include <array>
 #include <cmath>
@@ -421,7 +424,311 @@ void testMatchCenterRendererOutput() {
 }
 
 // Pruebas del controlador Win32 visual puro. No acceden a GUI ni al motor.
-struct VisualActionQ14F27 { int minute; int type; int zone; bool away; };
+using VisualActionQ14F27 = footballito_match_playback_1454q14d4::Clip;
+
+void testLivePitchFormations() {
+    namespace seq = footballito_match_sequence_1454q14d;
+    namespace motion = footballito_match_motion_1454q14c;
+    using namespace match_formation;
+    bool positions = true, mirror = true, roles = true, lanes = true, circulation = true;
+    const std::string names[] = {"4-4-2", "3-4-3", "5-3-2", "3-5-2", "4-3-3"};
+    for (const auto& home : names) for (const auto& away : names) {
+        Teams teams{};
+        teams[0].scheme = schemeFor(home);
+        teams[1].scheme = schemeFor(away);
+        motion::Players players{};
+        for (int t = 0; t < 2; ++t) {
+            const auto& team = teams[t];
+            const auto& name = t ? away : home;
+            positions &= name == team.scheme.name;
+            int counts[4]{};
+            for (int i = 0; i < 11; ++i) {
+                const auto p = team.position(i,t,false);
+                players[t*11+i] = p;
+                const auto q = team.position(i,t,true);
+                mirror &= std::abs(p.x+q.x-1)<1e-9 && p.y==q.y && (i || ((p.x<0.1) == (t==0)));
+                positions &= p.x>0 && p.x<1 && p.y>0 && p.y<1;
+                ++counts[static_cast<int>(team.role(i))];
+                if (i && team.role(i)==team.role(i-1))
+                    positions &= p.y > team.position(i-1,t,false).y;
+            }
+            positions &= counts[0]==1 && counts[1]==name[0]-'0' &&
+                         counts[2]==name[2]-'0' && counts[3]==name[4]-'0';
+            for (int zone=1; zone<=9; ++zone) {
+                const auto play = seq::build(3,zone,t,false,24,teams);
+                roles &= play.active && team.role(play.passer)==Role::Midfielder &&
+                    team.role(play.runner)==Role::Forward && teams[1-t].role(play.marker)==Role::Defender;
+                if (team.scheme.forwards==3) lanes &= play.runner == 8+(zone-1)%3;
+                auto last = Point{0,0};
+                for (int i=11-team.scheme.forwards; i<11; ++i) {
+                    if (i==play.runner) continue;
+                    auto support = players[t*11+i];
+                    seq::supportPlayers(play,t,i,support,team);
+                    lanes &= support.y > last.y;
+                    last = support;
+                }
+            }
+        }
+        for (int step=0; step<16; ++step) {
+            const auto ball = motion::circulation(players,step*18,false,teams);
+            const int team = step/8;
+            bool atFoot = false;
+            for (int slot=1; slot<11; ++slot) {
+                const auto p = players[team*11+slot];
+                if (teams[team].role(slot) == (step%4==3 ? Role::Forward : Role::Midfielder))
+                    atFoot |= ball.y==p.y && std::abs(ball.x-p.x)<0.035;
+            }
+            circulation &= atFoot;
+        }
+    }
+    assertTest(positions, "Formación 2D distribuye los once puestos de los cinco esquemas de Tácticas");
+    assertTest(mirror, "Formación 2D invierte el sentido de ambos clubes al descanso y conserva los puestos");
+    assertTest(roles, "Formación 2D elige pasador, punta y marcador en los 25 cruces de esquemas");
+    assertTest(lanes, "Formación 2D usa las dos bandas y el centro con tres delanteros");
+    assertTest(circulation, "Formación 2D circula entre volantes y puntas de cada club");
+    assertTest(std::string(schemeFor("desconocido").name)=="4-4-2" &&
+               std::string(schemeFor("").name)=="4-4-2", "Formación 2D protege alineaciones sin esquema válido");
+
+    Teams teams{};
+    teams[0].scheme = schemeFor("3-5-2");
+    teams[1].scheme = schemeFor("4-3-3");
+    teams[0].setStarters({12,8,4,9,15,1,2,3,6,7,11});
+    struct Change { int minute; bool away; int playerOutIndex, playerInIndex; std::string newFormation{}; };
+    const std::vector<Change> changes{{23,true,9,-1},{36,false,15,19},{60,true,10,16},{72,false,19,20}};
+    const Teams initial = teams;
+    applyChanges(teams,changes,22);
+    assertTest(teams[0].roster==initial[0].roster && teams[1].roster==initial[1].roster,
+               "Formación 2D respeta el orden titular y evita adelantar incidencias");
+    applyChanges(teams,changes,36);
+    const auto scene = seq::build(3,8,true,true,12,teams);
+    assertTest(!teams[1].present(9) && teams[1].shirt(10)==11 && scene.runner!=9 &&
+               teams[0].shirt(4)==20 && teams[0].role(4)==Role::Midfielder,
+               "Formación 2D deja libre el puesto del expulsado y evita pasarle el balón");
+    applyChanges(teams,changes,72);
+    assertTest(teams[0].shirt(4)==21 && teams[1].shirt(10)==17 && teams[0].shirt(0)==13,
+               "Formación 2D conserva el puesto en cambios sucesivos de local y visita");
+}
+
+void testSelectedPlayerRatings() {
+    gui_win32::MatchLiveRating view;
+    const std::vector<std::string> names{"Alex", "Diego", "Alex"};
+    MatchEvent shot;
+    shot.type = MatchEventType::Shot;
+    shot.minute = 14;
+    shot.teamName = "Local";
+    shot.playerName = "Alex";
+    shot.shooterIndex = 2;
+    MatchEvent goal = shot;
+    goal.type = MatchEventType::Goal;
+    MatchEvent booking;
+    booking.minute = 22;
+    booking.teamName = "Local";
+    booking.playerName = "Diego";
+    booking.type = MatchEventType::YellowCard;
+    MatchEvent save = booking;
+    save.teamName = "Visita";
+    save.type = MatchEventType::Save;
+    save.shooterIndex = 2;
+    view.update({shot,goal,booking,save});
+    const auto before = view.forPlayer("Local",names,2,13,false);
+    const auto held = view.forPlayer("Local",names,2,14,true);
+    assertTest(before.rating==6.5 && held.shots==0 && held.goals==0 && held.rating==6.5,
+               "Ficha 2D oculta el desenlace y la nota futura durante el remate");
+    const auto after = view.forPlayer("Local",names,2,14,false);
+    player_rating_system::LiveRatings engine;
+    engine.applyEvent(shot);
+    engine.applyEvent(goal);
+    assertTest(after.goals==1 && after.shots==1 && after.rating==engine.ratingFor("Alex") &&
+               view.forPlayer("Local",names,2,14,false).rating==after.rating,
+               "Ficha 2D coincide con la nota del motor sin duplicar eventos en pausa");
+    assertTest(view.forPlayer("Local",names,0,14,false).events==0 &&
+               view.forPlayer("Visita",names,2,14,false).events==0,
+               "Ficha 2D distingue compañeros y rivales con el mismo nombre");
+    const auto home = view.forPlayer("Local",names,1,22,false);
+    const auto away = view.forPlayer("Visita",names,1,22,false);
+    assertTest(home.yellowCards==1 && home.saves==0 && home.rating<6.5 &&
+               away.yellowCards==0 && away.saves==1 && away.rating>6.5,
+               "Ficha 2D atribuye la atajada al arquero y la tarjeta al jugador correcto");
+    view.update({});
+    assertTest(view.forPlayer("Visita",names,1,22,false).saves==0 &&
+               view.forPlayer("Local",names,9,22,false).playerName.empty(),
+               "Ficha 2D descarta datos antiguos cuando cambia el informe o falta el jugador");
+}
+
+void testPitchPicker() {
+    gui_win32::PitchPicker picker;
+    picker.beginFrame(13);
+    for (int i=0; i<22; ++i) picker.markers[i] = {100+23*(i%11),80+60*(i/11),i%11};
+    bool everyPlayer = true;
+    for (int i=0; i<22; ++i) {
+        const auto& marker = picker.markers[i];
+        picker.click(marker.x,marker.y);
+        everyPlayer &= picker.selectedMarker()==i && picker.player==i%11 && picker.team==i/11;
+    }
+    assertTest(everyPlayer, "Dorsales 2D identifica los 22 jugadores aunque los rivales compartan número");
+    picker.click(330,140);
+    assertTest(picker.selectedMarker()==-1 && picker.at(111,80)==0 && picker.at(112,80)==1 &&
+               picker.at(87,80)==0 && picker.at(86,80)==-1,
+               "Dorsales 2D elige el círculo más cercano y permite cerrar al repetir el clic");
+    picker.click(100,80);
+    picker.beginFrame(18);
+    picker.markers[3]={614,207,0};
+    picker.markers[11]={100,80,0};
+    assertTest(picker.selectedMarker()==3 && picker.at(614,207)==3 && picker.at(100,80)==11,
+               "Dorsales 2D sigue al futbolista al desplazarse y cambiar de puesto");
+    picker.markers[3].roster=15;
+    assertTest(picker.selectedMarker()==-1 && picker.player==-1,
+               "Dorsales 2D evita transferir el nombre al suplente");
+    picker.click(614,207);
+    picker.click(300,200);
+    const bool dismissed = picker.selectedMarker()==-1;
+    picker.click(614,207);
+    picker.beginFrame(0);
+    assertTest(dismissed && picker.selectedMarker()==-1 && picker.at(614,207)==-1,
+               "Dorsales 2D limpia la selección al pulsar el césped o salir del campo");
+}
+
+void testLiveMatchNamesAndTactics() {
+    namespace pb = footballito_match_playback_1454q14d4;
+    namespace seq = footballito_match_sequence_1454q14d;
+    namespace motion = footballito_match_motion_1454q14c;
+    match_formation::Teams teams{};
+    teams[1].setStarters({12,8,4,9,15,1,2,3,6,7,11});
+    pb::Clip change{45,14,0,true};
+    change.newFormation = "3-4-3";
+    std::vector<pb::Clip> events{change, {45,10,0,true,1,13}};
+    match_formation::applyChanges(teams,events,45);
+    const bool before = std::string(teams[1].scheme.name)=="4-4-2";
+    match_formation::applyChanges(teams,events,46);
+    assertTest(before && std::string(teams[1].scheme.name)=="3-4-3" &&
+               std::string(teams[0].scheme.name)=="4-4-2" && teams[1].roster[5]==13,
+               "Táctica en vivo aplica el esquema visitante al reanudar y conserva su sustitución");
+    pb::Clip shot{46,1,7,true};
+    shot.shooterIndex=13;
+    shot.assisterIndex=2;
+    pb::appendAction(events,shot);
+    pb::Clip goal{46,3,7,true};
+    goal.scorer="José Muñoz";
+    pb::appendAction(events,goal);
+    const auto& clip = events.back();
+    const auto scene = seq::build(clip.type,clip.zone,clip.away,true,22,teams,clip.shooterIndex,clip.assisterIndex);
+    assertTest(events.size()==3 && clip.scorer==goal.scorer && scene.runner==5 && scene.passer==6,
+               "Nombres 2D identifica al suplente que remata y al asistente aunque sean volantes");
+    motion::MotionState state;
+    motion::Players targets{};
+    for (int i=0;i<22;++i) targets[i]=teams[i/11].position(i%11,i>=11,true);
+    targets[16]=scene.runTarget;
+    motion::advance(state,targets,22,46,"A","B",false,true,scene,3,22,teams);
+    const bool hasCarrier = state.carrier==16 && !state.passing;
+    const auto flight=seq::build(3,7,true,true,33,teams,13,2);
+    motion::advance(state,targets,33,46,"A","B",false,true,flight,3,33,teams);
+    assertTest(hasCarrier && state.carrier==-1 && state.height>0.8,
+               "Nombres 2D indica el toque y evita atribuir el remate en vuelo a otro jugador");
+    bool reveal=true, held=true, expires=true;
+    for(int speed : {1,2,4}) {
+        pb::Controller replay;
+        int frame=0;
+        for (;frame<100;++frame) {
+            const auto out = pb::update(replay,events,46,frame,"A","B",false,speed);
+            if (!out.active) break;
+            reveal &= pb::showGoal(replay)==(out.elapsed>=42);
+        }
+        for (int n=0;n<3;++n) pb::update(replay,events,46,frame,"A","B",false,speed);
+        held &= pb::showGoal(replay) && replay.lastGoal.scorer==goal.scorer && replay.lastGoal.away;
+        pb::update(replay,events,47,frame+23*speed,"A","B",false,speed);
+        pb::update(replay,events,47,frame+23*speed,"A","B",false,4);
+        expires &= !pb::showGoal(replay);
+    }
+    assertTest(reveal && held, "Nombres 2D revela al goleador al cruzar la línea y conserva el aviso en pausa");
+    assertTest(expires, "Nombres 2D retira el aviso incluso al cambiar la velocidad");
+    pb::Controller replay;
+    const std::vector<pb::Clip> saved{{30,5,8,true}};
+    for (int frame=0;frame<32;++frame) pb::update(replay,saved,30,frame,"A","B",false);
+    assertTest(!pb::showGoal(replay), "Nombres 2D distingue una atajada de un gol");
+}
+
+void testLivePitchMotion() {
+    namespace pb = footballito_match_playback_1454q14d4;
+    namespace seq = footballito_match_sequence_1454q14d;
+    namespace motion = footballito_match_motion_1454q14c;
+    std::vector<VisualActionQ14F27> actions;
+    pb::appendAction(actions, VisualActionQ14F27{14,1,8,false});
+    pb::appendAction(actions, VisualActionQ14F27{14,5,8,true});
+    pb::appendAction(actions, VisualActionQ14F27{15,2,7,true});
+    pb::appendAction(actions, VisualActionQ14F27{15,3,7,true});
+    assertTest(actions.size()==2 && actions[0].type==5 && !actions[0].away &&
+               actions[1].type==3 && actions[1].away,
+               "Movimiento 2D une tiro y resultado con la dirección real del ataque");
+    pb::appendAction(actions, VisualActionQ14F27{16,1,9,false});
+    pb::appendAction(actions, VisualActionQ14F27{16,4,7,false});
+    pb::appendAction(actions, VisualActionQ14F27{17,5,8,false});
+    assertTest(actions.size()==5 && actions.back().away,
+               "Movimiento 2D conserva jugadas independientes y orienta una atajada local");
+
+    bool mirrored = true, smooth = true;
+    for (int type : {1,2,3,4,5,7,9}) {
+        for (int zone=1; zone<=9; ++zone) {
+            auto last = seq::build(type,zone,false,false,0);
+            for (int step=1; step<=188; ++step) {
+                const double t = step*0.25;
+                const auto s = seq::build(type,zone,false,false,t);
+                const auto reverse = seq::build(type,zone,false,true,t);
+                const auto away = seq::build(type,zone,true,false,t);
+                mirrored &= std::abs(s.ball.x+reverse.ball.x-1)<1e-8 &&
+                            reverse.ball.x==away.ball.x && s.ball.y==reverse.ball.y &&
+                            s.keeperTarget.x+reverse.keeperTarget.x==1.0;
+                smooth &= s.active && s.phase>=last.phase && s.phase<=3 && s.height>=0 &&
+                          s.ball.x>=0 && s.ball.x<=1 && s.ball.y>=0 && s.ball.y<=1 &&
+                          std::hypot(s.ball.x-last.ball.x,s.ball.y-last.ball.y)<0.02;
+                last = s;
+            }
+        }
+    }
+    assertTest(mirrored, "Movimiento 2D refleja la trayectoria y al arquero al cambiar de lado");
+    assertTest(smooth, "Movimiento 2D conserva una trayectoria continua en las nueve zonas");
+    const auto cross = [](double t) { return seq::build(7,7,false,false,t); };
+    assertTest(cross(0).ball.x==cross(12).ball.x && cross(12).height==0 &&
+               cross(24.5).height>4 && cross(37).height==0 && !cross(47).outcome,
+               "Movimiento 2D distingue un centro aéreo de un tiro y mantiene quieto el córner antes del saque");
+    const auto goal = seq::build(3,8,false,false,42);
+    const auto miss = seq::build(4,8,false,false,42);
+    const auto save = seq::build(5,8,false,false,42);
+    assertTest(goal.outcome && !seq::build(3,8,false,false,41.75).outcome &&
+               goal.ball.x==1 && std::abs(goal.ball.y-0.5)<0.0625 &&
+               std::abs(miss.ball.y-0.5)>0.0625 && save.ball.x<1 &&
+               std::abs(save.ball.y-save.keeperTarget.y)<0.001,
+               "Movimiento 2D diferencia gol, desvío y atajada solo al llegar el remate");
+
+    int frame=0;
+    double part=0;
+    for (int speed : {1,2,4}) {
+        for (int i=0;i<10;++i) pb::tick(frame,part,20,100,speed);
+    }
+    assertTest(std::abs(frame+part-14.0)<1e-8,
+               "Movimiento 2D interpola los tiempos de 1x, 2x y 4x sin acelerar el reloj");
+    motion::MotionState state;
+    motion::Players targets{};
+    for (size_t i=0;i<targets.size();++i) targets[i]={0.1+0.15*(i%6),0.13+0.20*(i/6)};
+    targets[2]=targets[1];
+    motion::advance(state,targets,10,23,"A","B",false,false,{},0,0);
+    const auto p = state.current[1], q = state.current[2];
+    assertTest(std::hypot((p.x-q.x)*105,(p.y-q.y)*68)>4,
+               "Movimiento 2D separa los dorsales aunque compartan posición");
+    const auto priorBall = state.ball;
+    const auto first = seq::build(3,8,false,false,0);
+    motion::advance(state,targets,10,23,"A","B",false,false,first,3,0);
+    const auto sameFrame = state.ball;
+    motion::advance(state,targets,10,23,"A","B",false,false,first,3,0);
+    assertTest(priorBall.x==sameFrame.x && priorBall.y==sameFrame.y &&
+               state.ball.x==sameFrame.x && state.ball.y==sameFrame.y && state.current[1].y==p.y,
+               "Movimiento 2D no adelanta la pelota ni los jugadores al repintar durante la pausa");
+    auto restart = cross(0);
+    targets[restart.passer]=restart.passTarget;
+    motion::advance(state,targets,11,24,"A","B",false,false,restart,7,0);
+    assertTest(state.ball.x==restart.ball.x && state.ball.y==restart.ball.y &&
+               std::abs(state.current[restart.passer].x-restart.ball.x)<0.04,
+               "Movimiento 2D coloca al ejecutante junto al banderín antes del córner");
+}
 
 void testAdaptiveVisualPlaybackQ14F27() {
     namespace pb = footballito_match_playback_1454q14d4;
@@ -961,6 +1268,11 @@ void runMatchCenterTests() {
     testLiveManagementEvents();
     testMatchCenterRendererOutput();
     testShowMatchCenterPlayback();
+    testLivePitchFormations();
+    testLiveMatchNamesAndTactics();
+    testPitchPicker();
+    testSelectedPlayerRatings();
+    testLivePitchMotion();
     testAdaptiveVisualPlaybackQ14F27();
     testPreventiveVisualPlaybackQ14F36();
     testMatchPlaybackTiming();

@@ -269,11 +269,35 @@ void applySimulationOutcome(Team& home,
 
     const vector<int>& homeParticipants = simulation.homeParticipants.empty() ? homeStartXI : simulation.homeParticipants;
     const vector<int>& awayParticipants = simulation.awayParticipants.empty() ? awayStartXI : simulation.awayParticipants;
+    const vector<int>& homeStarters = simulation.result.homeStarters.empty() ? homeStartXI : simulation.result.homeStarters;
+    const vector<int>& awayStarters = simulation.result.awayStarters.empty() ? awayStartXI : simulation.result.awayStarters;
+    for (auto& player : home.players) player.minutesLastMatch = 0;
+    for (auto& player : away.players) player.minutesLastMatch = 0;
     for (int idx : homeParticipants) {
-        if (idx >= 0 && idx < static_cast<int>(home.players.size())) home.players[static_cast<size_t>(idx)].matchesPlayed++;
+        if (idx >= 0 && idx < static_cast<int>(home.players.size())) {
+            Player& player = home.players[static_cast<size_t>(idx)];
+            player.matchesPlayed++;
+            const int minutes = find(homeStarters.begin(), homeStarters.end(), idx) != homeStarters.end() ? 90 : 30;
+            player.minutesLastMatch = minutes;
+            player.minutesThisSeason += minutes;
+            if (result.awayGoals == 0 &&
+                (normalizePosition(player.position) == "DEF" || normalizePosition(player.position) == "ARQ")) {
+                player.cleanSheets++;
+            }
+        }
     }
     for (int idx : awayParticipants) {
-        if (idx >= 0 && idx < static_cast<int>(away.players.size())) away.players[static_cast<size_t>(idx)].matchesPlayed++;
+        if (idx >= 0 && idx < static_cast<int>(away.players.size())) {
+            Player& player = away.players[static_cast<size_t>(idx)];
+            player.matchesPlayed++;
+            const int minutes = find(awayStarters.begin(), awayStarters.end(), idx) != awayStarters.end() ? 90 : 30;
+            player.minutesLastMatch = minutes;
+            player.minutesThisSeason += minutes;
+            if (result.homeGoals == 0 &&
+                (normalizePosition(player.position) == "DEF" || normalizePosition(player.position) == "ARQ")) {
+                player.cleanSheets++;
+            }
+        }
     }
 
     registerNamedCards(home, simulation.homeYellowCardPlayers, simulation.homeRedCardPlayers, nullptr);

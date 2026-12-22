@@ -20,6 +20,22 @@ void pushUniqueLimited(vector<string>& lines, const string& line, size_t limit =
 
 }  // namespace
 
+vector<int> matchSuspensions(const Team& team) {
+    vector<int> values;
+    values.reserve(team.players.size());
+    for (const auto& player : team.players) values.push_back(player.matchesSuspended);
+    return values;
+}
+
+void serveMatchSuspensions(Team& team, const vector<int>& before) {
+    // Las tarjetas recibidas en este encuentro cuentan desde el siguiente.
+    const size_t limit = min(before.size(), team.players.size());
+    for (size_t i = 0; i < limit; ++i) {
+        auto& remaining = team.players[i].matchesSuspended;
+        if (before[i] > 0 && remaining > 0) --remaining;
+    }
+}
+
 ScheduledTeamRef scheduledTeamRef(Career& career, int index) {
     TeamRepository teams(career);
     const TeamId id = teams.getActiveTeamIdAt(index);

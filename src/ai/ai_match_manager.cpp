@@ -283,6 +283,8 @@ bool applyBenchSubstitution(Team& team,
     event.teamName = team.name;
     event.playerName = incoming.name;
     event.type = MatchEventType::Substitution;
+    event.playerOutIndex = playerOut;
+    event.playerInIndex = playerIn;
 
     if (outgoing.injured) {
         event.description =

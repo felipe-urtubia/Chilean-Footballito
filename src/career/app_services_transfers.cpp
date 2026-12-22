@@ -59,6 +59,24 @@ string describeContractExtras(const NegotiationState& state) {
            " | bonus por partido " + formatMoneyValue(state.agreedAppearanceBonus);
 }
 
+void applyContractPerformanceClauses(Player& player, const ContractOffer& offer) {
+    const long long appearance = max(0LL, offer.appearanceBonus);
+    const string position = normalizePosition(player.position);
+    player.contractAppearanceBonus = appearance;
+    player.contractGoalBonus = appearance * (position == "DEL" ? 3LL : position == "MED" ? 2LL : 1LL);
+    player.contractCleanSheetBonus =
+        (position == "ARQ" || position == "DEF") ? appearance * 2LL : 0LL;
+    player.contractPromotionBonus = offer.wage > numeric_limits<long long>::max() / 4
+        ? numeric_limits<long long>::max() : max(0LL, offer.wage * 4LL);
+    player.contractTitleBonus = offer.wage > numeric_limits<long long>::max() / 6
+        ? numeric_limits<long long>::max() : max(0LL, offer.wage * 6LL);
+    // Las estadísticas anteriores a la firma no generan pagos retroactivos.
+    player.contractBonusAppearancesPaid = player.matchesPlayed;
+    player.contractBonusGoalsPaid = player.goals;
+    player.contractBonusCleanSheetsPaid = player.cleanSheets;
+    player.contractBonusSeasonPaid = -1;
+}
+
 void eraseNamedSelection(vector<string>& values, const string& name) {
     values.erase(remove(values.begin(), values.end(), name), values.end());
 }
@@ -94,7 +112,7 @@ void registerNegotiatedPromise(Career& career, const Player& player, Negotiation
         promiseLabel(promise),
         career.currentWeek,
         min(seasonDeadline, career.currentWeek + 8),
-        player.startsThisSeason,
+        promisedRoleMinutesProgress(player),
         false,
         false,
     });
@@ -412,6 +430,7 @@ ServiceResult finalizeInteractiveTransferService(
         signedPlayer.happiness + 4, 1, 99);
 
     applyNegotiatedPromise(signedPlayer, promise);
+    applyContractPerformanceClauses(signedPlayer, contract);
 
     signedPlayer.promisedPosition =
         normalizePosition(signedPlayer.position);
@@ -420,7 +439,7 @@ ServiceResult finalizeInteractiveTransferService(
     buyer.budget -= totalCost;
     seller->budget += fee;
 
-    buyer.addPlayer(signedPlayer);
+    buyer.addPlayer(signedPlayer, career.currentSeason);
 
     registerNegotiatedPromise(
         career, signedPlayer, promise);
@@ -459,7 +478,12 @@ ServiceResult finalizeInteractiveTransferService(
         " | agente " + formatMoneyValue(contract.agentFee) +
         " | fidelidad " + formatMoneyValue(contract.loyaltyBonus) +
         " | contrato " + to_string(contract.contractWeeks) +
-        " sem | rol " + contract.promisedRole + ".");
+        " sem | rol " + contract.promisedRole +
+        " | cláusulas: partido " + formatMoneyValue(signedPlayer.contractAppearanceBonus) +
+        ", gol " + formatMoneyValue(signedPlayer.contractGoalBonus) +
+        ", valla " + formatMoneyValue(signedPlayer.contractCleanSheetBonus) +
+        ", ascenso " + formatMoneyValue(signedPlayer.contractPromotionBonus) +
+        ", título " + formatMoneyValue(signedPlayer.contractTitleBonus) + ".");
 
     return result;
 }
@@ -511,9 +535,13 @@ ServiceResult buyTransferTargetService(Career& career,
     player.wantsToLeave = false;
     player.happiness = clampInt(player.happiness + 4, 1, 99);
     applyNegotiatedPromise(player, promise);
+    ContractOffer negotiatedContract;
+    negotiatedContract.wage = negotiation.agreedWage;
+    negotiatedContract.appearanceBonus = negotiation.agreedAppearanceBonus;
+    applyContractPerformanceClauses(player, negotiatedContract);
     player.promisedPosition = normalizePosition(player.position);
     career.myTeam->budget -= totalCost;
-    career.myTeam->addPlayer(player);
+    career.myTeam->addPlayer(player, career.currentSeason);
     registerNegotiatedPromise(career, player, promise);
     seller->budget += negotiation.agreedFee;
     team_mgmt::detachPlayerFromSelections(*seller, player.name);
@@ -583,10 +611,14 @@ ServiceResult triggerReleaseClauseService(Career& career,
     player.wantsToLeave = false;
     player.happiness = clampInt(player.happiness + 4, 1, 99);
     applyNegotiatedPromise(player, promise);
+    ContractOffer negotiatedContract;
+    negotiatedContract.wage = negotiation.agreedWage;
+    negotiatedContract.appearanceBonus = negotiation.agreedAppearanceBonus;
+    applyContractPerformanceClauses(player, negotiatedContract);
     player.promisedPosition = normalizePosition(player.position);
 
     career.myTeam->budget -= totalCost;
-    career.myTeam->addPlayer(player);
+    career.myTeam->addPlayer(player, career.currentSeason);
     registerNegotiatedPromise(career, player, promise);
     seller->budget += negotiation.agreedFee;
     team_mgmt::detachPlayerFromSelections(*seller, player.name);
@@ -704,6 +736,10 @@ ServiceResult renewPlayerContractService(Career& career,
     player.wantsToLeave = false;
     player.happiness = clampInt(player.happiness + 6, 1, 99);
     applyNegotiatedPromise(player, promise);
+    ContractOffer negotiatedContract;
+    negotiatedContract.wage = negotiation.agreedWage;
+    negotiatedContract.appearanceBonus = negotiation.agreedAppearanceBonus;
+    applyContractPerformanceClauses(player, negotiatedContract);
     player.promisedPosition = normalizePosition(player.position);
     registerNegotiatedPromise(career, player, promise);
     ensureTeamIdentity(team);
@@ -718,6 +754,39 @@ ServiceResult renewPlayerContractService(Career& career,
                               " sem | " + describeContractExtras(negotiation) +
                               " | promesa " + negotiation.agreedPromisedRole + ".");
     appendNegotiationMessages(result, negotiation);
+    return result;
+}
+
+ServiceResult renegotiatePlayerRoleService(Career& career,
+                                           const string& playerName,
+                                           NegotiationPromise promise) {
+    if (!career.myTeam) return failure("No hay una carrera activa.");
+    Team& team = *career.myTeam;
+    const int index = team_mgmt::playerIndexByName(team, playerName);
+    if (index < 0) return failure("No se encontro el jugador seleccionado.");
+    Player& player = team.players[static_cast<size_t>(index)];
+    const string previousRole = player.promisedRole.empty() ? "Sin promesa" : player.promisedRole;
+    const string nextRole = promiseLabel(promise);
+    if (previousRole == nextRole) return failure("El jugador ya tiene ese rol contractual.");
+    if (promise == NegotiationPromise::Starter && squadCompetitionAtRole(team, player) >= 4 &&
+        player.skill + 3 < team.getAverageSkill()) {
+        return failure("El jugador no acepta una promesa de titularidad con tanta competencia interna.");
+    }
+    applyNegotiatedPromise(player, promise);
+    player.promisedPosition = normalizePosition(player.position);
+    player.happiness = clampInt(player.happiness + (promise == NegotiationPromise::None ? 1 : 4), 1, 99);
+    career.activePromises.erase(
+        remove_if(career.activePromises.begin(), career.activePromises.end(),
+                  [&](const SquadPromise& active) {
+                      return active.subjectName == player.name && active.category == "Minutos";
+                  }),
+        career.activePromises.end());
+    registerNegotiatedPromise(career, player, promise);
+    career.addNews(player.name + " renegocia su rol contractual: " + previousRole + " -> " + nextRole + ".");
+    ServiceResult result;
+    result.ok = true;
+    result.messages.push_back("Rol renegociado para " + player.name + ": " + previousRole + " -> " + nextRole + ".");
+    result.messages.push_back("Cumplimiento actual: " + promisedRoleStatus(player, career.currentWeek) + ".");
     return result;
 }
 
@@ -875,6 +944,7 @@ ServiceResult finalizeRenewalNegotiationService(
     );
 
     applyNegotiatedPromise(player, promise);
+    applyContractPerformanceClauses(player, offer);
 
     player.promisedPosition =
         normalizePosition(player.position);
@@ -922,6 +992,14 @@ ServiceResult finalizeRenewalNegotiationService(
         "Clausula de salida: " +
         formatMoneyValue(offer.releaseClause) +
         " | Rol " + offer.promisedRole
+    );
+
+    result.messages.push_back(
+        "Cláusulas de rendimiento: partido " + formatMoneyValue(player.contractAppearanceBonus) +
+        " | gol " + formatMoneyValue(player.contractGoalBonus) +
+        " | valla invicta " + formatMoneyValue(player.contractCleanSheetBonus) +
+        " | ascenso " + formatMoneyValue(player.contractPromotionBonus) +
+        " | título " + formatMoneyValue(player.contractTitleBonus)
     );
 
     return result;
@@ -995,7 +1073,7 @@ ServiceResult loanInPlayerService(Career& career,
     team_mgmt::detachPlayerFromSelections(*seller, player.name);
     eraseNamedSelection(career.scoutingShortlist, seller->name + "|" + player.name);
     seller->players.erase(seller->players.begin() + sellerIdx);
-    career.myTeam->addPlayer(player);
+    career.myTeam->addPlayer(player, career.currentSeason);
     career.addNews(player.name + " llega a prestamo desde " + seller->name + ".");
 
     ServiceResult result;
@@ -1042,7 +1120,7 @@ ServiceResult loanOutPlayerService(Career& career,
     player.onLoan = true;
     player.parentClub = team.name;
     player.loanWeeksRemaining = loanWeeks;
-    receiver->addPlayer(player);
+    receiver->addPlayer(player, career.currentSeason);
     team.budget += fee;
     receiver->budget -= fee;
     team_mgmt::detachPlayerFromSelections(team, player.name);

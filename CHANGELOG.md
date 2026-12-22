@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.2.0-alpha - 2026-12-21 (candidato de release)
+
+### Carrera y contratos
+- Seguimiento contractual por rol y minutos reales, incluyendo apariciones desde el banquillo.
+- Reuniones de contrato, promesas, clausulas variables y ofertas de mercado con rol visible.
+- Informes de vestuario, directiva y mundo unificados alrededor de la misma metrica de minutos.
+- Historial de temporada y carga de trabajo conectados con rotaciones y estado fisico.
+
+### Competiciones y calendario
+- Calendario domestico con partidos distribuidos de lunes a domingo.
+- Integracion jugable de Copa Chile, Copa de la Liga y Supercopa, sin agregar competiciones internacionales.
+- Control de descanso y reprogramacion para evitar cruces con recuperacion insuficiente.
+
+### Match Center e interfaz
+- Tablero tactico con campo visual, plan de partido, presion, duties y roles del XI.
+- Mejoras de lectura en conferencias, contratos, fichajes y reportes del club.
+- Nombre del estadio y contexto del encuentro visibles durante la simulacion.
+
+### Calidad y herramientas
+- Validacion actual: 88 equipos, 2.151 jugadores, 0 errores y 0 advertencias.
+- CTest: 1/1 pruebas registradas aprobadas.
+- Flujo de build Linux documentado y workflow CI agregado.
+- Informes de bugs y analisis de codigo actualizados para separar riesgos vigentes de incidencias historicas.
+
 ## Mercado de fichajes - 2026-11-03
 
 - Se restauro el dibujo personalizado de la primera columna del mercado para evitar destellos claros en las filas.
@@ -226,4 +250,4 @@
 
 - `build.bat` se preparo para compilar objetivos especificos y correr tests opcionalmente
 - `README.md` se actualizo para reflejar frontend, audio, settings persistentes y nuevas rutas de compilacion
-- `TODO.md` mantiene el historial append-only de todas las entregas
+- `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md` mantiene el historial append-only de todas las entregas

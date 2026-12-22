@@ -6,7 +6,12 @@
 #include "engine/game_settings.h"
 #include "career/career_reports.h"
 #include "engine/models.h"
+#include "gui/match_action.h"
+#include "gui/match_pitch_picker.h"
+#include "gui/match_live_rating.h"
+#include "gui/match_controls.h"
 
+#include <array>
 #include <string>
 #include <map>
 #include <memory>
@@ -108,7 +113,18 @@ enum ControlId {
     IDC_TRANSFER_PAGE_COMBO,
     IDC_TRANSFER_NEXT_PAGE,
     IDC_TRANSFER_PREV_PLAYER,
-    IDC_TRANSFER_NEXT_PLAYER
+    IDC_TRANSFER_NEXT_PLAYER,
+    IDC_TRANSFER_SEARCH_TOGGLE,
+    IDC_TRANSFER_SEARCH_CLEAR,
+    IDC_TRANSFER_FILTERS,
+    IDC_TRANSFER_PIN,
+    IDC_TRANSFER_COMPARE,
+    IDC_PLAYER_SHEET,
+    IDC_PITCH_APPLY,
+    IDC_PITCH_DISCARD,
+    IDC_LINEUP_PRESETS,
+    IDC_INDIVIDUAL_TRAINING,
+    IDC_TEAM_DUTIES
 };
 
 enum class GuiPage {
@@ -157,6 +173,19 @@ enum class InsightAction {
 struct SortState {
     int column = 0;
     bool ascending = true;
+};
+
+inline constexpr char kCombinedTransferFilter[] = "Combinado";
+
+struct TransferFilters {
+    std::vector<std::string> criteria;
+    std::string query;
+};
+
+struct TransferReference {
+    std::string club;
+    std::string player;
+    bool empty() const { return player.empty(); }
 };
 
 struct DashboardMetric {
@@ -218,6 +247,27 @@ struct TransferPreviewItem {
     int scoutingConfidence = 0;
     int affordabilityScore = 0;
     double totalScore = 0.0;
+    bool contractRunningOut = false;
+    bool availableForLoan = false;
+    int contractWeeks = 0;
+};
+
+struct YouthOverview {
+    int visible = 0;
+    int averagePotential = 0;
+    int withoutMatches = 0;
+    std::string name;
+    std::string position;
+    int age = 0;
+    int skill = 0;
+    int potential = 0;
+    int matches = 0;
+    int form = 0;
+    int baselineWeek = 0;
+    int skillChange = 0;
+    std::string plan;
+    std::string advice;
+    bool unavailable = false;
 };
 
 struct GuiPageModel {
@@ -230,16 +280,25 @@ struct GuiPageModel {
     ListPanelModel footer;
     TextPanelModel detail;
     FeedPanelModel feed;
+    YouthOverview youth;
     std::vector<DashboardMetric> metrics;
     // La vista y la copia en cache comparten el mercado ordenado. Las acciones
     // solo consultan los objetivos de la pagina que se muestra en la tabla.
     static constexpr int transferPageSize = 20;
+    std::shared_ptr<const std::vector<TransferPreviewItem>> transferRanking;
     std::shared_ptr<const std::vector<TransferPreviewItem>> transferResults;
+    SortState appliedTransferSort{-1, true};
     std::vector<TransferPreviewItem> transferTargets;
     int selectedTransferIndex = -1;  // Indice en el mercado filtrado completo.
 
     int transferPageCount() const {
         return transferResults ? static_cast<int>((transferResults->size() + transferPageSize - 1) / transferPageSize) : 0;
+    }
+
+    bool selectedTransferOnShortlist() const {
+        return transferResults && selectedTransferIndex >= 0 &&
+               static_cast<size_t>(selectedTransferIndex) < transferResults->size() &&
+               (*transferResults)[selectedTransferIndex].onShortlist;
     }
 };
 
@@ -303,29 +362,34 @@ struct PlayerContextMenuState {
     int hoveredIndex = -1;
     std::vector<PlayerContextMenuEntry> entries;
 };
-// FOOTBALLITO_EVENT2D_1454Q10B: informacion de la cronologia real para el visor.
-struct VisualMatchAction2D {
-    int minute = 0;
-    int type = 0;
-    int zone = 0;
-    bool away = false;
-};
-
 struct MatchVisualPlayback;
 
 struct MatchCenterUiState {
     bool live = false;
     bool awaitingDecision = false;
     bool paused = false;
+    bool neutralVenue = false;
     int playbackSpeed = 1;
     int minute = 0;
     int animationFrame = 0;
+    int animationIntervalMs = 100;
+    DWORD lastAnimationTick = 0;
+    double animationFraction = 0.0;
     int halftimeStartFrame = -1; // FOOTBALLITO_HALFTIME_1454Q9
     // FOOTBALLITO_EVENT2D_1454Q10B: solo estado temporal de presentacion.
     std::vector<VisualMatchAction2D> visualActions;
+    MatchStartingLineup homeLineup, awayLineup;
+    std::string currentFormation;
     int visualClockMinute = -1;
     int visualStartFrame = 0;
     RECT visualPitchRect{};
+    PitchPicker pitchPicker;
+    MatchLiveRating liveRating;
+    std::vector<MatchEnergyFrame> energy;
+    RECT playerChangeRect{};
+    MatchControls controls;
+    bool changeQueued = false;
+    bool pitchPressed = false;
     std::shared_ptr<MatchVisualPlayback> playback;
     bool refreshMatchPanels = false;
 
@@ -353,6 +417,7 @@ struct MatchCenterUiState {
     RECT speedRect{};
     RECT substituteRect{};
     RECT continueRect{};
+    RECT formationRect{};
     RECT tacticsRect{};
     RECT instructionRect{};
 };
@@ -370,6 +435,19 @@ struct WheelScroll {
     int target = 0;
     DWORD start = 0;
     bool active = false;
+};
+
+struct TacticsBoard {
+    RECT header{}, advice{}, field{}, bench{}, apply{}, discard{}, presets{}, duties{};
+    std::array<RECT, 18> slots{};
+};
+
+struct TacticsPointer {
+    int selected = -1;
+    int pressed = -1;
+    int target = -1;
+    POINT origin{};
+    bool dragging = false;
 };
 
 struct AppState {
@@ -424,11 +502,23 @@ struct AppState {
     std::string currentFilter = "Todo";
     std::map<GuiPage, PagePosition> pagePositions;
     std::string globalSearchQuery;
+    std::string playerBeforeSearch;
+    std::string clubBeforeSearch;
     int transferPage = 0;
     int transferSearchPage = 0;
     int& activeTransferPage() { return globalSearchActive ? transferSearchPage : transferPage; }
+    SortState transferSort{-1, true};
+    SortState transferSearchSort{-1, true};
+    SortState& activeTransferSort() { return globalSearchActive ? transferSearchSort : transferSort; }
+    TransferFilters combinedTransferFilters;
+    TransferReference comparisonPlayer;
+    bool currentPlayerPinned() const {
+        return !comparisonPlayer.empty() && comparisonPlayer.player == selectedTransferPlayer &&
+               comparisonPlayer.club == selectedTransferClub;
+    }
     GameSetupState gameSetup;
     SortState squadSort;
+    SortState youthSort{4, false};
     std::string selectedPlayerName;
     std::string selectedTransferPlayer;
     std::string selectedTransferClub;
@@ -482,7 +572,18 @@ struct AppState {
     HWND tacticInstructionCombo = nullptr;
     HWND tacticLineupSlotLabel = nullptr;
     HWND tacticLineupSlotCombo = nullptr;
+    HWND pitchApplyButton = nullptr;
+    HWND pitchDiscardButton = nullptr;
+    HWND lineupPresetsButton = nullptr;
+    HWND teamDutiesButton = nullptr;
     HWND globalSearchEdit = nullptr;
+    HWND transferSearchToggle = nullptr;
+    HWND transferSearchClear = nullptr;
+    HWND transferFiltersButton = nullptr;
+    HWND transferPinButton = nullptr;
+    HWND playerSheetButton = nullptr;
+    HWND transferCompareButton = nullptr;
+    HWND transferPinLabel = nullptr;
     HWND transferPrevPage = nullptr;
     HWND transferPageCombo = nullptr;
     HWND transferNextPage = nullptr;
@@ -539,6 +640,7 @@ struct AppState {
     HWND renewButton = nullptr;
     HWND sellButton = nullptr;
     HWND planButton = nullptr;
+    HWND individualTrainingButton = nullptr;
     HWND instructionButton = nullptr;
     HWND youthUpgradeButton = nullptr;
     HWND trainingUpgradeButton = nullptr;
@@ -549,6 +651,8 @@ struct AppState {
     std::vector<std::string> tacticLineupDraftBench;
     std::string tacticLineupTeamKey;
     bool tacticLineupDraftDirty = false;
+    std::string lineupDraftFormation;
+    TacticsPointer tacticsPointer;
 
     HWND breadcrumbLabel = nullptr;
     HWND pageTitleLabel = nullptr;
@@ -682,6 +786,12 @@ void refreshAll(AppState& state);
 void refreshCurrentPage(AppState& state);
 void autosizeCurrentLists(AppState& state);
 void handleFilterChange(AppState& state);
+void setTransferSearchActive(AppState& state, bool active);
+void applyTransferFilters(AppState& state, const TransferFilters& filters);
+void editTransferFilters(AppState& state);
+void toggleTransferReference(AppState& state);
+void compareTransferPlayers(AppState& state);
+void openPlayerSheet(AppState& state);
 void changeTransferPage(AppState& state, int page);
 void stepTransferPlayer(AppState& state, int direction);
 void handleListSelectionChange(AppState& state, int controlId);
@@ -691,10 +801,21 @@ void handlePlayerContextMenu(AppState& state, int controlId, const NMITEMACTIVAT
 void handleListColumnClick(AppState& state, const NMLISTVIEW& view);
 
 void ensureTacticsLineupDraft(AppState& state);
+TacticsBoard tacticsBoardLayout(const AppState& state);
+int tacticsSlotAt(const AppState& state, POINT point);
+std::string tacticsPlayerAt(const AppState& state, int slot);
+void assignTacticLineupSlot(AppState& state, int target);
+void cancelTacticsSelection(AppState& state);
+void discardTacticsLineup(AppState& state);
 void setSelectedTacticPlayerRole(AppState& state, const std::string& role);
 void autoSelectTacticsLineup(AppState& state);
 void applyTacticsLineup(AppState& state);
-std::vector<std::string> tacticLineupSlots(const Team& team);
+const std::string& tacticsFormation(const AppState& state);
+std::vector<std::string> tacticLineupSlots(const std::string& formation);
+bool saveLineupPreset(AppState& state, size_t index);
+bool loadLineupPreset(AppState& state, size_t index);
+void openLineupPresets(AppState& state);
+std::string tacticMentalityLabel(const Team& team);
 void refreshTacticsLineupSlotControl(AppState& state);
 void assignSelectedTacticLineupSlot(AppState& state);
 
@@ -713,8 +834,11 @@ void handleIncomingOfferDecision(AppState& state, LPARAM payload);
 void matchCenterReadPendingTactics(
     const AppState& state,
     std::string& tactic,
-    std::string& instruction);
+    std::string& instruction,
+    std::string& formation);
 bool handleMatchCenterClick(AppState& state, POINT point);
+void finishMatchReplay(AppState& state);
+bool canChangeSelectedPlayer(const MatchCenterUiState& match);
 void cancelSimulationDecisionBridges(AppState& state);
 void openMatchArchive(AppState& state);
 void openLastSavedMatchSummary(AppState& state); // FOOTBALLITO_LAST_MATCH_ENTRY_1400
@@ -727,6 +851,7 @@ void runLoanAction(AppState& state);
 void runRenewAction(AppState& state);
 void runSellAction(AppState& state);
 void runPlanAction(AppState& state);
+void runIndividualTrainingAction(AppState& state);
 void runInstructionAction(AppState& state);
 void runShortlistAction(AppState& state);
 void runFollowShortlistAction(AppState& state);

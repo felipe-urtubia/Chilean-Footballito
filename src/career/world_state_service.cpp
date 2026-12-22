@@ -2,6 +2,7 @@
 
 #include "career/career_reports.h"
 #include "competition/competition.h"
+#include "transfers/negotiation_system.h"
 #include "utils/utils.h"
 
 #include <algorithm>
@@ -114,11 +115,11 @@ string replacementCoachStyle(const Team& team) {
     return "Control";
 }
 
-int targetStartsForPromise(const string& target) {
-    if (target == "Titular") return 4;
-    if (target == "Rotacion") return 2;
-    if (target == "Proyecto") return 1;
-    return 2;
+int targetMinutesForPromise(const string& target) {
+    if (target == "Titular") return 4 * 90;
+    if (target == "Rotacion") return 2 * 30;
+    if (target == "Proyecto") return 1 * 30;
+    return 2 * 30;
 }
 
 Player* findPlayerByName(Team& team, const string& name) {
@@ -212,7 +213,9 @@ bool updateRecord(vector<HistoricalRecord>& records,
 string promiseLabel(const SquadPromise& promise) {
     ostringstream out;
     out << promise.category << " | " << promise.subjectName << " | " << promise.target
-        << " | progreso " << promise.progress << " | vence F" << promise.deadlineWeek;
+        << " | progreso " << promise.progress
+        << (promise.category == "Minutos" ? " min" : "")
+        << " | vence F" << promise.deadlineWeek;
     return out.str();
 }
 
@@ -331,9 +334,9 @@ WorldPulseSummary processWeeklyWorldState(Career& career) {
                 promise.failed = true;
                 resolved = true;
             } else {
-                promise.progress = player->startsThisSeason;
-                const int targetStarts = targetStartsForPromise(promise.target);
-                if (promise.progress >= targetStarts) {
+                promise.progress = promisedRoleMinutesProgress(*player);
+                const int targetMinutes = targetMinutesForPromise(promise.target);
+                if (promise.progress >= targetMinutes) {
                     promise.fulfilled = true;
                     player->happiness = clampInt(player->happiness + 5, 1, 99);
                     player->moraleMomentum = clampInt(player->moraleMomentum + 3, -25, 25);
@@ -596,9 +599,9 @@ int resolveSeasonCarryover(Career& career, vector<string>* summaryLines) {
 
         if (promise.category == "Minutos") {
             Player* player = findPlayerByName(team, promise.subjectName);
-            const int targetStarts = targetStartsForPromise(promise.target);
-            promise.progress = player ? player->startsThisSeason : 0;
-            if (player && promise.progress >= targetStarts) {
+            const int targetMinutes = targetMinutesForPromise(promise.target);
+            promise.progress = player ? promisedRoleMinutesProgress(*player) : 0;
+            if (player && promise.progress >= targetMinutes) {
                 promise.fulfilled = true;
                 player->happiness = clampInt(player->happiness + 4, 1, 99);
                 player->moraleMomentum = clampInt(player->moraleMomentum + 2, -25, 25);

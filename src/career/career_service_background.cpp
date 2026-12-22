@@ -1,6 +1,10 @@
 #include "competition/competition.h"
 #include "career/match_analysis_store.h"
+#include "ai/team_ai.h"
 #include "career/career_service.h"
+#include "week_match_helpers.h"
+#include "career/league_fixture_dates.h"
+#include "simulation/match_day.h"
 #include "career/career_runtime.h"
 #include "career/world_state_service.h"
 #include "competition.h"
@@ -101,7 +105,8 @@ static vector<vector<pair<int, int>>> footballitoGroupRounds1423(
 
     return schedule;
 }
-void CareerService::simulateBackgroundDivisionWeek(const string& divisionId) {
+void CareerService::simulateBackgroundDivisionWeek(const string& divisionId, int throughDay, bool closeWeek,
+                                                    match_day::Round* liveRound) {
     Career& career = career_;
     if (divisionId.empty() || divisionId == career.activeDivision) return;
     vector<Team*> teams = career.getDivisionTeams(divisionId);
@@ -139,23 +144,39 @@ void CareerService::simulateBackgroundDivisionWeek(const string& divisionId) {
 
     int headlineMargin = -1;
     string headline;
-    for (const auto& match : schedule[static_cast<size_t>(round)]) {
+    const auto& fixtures = schedule[static_cast<size_t>(round)];
+    for (size_t i = 0; i < fixtures.size(); ++i) {
+        const auto& match = fixtures[i];
         maybeInvokeIdle();
         Team* home = teams[static_cast<size_t>(match.first)];
         Team* away = teams[static_cast<size_t>(match.second)];
-        MatchResult result = playMatch(*home, *away, false, false);
-
-        // FOOTBALLITO_WORLD_CAPTURE_1420
-        career_match_analysis::storeMatchAnalysis(
-            career, *home, *away, result, false
-        );
-        int margin = abs(result.homeGoals - result.awayGoals);
+        const int day=footballito_calendar::leagueMatchDay(career,career.currentWeek,i,fixtures.size(),*home,*away);
+        if (day > throughDay) continue;
+        const auto* played = footballito_calendar::leagueResult(career,career.currentWeek,*home,*away);
+        if (!played) {
+            team_ai::prepareFormations(career,*home,*away);
+            const auto kickoff=footballito_calendar::kickoff(career.currentSeason,career.currentWeek,home->name);
+            footballito_calendar::MatchRotation homeRotation(career,*home,kickoff);
+            footballito_calendar::MatchRotation awayRotation(career,*away,kickoff);
+            const auto homeBans=career_week_matches::matchSuspensions(*home);
+            const auto awayBans=career_week_matches::matchSuspensions(*away);
+            const auto result = playMatch(&career, *home, *away, false, false);
+            career_week_matches::serveMatchSuspensions(*home,homeBans);
+            career_week_matches::serveMatchSuspensions(*away,awayBans);
+            if (liveRound && day == liveRound->weekday) liveRound->record(*home,*away,result);
+            career_match_analysis::storeMatchAnalysis(career,*home,*away,result,false);
+            played = &career.worldMatchHistory.back();
+        }
+        if (!closeWeek) continue;
+        int margin = abs(played->homeGoals - played->awayGoals);
         if (margin > headlineMargin) {
             headlineMargin = margin;
-            headline = home->name + " " + to_string(result.homeGoals) + "-" + to_string(result.awayGoals) + " " +
+            headline = home->name + " " + to_string(played->homeGoals) + "-" + to_string(played->awayGoals) + " " +
                        away->name;
         }
     }
+    // Las noticias, decisiones de directiva y promociones se procesan una sola vez.
+    if (!closeWeek) return;
 
     LeagueTable table;
     table.title = divisionDisplay(divisionId);

@@ -1,4 +1,5 @@
 #include "models.h"
+#include "engine/player_identity.h"
 
 #include "competition/competition.h"
 #include "competition/league_registry.h"
@@ -171,7 +172,7 @@ void ensurePlayerProfile(Player& p, bool regenerateTraits) {
         p.adaptation = clampInt(p.adaptation, 1, 99);
     }
     if (p.personality.empty()) p.personality = inferPersonality(p);
-    if (p.secondaryPositions.empty()) p.secondaryPositions = inferSecondaryPositions(p);
+    if (!p.positionsEdited && p.secondaryPositions.empty()) p.secondaryPositions = inferSecondaryPositions(p);
     if (p.role.empty()) p.role = defaultRoleForPosition(p.position);
     if (p.roleDuty.empty()) p.roleDuty = defaultDutyForRole(p.role, p.position);
     if (p.individualInstruction.empty()) p.individualInstruction = defaultInstructionForPosition(p.position);
@@ -187,11 +188,15 @@ void ensurePlayerProfile(Player& p, bool regenerateTraits) {
 }
 
 int positionFitScore(const Player& p, const string& desiredPosition) {
-    string desired = normalizePosition(desiredPosition);
+    const string group = player_identity::broadPosition(desiredPosition);
+    string desired = group.empty() ? normalizePosition(desiredPosition) : group;
     string primary = normalizePosition(p.position);
     if (desired == "N/A" || desired.empty()) return 60;
+    if (desiredPosition!=desired && desiredPosition==p.specificPosition) return 110 + p.versatility / 8;
     if (primary == desired) return 100 + p.versatility / 8;
-    if (find(p.secondaryPositions.begin(), p.secondaryPositions.end(), desired) != p.secondaryPositions.end()) {
+    if (any_of(p.secondaryPositions.begin(),p.secondaryPositions.end(),[&](const string& pos){
+            return pos==desired || player_identity::broadPosition(pos)==desired;
+        })) {
         return 78 + p.versatility / 4;
     }
     if (primary == "MED" && (desired == "DEF" || desired == "DEL")) return 45 + p.versatility / 5;
@@ -587,8 +592,14 @@ Team::Team(string n)
       transferPolicy(""),
       scoutingRegions() {}
 
-void Team::addPlayer(const Player& p) {
+void Team::addPlayer(const Player& p, int season) {
     players.push_back(p);
+    auto& player = players.back();
+    player_identity::registerClub(player, name, season);
+    if (!player_identity::available(*this, player, player.shirtNumber)) {
+        player.shirtNumber = player_identity::nextNumber(*this);
+        player.automaticShirt = true;
+    }
 }
 
 void Team::addHeadToHeadPoints(const string& opponent, int pointsToAdd) {

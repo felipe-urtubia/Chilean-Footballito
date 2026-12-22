@@ -4,6 +4,9 @@
 #ifdef _WIN32
 
 #include "career/career_support.h"
+#include "ai/team_ai.h"
+#include "career/league_fixture_dates.h"
+#include "career/season_cup.h"
 #include "utils/utils.h"
 
 #include <algorithm>
@@ -14,7 +17,8 @@ namespace {
 struct CalendarPreview {
     const Team* opponent = nullptr;
     std::string venue = "-";
-    int week = 0;
+    std::string date;
+    bool friendly = false;
     int fixtureDensity = 0;
     int heavyLegs = 0;
     int risk = 0;
@@ -26,12 +30,36 @@ struct CalendarPreview {
 int countUpcomingManagedFixtures(const Career& career, int lookaheadWeeks) {
     if (!career.myTeam || career.currentWeek < 1) return 0;
     int fixtures = 0;
+    if (footballito_calendar::isPreseason(career)) {
+        const int monday = career.currentDate.day - footballito_calendar::dayOfWeek(career.currentDate) + 1;
+        for (const auto& m:domestic::upcoming(career,*career.myTeam))
+            if (m.january && m.january<monday+7*lookaheadWeeks) ++fixtures;
+        const auto days=footballito_calendar::friendlySchedule(career);
+        for (size_t i = 0; i < days.size(); ++i) {
+            const int day = days[i];
+            if (day < career.currentDate.day || day >= monday + 7 * lookaheadWeeks) continue;
+            const int number = static_cast<int>(i + 1);
+            for (const auto& match : footballito_calendar::friendlyRound(career, number)) {
+                const Team* home = career.getActiveTeamAt(match.first);
+                const Team* away = career.getActiveTeamAt(match.second);
+                if (home && away && (home == career.myTeam || away == career.myTeam) &&
+                    !footballito_calendar::friendlyResult(career, number, *home, *away)) ++fixtures;
+            }
+        }
+        lookaheadWeeks -= (footballito_calendar::leagueStart.day - monday) / 7;
+    }
     const int finalWeek = std::min(static_cast<int>(career.schedule.size()), career.currentWeek + lookaheadWeeks - 1);
+    if (season_cup::inRound(career,career.myTeam) && season_cup::nextWeek(career)<=finalWeek) ++fixtures;
+    for (const auto& m:domestic::upcoming(career,*career.myTeam))
+        if (m.week && m.week<=finalWeek) ++fixtures;
     for (int week = career.currentWeek; week <= finalWeek; ++week) {
         for (const auto& match : career.schedule[static_cast<size_t>(week - 1)]) {
             const Team* home = career.getActiveTeamAt(match.first);
             const Team* away = career.getActiveTeamAt(match.second);
-            if (home == career.myTeam || away == career.myTeam) ++fixtures;
+            if (!home || !away || (home != career.myTeam && away != career.myTeam)) continue;
+            if (week == career.currentWeek && (career.leagueMatchesPlayedThisWeek ||
+                footballito_calendar::leagueResult(career,week,*home,*away))) continue;
+            ++fixtures;
         }
     }
     return fixtures;
@@ -47,22 +75,11 @@ CalendarPreview buildCalendarPreview(const Career& career) {
         return preview;
     }
 
-    preview.week = career.currentWeek;
-    for (const auto& match : career.schedule[static_cast<size_t>(career.currentWeek - 1)]) {
-        const Team* home = career.getActiveTeamAt(match.first);
-        const Team* away = career.getActiveTeamAt(match.second);
-        if (!home || !away) continue;
-        if (home == career.myTeam) {
-            preview.opponent = away;
-            preview.venue = "Local";
-            break;
-        }
-        if (away == career.myTeam) {
-            preview.opponent = home;
-            preview.venue = "Visita";
-            break;
-        }
-    }
+    const auto fixture = footballito_calendar::nextManagedFixture(career);
+    preview.date = footballito_calendar::fixtureDateLabel(career, fixture);
+    preview.friendly = fixture.friendlyDay != 0;
+    preview.opponent = fixture.opponent;
+    if (preview.opponent) preview.venue = fixture.neutral ? "Neutral" : fixture.home ? "Local" : "Visita";
 
     preview.fixtureDensity = countUpcomingManagedFixtures(career, 4);
     preview.heavyLegs = static_cast<int>(std::count_if(career.myTeam->players.begin(), career.myTeam->players.end(), [](const Player& player) {
@@ -130,12 +147,55 @@ std::string calendarRiskLabel(int risk) {
     return "Bajo";
 }
 
-std::string calendarPreviewSummary(const Career& career, const CalendarPreview& preview) {
+std::string calendarRoundSummary(const Career& career) {
+    if (career.currentWeek < 1 || career.currentWeek > static_cast<int>(career.schedule.size())) {
+        return "Sin jornada activa.";
+    }
+    const auto& round = career.schedule[static_cast<size_t>(career.currentWeek - 1)];
+    const int today = footballito_calendar::dayOfWeek(career.currentDate);
+    size_t played = 0, pendingToday = 0;
+    const WorldMatchRecord* clubResult = nullptr;
+    for (size_t i = 0; i < round.size(); ++i) {
+        const auto* home = career.getActiveTeamAt(round[i].first);
+        const auto* away = career.getActiveTeamAt(round[i].second);
+        if (!home || !away) continue;
+        const auto* result = footballito_calendar::leagueResult(career, career.currentWeek, *home, *away);
+        if (result || career.leagueMatchesPlayedThisWeek) {
+            ++played;
+            if (home == career.myTeam || away == career.myTeam) clubResult = result;
+        } else if (footballito_calendar::pendingWeekday(career, career.currentWeek, i) == today) {
+            ++pendingToday;
+        }
+    }
+    std::ostringstream out;
+    out << "Jornada " << career.currentWeek << "  |  " << footballito_calendar::leagueDateLabel(career.currentDate)
+        << "\r\n" << played << " de " << round.size() << " partidos disputados"
+        << "  |  Pendientes hoy: " << pendingToday;
+    if (clubResult) {
+        out << "\r\n" << clubResult->homeTeam << " " << clubResult->homeGoals
+            << " - " << clubResult->awayGoals << " " << clubResult->awayTeam;
+    }
+    out << "\r\n\r\nPróximo partido de tu club\r\n" << gui_win32::findNextMatchLine(career);
+    return out.str();
+}
+
+std::string calendarPreviewSummary(const Career& career, const CalendarPreview& preview, int fixtureLimit) {
     std::ostringstream out;
     out << gui_win32::findNextMatchLine(career) << "\r\n";
+    const auto next=footballito_calendar::nextManagedFixture(career);
+    if (next.cup && !next.superDay) {
+        const auto league=footballito_calendar::nextLeagueOrFriendly(career);
+        if (league.opponent && league.week==next.week) {
+            const int kickoff=footballito_calendar::kickoff(career.currentSeason,league.week,
+                league.home ? career.myTeam->name : league.opponent->name);
+            const int gap=(league.weekday-next.weekday)*1440+kickoff-footballito_calendar::cupKickoff;
+            out << "Liga · " << footballito_calendar::fixtureDateLabel(career,league)
+                << " (" << gap/60 << " h" << (gap%60 ? " 30 min" : "") << " de descanso)\r\n";
+        }
+    }
     out << "Partidos visibles: ";
     if (career.currentWeek >= 1) {
-        out << countUpcomingManagedFixtures(career, 10);
+        out << std::min(fixtureLimit, countUpcomingManagedFixtures(career, static_cast<int>(career.schedule.size())));
     } else {
         out << 0;
     }
@@ -157,6 +217,57 @@ std::string calendarPreviewSummary(const Career& career, const CalendarPreview& 
 
 namespace gui_win32 {
 
+OpponentPreview buildOpponentPreview(const Career& career) {
+    OpponentPreview result;
+    if (!career.myTeam) return result;
+    const auto match = buildCalendarPreview(career);
+    result.plan = matchPreparationFor(match.opponent);
+    result.currentInstruction = career.myTeam->matchInstruction;
+    result.currentTraining = career.myTeam->trainingFocus;
+    result.energy = career.managerStress.energy;
+    result.heavyLegs = match.heavyLegs;
+    if (!match.opponent) return result;
+
+    Team rival = *match.opponent;
+    if (!career.isHumanControlledTeam(rival))
+        rival.formation = team_ai::chooseFormation(rival,career.myTeam);
+    result.name = rival.name;
+    result.venue = match.venue;
+    result.date = match.date;
+    result.formation = rival.formation;
+    result.mentality = tacticMentalityLabel(rival);
+    result.pressing = rival.pressingIntensity;
+    result.defensiveLine = rival.defensiveLine;
+    result.width = rival.width;
+    result.risk = match.risk;
+    result.riskLabel = calendarRiskLabel(match.risk);
+    result.lineups = compareLineups(career);
+
+    // El once probable puede estar incompleto. No atribuir medias a líneas vacías.
+    std::array<int, 3> totals{}, counts{};
+    int best = -1;
+    for (int index : rival.getStartingXIIndices()) {
+        const auto& player = rival.players[index];
+        if (player.injured || player.matchesSuspended > 0) continue;
+        const auto pos = normalizePosition(player.position);
+        const int line = pos == "DEF" ? 0 : pos == "MED" ? 1 : pos == "DEL" ? 2 : -1;
+        if (line < 0) continue;
+        totals[line] += player.skill;
+        ++counts[line];
+        const int score = player.skill * 3 + player.currentForm;
+        if (score > best) {
+            best = score;
+            result.keyPlayer = player.name;
+            result.keyPosition = pos;
+            result.keySkill = player.skill;
+        }
+    }
+    for (size_t i = 0; i < counts.size(); ++i) {
+        if (counts[i]) result.strengths[i] = (totals[i] + counts[i] / 2) / counts[i];
+    }
+    return result;
+}
+
 GuiPageModel buildCalendarModel(AppState& state) {
     GuiPageModel model;
     std::vector<std::string> alerts = buildAlertLines(state.career);
@@ -165,11 +276,15 @@ GuiPageModel buildCalendarModel(AppState& state) {
     model.metrics = buildMetrics(state, alerts);
     model.infoLine = "Calendario competitivo con proximos partidos, copa y contexto de temporada.";
     model.summary.title = "CalendarSummary";
+    const bool currentRound = state.currentFilter == "Esta jornada";
+    const bool preseason = footballito_calendar::isPreseason(state.career);
+    if (currentRound) model.infoLine = "Resultados y partidos pendientes de tu división, ordenados por día.";
+    if (preseason) model.infoLine = "Pretemporada de enero. La liga comienza el viernes 30.";
     const int fixtureLimit =
-        state.currentFilter == "Toda la fase"
+        currentRound || state.currentFilter == "Toda la fase"
             ? std::numeric_limits<int>::max()
             : (state.currentFilter == "Proximos 10" ? 10 : 5);
-    model.primary = buildFixtureModel(state.career, fixtureLimit);
+    model.primary = buildFixtureModel(state.career, fixtureLimit, currentRound);
     model.secondary.title = "CupAndSeasonNotes";
     model.secondary.columns = {{L"Item", 180}, {L"Estado", 280}, {L"Contexto", 180}};
     model.footer.title = "SeasonHistory";
@@ -261,13 +376,28 @@ GuiPageModel buildCalendarModel(AppState& state) {
     }
 
     const CalendarPreview preview = buildCalendarPreview(state.career);
-    model.summary.content = calendarPreviewSummary(state.career, preview) +
-                            "\r\nFiltro calendario: " + state.currentFilter;
+    if (preseason) {
+        std::ostringstream summary;
+        summary << "Pretemporada  |  " << footballito_calendar::leagueDateLabel(state.career.currentDate)
+                << (state.career.currentDate.day == 29 ? "  |  Falta " : "  |  Faltan ") << footballito_calendar::leagueStart.day - state.career.currentDate.day
+                << (state.career.currentDate.day == 29 ? " día" : " días") << " para la liga"
+                << "\r\n" << findNextMatchLine(state.career)
+                << "\r\n\r\nPlan semanal: " << state.career.myTeam->trainingFocus
+                << "\r\nPrepara el once en Tácticas y prueba juveniles de Cantera."
+                << "\r\n" << (currentRound ? "Los amistosos no suman puntos ni tarjetas de liga."
+                                           : "Elige Esta jornada para ver los resultados de los amistosos.");
+        model.summary.content = summary.str();
+    } else {
+        model.summary.content = currentRound
+            ? calendarRoundSummary(state.career)
+            : calendarPreviewSummary(state.career, preview, fixtureLimit) + "\r\nFiltro calendario: " + state.currentFilter;
+    }
     // FOOTBALLITO_CALENDAR_TITLE_287
     // Titulo legible para la preparacion del proximo partido.
     model.secondary.title = "Preparación del partido";
     model.secondary.columns = {{L"Area", 150}, {L"Lectura", 240}, {L"Accion", 260}};
-    model.secondary.rows.push_back({"Division activa", divisionDisplay(state.career.activeDivision), "Sem " + std::to_string(state.career.currentWeek)});
+    model.secondary.rows.push_back({"Division activa", divisionDisplay(state.career.activeDivision),
+                                    preseason ? "Pretemporada" : "Sem " + std::to_string(state.career.currentWeek)});
     if (preview.opponent) {
         model.secondary.rows.push_back({"Proximo rival",
                                         preview.venue + " vs " + preview.opponent->name,
@@ -283,8 +413,27 @@ GuiPageModel buildCalendarModel(AppState& state) {
     } else {
         model.secondary.rows.push_back({"Proximo rival", "Sin partido inmediato", preview.focusReason});
     }
-    model.secondary.rows.push_back({"Copa", state.career.cupActive ? "Activa" : "Cerrada", state.career.cupChampion.empty() ? "Sin campeon" : state.career.cupChampion});
-    model.secondary.rows.push_back({"Transicion", state.career.currentWeek > static_cast<int>(state.career.schedule.size()) ? "Cierre de temporada" : "Fase regular", "SeasonService"});
+    if (!preseason && preview.opponent) {
+        const auto next=footballito_calendar::nextManagedFixture(state.career);
+        const int time=next.cup ? footballito_calendar::cupKickoff :
+            footballito_calendar::kickoff(state.career.currentSeason,next.week,
+                next.home ? state.career.myTeam->name : next.opponent->name);
+        const int days=7*(next.week-state.career.currentWeek)+next.weekday-
+            footballito_calendar::dayOfWeek(state.career.currentDate);
+        const int minutes=days*1440+footballito_calendar::elapsedMinutes(state.career,*state.career.myTeam,time);
+        if (minutes>=0 && minutes<30*1440) {
+            const std::string rest=std::to_string(minutes/60)+" h"+(minutes%60?" 30 min":"");
+            model.secondary.rows.push_back({"Descanso",rest+" entre partidos",minutes<=4*1440 ?
+                "Revisar rotaciones" : "Horario protegido"});
+        }
+    }
+    const auto cupStatus=season_cup::status(state.career);
+    model.summary.content+="\r\n"+season_cup::label(state.career)+" · "+cupStatus;
+    model.secondary.rows.push_back({season_cup::label(state.career),cupStatus,"Ver Copas"});
+    if (state.career.cups.national)
+        model.secondary.rows.push_back({"Supercopa de Chile",season_cup::superStatus(state.career),"Ver Copas"});
+    if (preseason) model.secondary.rows.push_back({"Inicio de liga", footballito_calendar::leagueDateLabel(footballito_calendar::leagueDateAnchor(state.career)), "Jornada 1"});
+    else model.secondary.rows.push_back({"Transicion", state.career.currentWeek > static_cast<int>(state.career.schedule.size()) ? "Cierre de temporada" : "Fase regular", "SeasonService"});
 
     for (auto it = state.career.history.rbegin(); it != state.career.history.rend() && model.footer.rows.size() < 6; ++it) {
         model.footer.rows.push_back({
@@ -296,7 +445,7 @@ GuiPageModel buildCalendarModel(AppState& state) {
     detail << "Previa del partido\r\n";
     if (preview.opponent) {
         detail << "- Rival: " << preview.opponent->name << " | " << preview.venue
-               << " | semana " << preview.week << "\r\n";
+               << " | " << (preview.friendly ? "Amistoso" : preview.venue=="Neutral" ? season_cup::label(state.career) : "Liga") << " | " << preview.date << "\r\n";
         detail << "- Riesgo: " << calendarRiskLabel(preview.risk) << " "
                << preview.risk << "/100 | " << preview.riskReason << "\r\n";
         detail << "- Foco sugerido: " << preview.focus << " | " << preview.focusReason << "\r\n";
@@ -325,7 +474,7 @@ GuiPageModel buildLeagueModel(AppState& state) {
     model.title = pageTitleFor(state.currentPage);
     model.breadcrumb = breadcrumbFor(state.currentPage);
     model.metrics = buildMetrics(state, alerts);
-    model.infoLine = "Tabla de liga, zonas de objetivo y contexto competitivo del club.";
+    model.infoLine = "Pulsa Copas para sortear cruces, revisar resultados y ver la premiación.";
     model.summary.title = "CompetitionSummary";
     model.primary = buildLeagueTableModel(state.career, state.currentFilter);
     model.secondary.title = "RaceContext";
@@ -337,7 +486,8 @@ GuiPageModel buildLeagueModel(AppState& state) {
     model.feed.lines = buildFeedLines(state.career, state.currentFilter == "Grupo actual" ? "" : "Resultados");
 
     model.summary.content = buildCompetitionSummaryService(state.career);
-    model.detail.content = buildCompetitionSummaryService(state.career);
+    model.detail.content = season_cup::label(state.career)+" · "+season_cup::status(state.career)+
+        "\r\nSupercopa de Chile · "+season_cup::superStatus(state.career)+"\r\n\r\n"+model.summary.content;
 
     if (state.career.myTeam && !model.primary.rows.empty()) {
         model.secondary.rows.push_back({"Tu club", state.career.myTeam->name, std::to_string(state.career.myTeam->points),
@@ -348,6 +498,19 @@ GuiPageModel buildLeagueModel(AppState& state) {
         if (leader) {
             model.secondary.rows.push_back({"Lider", leader->name, std::to_string(leader->points),
                                             "Media " + std::to_string(leader->getAverageSkill())});
+        }
+        if (state.career.cups.national) {
+            const auto& winner = state.career.cupChampion;
+            if (!winner.empty())
+                model.secondary.rows.push_back({"Supercopa", winner, "-", "Campeón de Copa Chile"});
+            const auto& leagueCup=state.career.cups.league.champion;
+            if (!leagueCup.empty()) model.secondary.rows.push_back({"Supercopa",leagueCup,"-","Campeón de Copa de la Liga"});
+            if (state.career.activeDivision == "primera division" && leader && table.teams.size() >= 2 &&
+                leader->wins + leader->losses + leader->draws > 0) {
+                for (int i=0;i<2;++i)
+                    model.secondary.rows.push_back({"Supercopa",table.teams[i]->name,std::to_string(table.teams[i]->points),
+                        std::to_string(i+1)+"º provisional de liga"});
+            }
         }
         const int visibleRelegationSlots =
             std::min(relegationSlots, static_cast<int>(table.teams.size()));

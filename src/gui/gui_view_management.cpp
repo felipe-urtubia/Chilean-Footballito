@@ -1,4 +1,5 @@
 #include "career/board_objective.h"
+#include "career/club_management.h"
 #include "gui/gui_view_builders.h"
 
 #ifdef _WIN32
@@ -182,7 +183,9 @@ NegotiationPromise suggestedTransferPromise(const std::string& expectedRole, con
     if (lower.find("proyecto") != std::string::npos || (player.age <= 21 && player.potential >= player.skill + 10)) {
         return NegotiationPromise::Prospect;
     }
-    if (lower.find("rotacion") != std::string::npos) return NegotiationPromise::Rotation;
+    if (lower.find(u8"rotaci\u00f3n") != std::string::npos || lower.find("rotacion") != std::string::npos) {
+        return NegotiationPromise::Rotation;
+    }
     return NegotiationPromise::None;
 }
 
@@ -249,7 +252,7 @@ GuiPageModel buildTransfersModel(AppState& state) {
     model.breadcrumb = breadcrumbFor(state.currentPage);
     model.metrics = buildMetrics(state, alerts);
     model.infoLine = "Mercado de fichajes con filtros, lectura del plantel y objetivos prioritarios.";
-    model.summary.title = "TransferSearchPanel";
+    model.summary.title = "TransferOverview";
     model.primary.title = "TransferMarketView";
     model.primary.columns = {
         {L"Jugador", 190}, {L"Pos", 54}, {L"Edad", 54}, {L"Media", 58}, {L"Pot", 58},
@@ -270,8 +273,25 @@ GuiPageModel buildTransfersModel(AppState& state) {
 
     Team& team = *state.career.myTeam;
     const ClubTransferStrategy strategy = ai_transfer_manager::buildClubTransferStrategy(state.career, team);
+    const TransferFilters filters = activeTransferFilters(state);
+    std::string filterDescription = state.currentFilter;
+    if (state.globalSearchActive) {
+        filterDescription = u8"B\u00fasqueda global";
+        if (state.globalSearchQuery.empty()) filterDescription += "\r\nEscribe un jugador, un club o ambos.";
+    } else if (state.currentFilter == kCombinedTransferFilter) {
+        auto labels = filters.criteria;
+        if (!filters.query.empty()) labels.push_back(u8"\u00ab" + filters.query + u8"\u00bb");
+        filterDescription = joinStringValues(labels, " + ");
+    } else if (state.currentFilter == "Contrato corto") {
+        filterDescription += "\r\nHasta " + std::to_string(ai_transfer_manager::kShortContractWeeks) +
+                             " semanas de contrato.";
+    } else if (state.currentFilter == u8"Posible cesi\u00f3n") {
+        filterDescription += "\r\nHasta " + std::to_string(ai_transfer_manager::kLoanCandidateMaxAge) +
+                             u8" a\u00f1os y al menos " + std::to_string(ai_transfer_manager::kLoanCandidateMinWeeks) +
+                             " semanas de contrato.";
+    }
     model.summary.content = "Presupuesto: " + formatMoneyValue(team.budget) + "\r\n"
-                            "Filtro: " + (state.globalSearchActive ? "Busqueda global" : state.currentFilter) + "\r\n"
+                            "Filtro: " + filterDescription + "\r\n"
                             "Pendientes: " + std::to_string(state.career.pendingTransfers.size()) + "\r\n"
                             "Shortlist: " + std::to_string(state.career.scoutingShortlist.size()) + "\r\n"
                             "Scouting: " + (team.scoutingRegions.empty() ? std::string("-") : joinStringValues(team.scoutingRegions, ", ")) +
@@ -284,22 +304,59 @@ GuiPageModel buildTransfersModel(AppState& state) {
     model.secondary.rows.push_back({"Politica", team.transferPolicy, "Define si el club compra valor, cantera o urgencia"});
     model.secondary.rows.push_back({"Venta IA", std::to_string(strategy.salePressure), "Presion para liberar suplentes marginales"});
 
-    model.transferResults = std::make_shared<const std::vector<TransferPreviewItem>>(
-        buildTransferTargets(state.career, strategy, state.globalSearchActive ? "Todos" : state.currentFilter,
-                             state.globalSearchActive ? state.globalSearchQuery : std::string()));
+    model.transferRanking = std::make_shared<const std::vector<TransferPreviewItem>>(
+        buildTransferTargets(state.career, strategy, filters));
+    model.transferResults = model.transferRanking;
     updateTransferPage(state, model);
     return model;
 }
 
+// Ordenar el mercado completo antes de extraer las 20 filas. Los empates
+// mantienen la prioridad del radar y volver al orden inicial no requiere recalcularlo.
+static void sortTransferResults(GuiPageModel& model, SortState order) {
+    if (!model.transferRanking ||
+        (model.appliedTransferSort.column == order.column && model.appliedTransferSort.ascending == order.ascending)) return;
+    model.appliedTransferSort = order;
+    if (order.column < 0) {
+        model.transferResults = model.transferRanking;
+        return;
+    }
+    using Item = TransferPreviewItem;
+    auto sorted = std::make_shared<std::vector<Item>>(*model.transferRanking);
+    auto by = [&](auto member) {
+        std::stable_sort(sorted->begin(), sorted->end(), [=](const Item& a, const Item& b) {
+            return order.ascending ? a.*member < b.*member : b.*member < a.*member;
+        });
+    };
+    switch (order.column) {
+        case 0: by(&Item::player); break;
+        case 1: by(&Item::position); break;
+        case 2: by(&Item::age); break;
+        case 3: by(&Item::skill); break;
+        case 4: by(&Item::potential); break;
+        case 5: by(&Item::expectedFee); break;
+        case 6: by(&Item::expectedWage); break;
+        case 7: by(&Item::scoutingConfidence); break;
+        case 8: by(&Item::marketLabel); break;
+        case 9: by(&Item::expectedRole); break;
+        case 10: by(&Item::club); break;
+    }
+    model.transferResults = std::move(sorted);
+}
+
 void updateTransferPage(AppState& state, GuiPageModel& model) {
     if (!model.transferResults) return;
+    sortTransferResults(model, state.activeTransferSort());
     const auto& results = *model.transferResults;
     int& page = state.activeTransferPage();
     page = std::clamp(page, 0, std::max(0, model.transferPageCount() - 1));
     const size_t first = static_cast<size_t>(page) * GuiPageModel::transferPageSize;
     const size_t end = std::min(first + GuiPageModel::transferPageSize, results.size());
-    model.infoLine = results.empty() ? "Sin resultados"
-        : "Jugadores " + std::to_string(first + 1) + "-" + std::to_string(end) + " de " + std::to_string(results.size());
+    if (results.empty()) model.infoLine = "Sin resultados";
+    else if (results.size() == 1) model.infoLine = "1 jugador";
+    else if (model.transferPageCount() == 1) model.infoLine = std::to_string(results.size()) + " jugadores";
+    else model.infoLine = "Jugadores " + std::to_string(first + 1) + "-" + std::to_string(end) +
+                          " de " + std::to_string(results.size());
     model.transferTargets.assign(results.begin() + first, results.begin() + end);
     model.primary.rows.clear();
     for (const auto& target : model.transferTargets) {
@@ -340,8 +397,19 @@ void updateTransferDetail(AppState& state, GuiPageModel& model) {
     const Team* seller = state.career.findTeamByName(state.selectedTransferClub);
     const Player* player = seller ? findPlayerByName(*seller, state.selectedTransferPlayer) : nullptr;
     if (!myTeam || !seller || !player) {
-        model.detail.content = targets.empty() ? "Sin objetivos. Prueba otro filtro o busca otro jugador."
-                                               : "Selecciona un objetivo para ver detalle.";
+        if (!targets.empty()) {
+            model.detail.content = "Selecciona un objetivo para ver detalle.";
+        } else if (state.globalSearchActive) {
+            model.detail.content = "Sin coincidencias. Prueba con el apellido, el club o ambos.";
+        } else if (state.currentFilter == kCombinedTransferFilter) {
+            model.detail.content = u8"Ning\u00fan jugador cumple todos los criterios. Abre Filtros + para ajustarlos o elige Todos.";
+        } else if (state.currentFilter == "Shortlist") {
+            model.detail.content = state.career.scoutingShortlist.empty()
+                ? u8"Tu shortlist est\u00e1 vac\u00eda. Elige Todos, selecciona un jugador y pulsa Shortlist."
+                : u8"Ning\u00fan jugador de tu shortlist est\u00e1 disponible en el mercado.";
+        } else {
+            model.detail.content = "Sin objetivos. Prueba otro filtro o busca otro jugador.";
+        }
     } else {
         // Q14H.306FL: formato legible solo para Objetivo observado.
         std::ostringstream detail;
@@ -350,7 +418,10 @@ void updateTransferDetail(AppState& state, GuiPageModel& model) {
             detail << "Media: " << selectedPreview->skillLabel
                    << "\r\nPotencial: " << selectedPreview->potentialLabel
                    << "\r\nConfianza informe: " << selectedPreview->scoutingConfidence << "%"
-                   << "\r\nEdad: " << player->age << "\r\n";
+                   << "\r\nEdad: " << player->age
+                   << "\r\nContrato: " << player->contractWeeks << (player->contractWeeks == 1 ? " semana" : " semanas");
+            if (selectedPreview->availableForLoan) detail << u8"\r\nPosible cesi\u00f3n";
+            detail << "\r\n\r\n";
             detail << "CONDICIONES\r\nCosto estimado "
                    << (selectedPreview->expectedFeeLabel.empty() ? formatMoneyValue(selectedPreview->expectedFee) : selectedPreview->expectedFeeLabel)
                    << "\r\nAgente "
@@ -375,7 +446,8 @@ void updateTransferDetail(AppState& state, GuiPageModel& model) {
         detail << "\r\nNEGOCIACION\r\nInteres jugador " << playerInterestLabel(state.career, *seller, *player)
                << "\r\nInteres vendedor " << sellerInterestLabel(*seller, *player) << "\r\n";
         detail << "Rol esperado " << expectedRoleLabel(*myTeam, *player) << "\r\n";
-        detail << "Disponibilidad " << (player->contractWeeks <= 12 ? "Contrato corto" : (player->wantsToLeave ? "Abierto a salir" : "Negociacion dura"))
+        const bool shortContract = selectedPreview != targets.end() && selectedPreview->contractRunningOut;
+        detail << "Disponibilidad " << (shortContract ? "Contrato corto" : (player->wantsToLeave ? "Abierto a salir" : "Negociacion dura"))
                << "\r\nAgente " << (agentDifficulty(*player) >= 72 ? "duro" : (agentDifficulty(*player) >= 58 ? "exigente" : "manejable")) << "\r\n";
         detail << "Rasgos: " << (player->traits.empty() ? "-" : joinStringValues(player->traits, ", ")) << "\r\n\r\n";
         detail << buildNegotiationRoomText(state.career,
@@ -414,6 +486,9 @@ GuiPageModel buildFinancesModel(AppState& state) {
 
     Team& team = *state.career.myTeam;
     WeeklyFinanceReport finance = finance_system::projectWeeklyReport(team);
+    const auto gate=club_management::estimate(state.career,team);
+    finance.netCashFlow+=gate.income-finance.matchdayIncome;
+    finance.matchdayIncome=gate.income;
     economy_fairplay::EconomyFairPlaySystem::initialize(state.career);
     const long long allowedSalary = economy_fairplay::EconomyFairPlaySystem::getMaxAllowedSalary(team, state.career);
     const int salaryPressure = static_cast<int>(finance.wageBill * 100 / std::max(1LL, allowedSalary));
@@ -454,7 +529,7 @@ GuiPageModel buildFinancesModel(AppState& state) {
         {"Arqueros", std::to_string(team.goalkeepingCoach), team.goalkeepingCoachName, "Sostiene rendimiento del portero"},
         {"Scouting", std::to_string(team.scoutingChief), team.scoutingChiefName, "Mercado, cobertura e informes"},
         {"Analisis", std::to_string(team.performanceAnalyst), team.performanceAnalystName, "Microciclo y preparacion rival"},
-        {"Estadio", std::to_string(team.stadiumLevel), std::to_string(team.fanBase), "Impacta recaudacion"}
+        {"Estadio", std::to_string(team.stadiumLevel), std::to_string(gate.capacity)+" plazas", club_management::stadiumName(state.career,team)}
     };
 
     std::vector<std::string> infrastructureFeed = {
@@ -524,6 +599,8 @@ GuiPageModel buildFinancesModel(AppState& state) {
             "\r\nEntrenamiento nivel " + std::to_string(team.trainingFacilityLevel) +
             "\r\nScouting " + std::to_string(team.scoutingChief) +
             "\r\nAnalisis " + std::to_string(team.performanceAnalyst) +
+            "\r\nEstadio · "+club_management::stadiumName(state.career,team)+
+            "\r\nCapacidad "+std::to_string(gate.capacity)+" · Estimación "+std::to_string(gate.attendance)+" asistentes"+
             "\r\nFiltro de infraestructura activo";
     } else {
         model.primary.rows = financeRows;

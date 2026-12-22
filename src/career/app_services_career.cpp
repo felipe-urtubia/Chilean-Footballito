@@ -1,4 +1,5 @@
 #include <unordered_map>
+#include "career/club_management.h"
 #include "career/career_service.h"
 #include "app_services.h"
 
@@ -11,6 +12,7 @@
 #include "career/weekly_focus_service.h"
 #include "career/world_state_service.h"
 #include "career/week_simulation.h"
+#include "career/league_fixture_dates.h"
 #include "career/team_management.h"
 #include "career/dressing_room_service.h"
 #include "career/inbox_service.h"
@@ -246,15 +248,19 @@ ServiceResult startCareerService(Career& career,
     candidate.history.clear();
     candidate.activePromises.clear();
     candidate.historicalRecords.clear();
+    candidate.management = {};
+    candidate.cups = {};
     candidate.pendingTransfers.clear();
     candidate.achievements.clear();
     candidate.currentSeason = 1;
     candidate.currentWeek = 1;
-    candidate.currentDate = footballito_calendar::Date{2026, 1, 30};
+    candidate.currentDate = footballito_calendar::careerStart;
     candidate.currentDay = footballito_calendar::dayOfWeek(candidate.currentDate);
     candidate.leagueMatchesPlayedThisWeek = false;
     candidate.leaguePointsDeltaThisWeek = 0;
     candidate.resetSeason();
+    candidate.addNews("Pretemporada | Mercado abierto. Prepara el equipo en Tácticas y revisa "
+                      "la Cantera antes del inicio de la liga el 30 de enero.");
 
     // === Inicializar Nuevos Sistemas de Gameplay ===
     vector<string> playerNames;
@@ -351,112 +357,26 @@ SeasonStepResult simulateSeasonStepService(Career& career, IdleCallback idleCall
 }
 
 ServiceResult simulateCareerWeekService(Career& career, IdleCallback idleCallback) {
+    const bool preseason = footballito_calendar::isPreseason(career);
     ServiceResult result = toServiceResult(simulateSeasonStepService(career, idleCallback));
-    appendPostWeekActionDigest(career, result);
+    if (!preseason) appendPostWeekActionDigest(career, result);
     return result;
 }
 
 ServiceResult playScheduledCareerMatchService(Career& career) {
     ServiceResult result;
-
-    if (!career.myTeam) {
-        result.messages.push_back(
-            "No hay un club controlado."
-        );
+    if (!footballito_calendar::canPlayManagedMatchToday(career)) {
+        result.messages.push_back(career.myTeam ? "Tu club no tiene un partido pendiente hoy." :
+                                                "No hay un club controlado.");
         return result;
     }
-
-    if (!footballito_calendar::isValidDate(
-            career.currentDate) ||
-        footballito_calendar::dayOfWeek(
-            career.currentDate) != 7) {
-        result.messages.push_back(
-            "Hoy no corresponde disputar la jornada de liga."
-        );
-        return result;
-    }
-
-    if (career.currentWeek < 1 ||
-        career.currentWeek >
-            static_cast<int>(career.schedule.size()) ||
-        career.getActiveTeamCount() == 0) {
-        result.messages.push_back(
-            "No hay una jornada de liga disponible."
-        );
-        return result;
-    }
-
-    if (career.leagueMatchesPlayedThisWeek) {
-        result.messages.push_back(
-            "Los partidos de esta jornada ya se disputaron."
-        );
-        return result;
-    }
-
-    const auto& matches = career.schedule[
-        static_cast<size_t>(career.currentWeek - 1)
-    ];
-
-    bool hasManagedMatch = false;
-
-    for (const auto& match : matches) {
-        const Team* home =
-            career.getActiveTeamAt(match.first);
-
-        const Team* away =
-            career.getActiveTeamAt(match.second);
-
-        if (home && away &&
-            (home == career.myTeam ||
-             away == career.myTeam)) {
-            hasManagedMatch = true;
-            break;
-        }
-    }
-
-    if (!hasManagedMatch) {
-        result.messages.push_back(
-            "Tu club no tiene partido en esta jornada."
-        );
-        return result;
-    }
-
-    std::unordered_map<TeamId, int> pointsBefore;
-
-    for (int i = 0;
-         i < career.getActiveTeamCount();
-         ++i) {
-
-        const Team* team =
-            career.getActiveTeamAt(i);
-
-        if (!team) continue;
-
-        pointsBefore.emplace(
-            career.getTeamIdFor(team),
-            team->points
-        );
-    }
-
-    int pointsDelta = 0;
-
-    // Usa el motor existente. La presentacion
-    // interactiva la determina el contexto GUI.
-    CareerService(career).simulateWeekMatches(
-        matches,
-        pointsBefore,
-        pointsDelta
-    );
-
-    career.leagueMatchesPlayedThisWeek = true;
-    career.leaguePointsDeltaThisWeek = pointsDelta;
-
+    const bool cup=season_cup::opponentToday(career) || domestic::opponentToday(career);
+    simulateScheduledMatches(career);
     result.ok = true;
-    result.messages.push_back(
-        "Partidos de la jornada disputados. "
-        "La fecha no ha avanzado."
-    );
-
+    result.messages.push_back(cup ? "Copa disputada. La liga mantiene su clasificación." :
+        footballito_calendar::isPreseason(career)
+        ? "Amistoso disputado. La clasificación de liga se mantiene intacta."
+        : "Partidos del día disputados. La fecha no ha avanzado.");
     return result;
 }
 
@@ -492,17 +412,23 @@ ServiceResult simulateCareerDayService(
         return result;
     }
 
-    // Antes de terminar el domingo solamente
-    // avanza la fecha. No se cobran salarios ni
-    // se descuentan semanas de contrato.
+    // Resolver los partidos del día que termina antes de cambiar su fecha.
+    // El domingo se completan los pendientes dentro del cierre semanal.
     if (weekday != 7) {
-        career.currentDate = nextDate;
-        career.currentDay =
-            footballito_calendar::dayOfWeek(
-                career.currentDate
-            );
+        const size_t before = career.worldMatchHistory.size();
+        const bool preseason = footballito_calendar::isPreseason(career);
+        simulateScheduledMatches(career);
+        if (career.worldMatchHistory.size() > before) {
+            result.messages.push_back(string(preseason && footballito_calendar::friendlyNumber(career) ? "Amistosos de hoy: " : "Partidos oficiales de hoy: ") +
+                                      to_string(career.worldMatchHistory.size() - before) + ".");
+        }
+        footballito_calendar::advanceDay(career);
 
         result.ok = true;
+        if (preseason && !footballito_calendar::isPreseason(career)) {
+            career.addNews("Comienza la liga. Consulta la jornada 1 en Calendario.");
+            result.messages.push_back("Fin de la pretemporada. Hoy comienza la liga.");
+        }
         result.messages.push_back(
             "Calendario: " +
             std::to_string(career.currentDate.day) + "/" +
@@ -535,12 +461,6 @@ ServiceResult simulateCareerDayService(
     );
 
     if (result.ok) {
-        career.currentDate = nextDate;
-        career.currentDay =
-            footballito_calendar::dayOfWeek(
-                career.currentDate
-            );
-
         result.messages.push_back(
             "Calendario: lunes " +
             std::to_string(career.currentDate.day) + "/" +

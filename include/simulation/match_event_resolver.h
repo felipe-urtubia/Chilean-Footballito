@@ -8,6 +8,7 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
                                      const Team& defending,
                                      const std::vector<int>& attackingXI,
                                      const std::vector<int>& defendingXI,
-                                     const ChanceResolutionInput& input);
+                                     const ChanceResolutionInput& input,
+                                     const std::vector<int>& involvement = {});
 
 }  // namespace match_event_resolver

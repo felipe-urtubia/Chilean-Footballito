@@ -6,6 +6,10 @@
 
 namespace team_ai {
 
+std::string chooseFormation(const Team& team, const Team* opponent = nullptr);
+void initializeFormations(Career& career);
+void prepareFormations(const Career& career, Team& home, Team& away);
+
 void adjustCpuTactics(Team& team, const Team& opponent, const Team* myTeam = nullptr);
 bool applyInMatchCpuAdjustment(Team& team,
                                const Team& opponent,

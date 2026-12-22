@@ -1,4 +1,6 @@
 #include "career/match_center_service.h"
+#include "career/season_cup.h"
+#include "career/preseason.h"
 
 #include "simulation/match_center_state.h"
 #include "simulation/player_rating_system.h"
@@ -108,8 +110,11 @@ vector<string> buildTimelineLines(const MatchTimeline& timeline) {
     lines.reserve(events.size());
 
     for (const MatchEvent* event : events) {
+        const bool highlight = event->type == MatchEventType::Goal || event->type == MatchEventType::Save ||
+            event->type == MatchEventType::BigChance || event->type == MatchEventType::RedCard ||
+            event->type == MatchEventType::Injury || !event->newFormation.empty();
         lines.push_back(
-            to_string(event->minute) + "' " +
+            (highlight ? "★ " : "") + matchClock(event->minute,event->addedMinute) + " " +
             event->teamName + ": " +
             event->description);
     }
@@ -171,9 +176,11 @@ void captureLastMatchCenter(Career& career,
     if (!myHome && !myAway) return;
 
     MatchCenterSnapshot snapshot;
-    snapshot.competitionLabel = cupMatch ? "Copa" : "Liga";
+    snapshot.competitionLabel = cupMatch ? season_cup::label(career) :
+        footballito_calendar::friendlyNumber(career) ? "Amistoso" : "Liga";
     snapshot.opponentName = myHome ? away.name : home.name;
-    snapshot.venueLabel = myHome ? "Local" : "Visita";
+    snapshot.venueLabel = (career.cups.playingSuper || career.cups.playingLeague == 9)
+        ? "Sede neutral" : myHome ? "Local" : "Visita";
     snapshot.myGoals = myHome ? result.homeGoals : result.awayGoals;
     snapshot.oppGoals = myHome ? result.awayGoals : result.homeGoals;
     snapshot.myShots = myHome ? result.homeShots : result.awayShots;

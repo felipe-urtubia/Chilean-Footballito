@@ -1,5 +1,9 @@
 #include "career/board_objective.h"
+#include "career/club_management.h"
+#include "career/season_cup.h"
+#include "career/player_development.h"
 #include "io/save_serialization.h"
+#include "engine/player_identity.h"
 
 #include "competition/league_registry.h"
 #include "utils/utils.h"
@@ -9,6 +13,7 @@
 #include <limits>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 using namespace std;
@@ -689,10 +694,119 @@ void encodePlayerFields(const Player& player, SaveRecord& row) {
     row.text(player.promisedPosition);
     row.text(player.socialGroup);
     row.number(player.lastRenewedSeason);
-    if (player.onLoan && player.wageBeforeLoan >= 0) row.number(player.wageBeforeLoan);
+    const bool hasHistory = !player.seasonHistory.empty() || !player.weeklyProgress.empty();
+    if (player.onLoan) row.number(player.wageBeforeLoan);
+    // La extensión de identidad va después de STATS1 para lectores de versiones anteriores.
+    if (hasHistory) {
+        row.text("STATS1");
+        row.number(player.seasonHistory.size());
+        for (const auto& stats : player.seasonHistory) {
+            row.number(stats.season);
+            row.number(stats.matches);
+            row.number(stats.starts);
+            row.number(stats.goals);
+            row.number(stats.assists);
+            row.number(stats.yellowCards);
+            row.number(stats.redCards);
+            row.number(stats.skill);
+        }
+        row.number(player.weeklyProgress.size());
+        for (const auto& point : player.weeklyProgress) {
+            row.number(point.week);
+            row.number(point.skill);
+            row.number(point.form);
+        }
+    }
+    row.text("PROFILE1");
+    row.number(player.shirtNumber);
+    row.number(player.automaticShirt ? 1 : 0);
+    row.text(player.nationality);
+    row.text(player.specificPosition);
+    row.number(player.positionsEdited ? 1 : 0);
+    row.number(player.clubHistory.size());
+    for (const auto& spell : player.clubHistory) {
+        row.text(spell.club);
+        row.number(spell.season);
+        row.number(spell.loan ? 1 : 0);
+    }
+    row.text("CONTRACT1");
+    row.number(player.cleanSheets);
+    row.number(player.contractAppearanceBonus);
+    row.number(player.contractGoalBonus);
+    row.number(player.contractCleanSheetBonus);
+    row.number(player.contractPromotionBonus);
+    row.number(player.contractTitleBonus);
+    row.number(player.contractBonusAppearancesPaid);
+    row.number(player.contractBonusGoalsPaid);
+    row.number(player.contractBonusCleanSheetsPaid);
+    row.number(player.contractBonusSeasonPaid);
+    row.number(player.minutesThisSeason);
+    row.number(player.minutesLastMatch);
 }
 
-Player decodePlayerFields(const vector<string>& fields) {
+size_t decodePlayerHistory(Player& player, const vector<string>& fields, size_t idx) {
+    auto number = [&](int maximum = numeric_limits<int>::max()) {
+        const auto& field = fields.at(idx++);
+        int n = 0;
+        const auto end = field.data() + field.size();
+        const auto result = from_chars(field.data(), end, n);
+        if (result.ec != errc{} || result.ptr != end || n < 0 || n > maximum) {
+            throw invalid_argument("Dato de historial de jugador no valido");
+        }
+        return n;
+    };
+    const int seasons = number();
+    int previous = 0;
+    for (int i = 0; i < seasons; ++i) {
+        const int season = number();
+        if (season <= previous) throw invalid_argument("Temporada fuera de orden");
+        player.seasonHistory.push_back({season, number(), number(), number(), number(), number(), number(), number(100)});
+        previous = season;
+    }
+    const int weeks = number(player_dev::progressWeeks);
+    previous = 0;
+    for (int i = 0; i < weeks; ++i) {
+        const int week = number();
+        if (week <= previous) throw invalid_argument("Semana fuera de orden");
+        player.weeklyProgress.push_back({week, number(100), number(100)});
+        previous = week;
+    }
+    return idx;
+}
+
+// Las partidas anteriores conservan su plantel, orden, resultados y atributos.
+// Incorporar solo los campos que entonces no se guardaban, sin generar jugadores.
+void completeLegacyProfiles(deque<Team>& teams) {
+    for (const auto& division:kDivisions) {
+        vector<pair<string,string>> clubs;
+        if (!loadTeamsList(division.folder,clubs)) continue;
+        for (const auto& entry:clubs) {
+            const auto team=find_if(teams.begin(),teams.end(),[&](const Team& t){return t.name==entry.first;});
+            if (team==teams.end()) continue;
+            vector<string> lines;
+            if (!readTextFileLines(joinPath(joinPath(division.folder,entry.second),"players.csv"),lines) ||
+                lines.empty()) continue;
+            const auto header=splitCsvLine(lines.front());
+            const auto country=find(header.begin(),header.end(),"nationality");
+            const size_t column=static_cast<size_t>(country-header.begin());
+            vector<int> numbers(team->players.size(),0);
+            for (size_t i=1;i<lines.size();++i) {
+                const auto row=splitCsvLine(lines[i]);
+                if (row.size()<7) continue;
+                const auto name=trim(row[0]);
+                const auto p=find_if(team->players.begin(),team->players.end(),[&](const Player& saved){
+                    return saved.name==name && saved.position==row[1];
+                });
+                if (p==team->players.end()) continue;
+                player_identity::readProfile(*p,row[2],row[4],country!=header.end() && column<row.size()?row[column]:"");
+                numbers[static_cast<size_t>(p-team->players.begin())]=p->shirtNumber;
+            }
+            player_identity::reserveNumbers(*team,numbers);
+        }
+    }
+}
+
+Player decodePlayerFields(const vector<string>& fields, bool& hasProfiles) {
     Player player;
     size_t idx = 0;
     const bool hasLoanState = fields.size() >= 30;
@@ -781,6 +895,41 @@ Player decodePlayerFields(const vector<string>& fields) {
     if (idx < fields.size()) player.lastRenewedSeason = parseIntField(fields[idx++], -1);
     else player.lastRenewedSeason = -1;
     if (player.onLoan && idx < fields.size()) player.wageBeforeLoan = parseLongField(fields[idx++], -1);
+    if (idx < fields.size() && fields[idx] == "STATS1") idx=decodePlayerHistory(player, fields, idx + 1);
+    if (idx < fields.size() && fields[idx] == "PROFILE1") {
+        hasProfiles=true;
+        ++idx;
+        player.shirtNumber = parseIntField(fields.at(idx++));
+        player.automaticShirt = fields.at(idx++)=="1";
+        player.nationality = fields.at(idx++);
+        player.specificPosition = fields.at(idx++);
+        player.positionsEdited = fields.at(idx++)=="1";
+        const int count = parseIntField(fields.at(idx++),-1);
+        if (count<0 || static_cast<size_t>(count)>(fields.size()-idx)/3)
+            throw invalid_argument("Historial de clubes incompleto");
+        for (int i=0;i<count;++i) {
+            ClubSpell spell;
+            spell.club = fields.at(idx++);
+            spell.season = parseIntField(fields.at(idx++));
+            spell.loan = fields.at(idx++)=="1";
+            player.clubHistory.push_back(std::move(spell));
+        }
+    }
+    if (idx < fields.size() && fields[idx] == "CONTRACT1") {
+        ++idx;
+        if (idx < fields.size()) player.cleanSheets = parseIntField(fields[idx++]);
+        if (idx < fields.size()) player.contractAppearanceBonus = parseLongField(fields[idx++]);
+        if (idx < fields.size()) player.contractGoalBonus = parseLongField(fields[idx++]);
+        if (idx < fields.size()) player.contractCleanSheetBonus = parseLongField(fields[idx++]);
+        if (idx < fields.size()) player.contractPromotionBonus = parseLongField(fields[idx++]);
+        if (idx < fields.size()) player.contractTitleBonus = parseLongField(fields[idx++]);
+        if (idx < fields.size()) player.contractBonusAppearancesPaid = parseIntField(fields[idx++]);
+        if (idx < fields.size()) player.contractBonusGoalsPaid = parseIntField(fields[idx++]);
+        if (idx < fields.size()) player.contractBonusCleanSheetsPaid = parseIntField(fields[idx++]);
+        if (idx < fields.size()) player.contractBonusSeasonPaid = parseIntField(fields[idx++], -1);
+        if (idx < fields.size()) player.minutesThisSeason = parseIntField(fields[idx++]);
+        if (idx < fields.size()) player.minutesLastMatch = parseIntField(fields[idx++]);
+    }
     ensurePlayerProfile(player, player.traits.empty());
     return player;
 }
@@ -889,11 +1038,20 @@ bool serializeCareer(ostream& file, const Career& career) {
     file << "PROMISES " << encodePromises(activePromises) << "\n";
     file << "RECORDS " << encodeHistoricalRecords(historicalRecords) << "\n";
     file << "PENDING " << encodePendingTransfers(pendingTransfers) << "\n";
+    vector<string> honours;
+    for (const auto& item:career.cups.honours) {
+        honours.push_back(to_string(item.season));
+        honours.push_back(item.competition);
+        honours.push_back(item.club);
+        honours.push_back(item.detail);
+    }
     file << "CUP "
          << joinEscapedFields({to_string(cupActive ? 1 : 0),
                                to_string(cupRound),
                                encodeStringList(cupRemainingTeams),
-                               cupChampion}, '|')
+                               cupChampion,"DOMESTIC1",career.cups.national?"1":"0",
+                               to_string(career.cups.drawn),to_string(career.cups.playedWeek),
+                               encodeStringList(honours),"JAN1",encodeStringList(domestic::state(career))}, '|')
          << "\n";
     file << "LASTMATCH " << escapeSaveField(lastMatchAnalysis) << "\n";
     file << "LASTMATCH_REPORT " << encodeStringList(lastMatchReportLines) << "\n";
@@ -950,6 +1108,11 @@ bool serializeCareer(ostream& file, const Career& career) {
     for (const auto& match : career.worldMatchHistory) {
         encodeWorldMatchFields(match, matchRecord);
         file << "WORLD_MATCH_ROW " << matchRecord.str() << "\n";
+    }
+    const auto managementRows = club_management::saveRows(career.management);
+    if (!managementRows.empty()) {
+        file << "CLUB_MANAGEMENT " << managementRows.size() << "\n";
+        for (const auto& row : managementRows) file << row << "\n";
     }
     // Serialize new gameplay systems
     file << "GAMEPLAY_SYSTEMS " 
@@ -1099,8 +1262,15 @@ bool serializeCareer(ostream& file, const Career& career) {
                     team.goalkeepingCoachName,
                     team.performanceAnalystName,
                     to_string(team.headCoachTenureWeeks)
-                }, '|')
-             << "\n";
+                }, '|');
+        // Las partidas sin alineaciones guardadas conservan el registro TEAM original.
+        if (!team.lineupPresets[0].formation.empty() || !team.lineupPresets[1].formation.empty()) {
+            for (const auto& preset : team.lineupPresets) {
+                file << '|' << joinEscapedFields({preset.formation, encodeStringList(preset.starters),
+                                                  encodeStringList(preset.bench)}, '|');
+            }
+        }
+        file << "\n";
         file << "PLAYERS " << team.players.size() << "\n";
         for (const auto& player : team.players) {
             encodePlayerFields(player, playerRecord);
@@ -1445,12 +1615,33 @@ bool deserializeCareer(istream& file, Career& career) {
         cupRound = 0;
         cupRemainingTeams.clear();
         cupChampion.clear();
-        if (teamsLine.rfind("CUP ", 0) == 0) {
+        career.cups={};
+        const bool hadCup=teamsLine.rfind("CUP ",0)==0;
+        bool hasDomestic=false;
+        if (hadCup) {
             auto cupFields = splitEscapedFields(teamsLine.substr(4), '|');
             if (!cupFields.empty()) cupActive = parseBoolField(cupFields[0]);
             if (cupFields.size() > 1) cupRound = parseIntField(cupFields[1]);
             if (cupFields.size() > 2) cupRemainingTeams = decodeStringList(cupFields[2]);
             if (cupFields.size() > 3) cupChampion = cupFields[3];
+            if (cupFields.size()>4 && cupFields[4]=="DOMESTIC1") {
+                if (cupFields.size()<9) return false;
+                hasDomestic=true;
+                career.cups.national=parseBoolField(cupFields[5]);
+                career.cups.drawn=parseIntField(cupFields[6],-1);
+                career.cups.playedWeek=parseIntField(cupFields[7],-1);
+                if (career.cups.drawn<0 || career.cups.drawn>season_cup::pairs(career) ||
+                    career.cups.playedWeek<0 || career.cups.playedWeek>currentWeek) return false;
+                const auto items=decodeStringList(cupFields[8]);
+                if (items.size()%4!=0 || items.size()>480) return false;
+                for (size_t i=0;i<items.size();i+=4) {
+                    const int season=parseIntField(items[i]);
+                    if (season<1 || season>currentSeason || items[i+1].empty() || items[i+2].empty()) return false;
+                    career.cups.honours.push_back({season,items[i+1],items[i+2],items[i+3]});
+                }
+                if (cupFields.size()>9 && (cupFields.size()!=11 || cupFields[9]!="JAN1" ||
+                    !domestic::restore(career,decodeStringList(cupFields[10])))) return false;
+            }
             if (!getline(file, teamsLine)) return false;
         }
         lastMatchAnalysis.clear();
@@ -1758,6 +1949,15 @@ bool deserializeCareer(istream& file, Career& career) {
                 }
             }
         }
+        career.management = {};
+        if (teamsLine.rfind("CLUB_MANAGEMENT ",0)==0) {
+            const int count=parseIntField(teamsLine.substr(16),-1);
+            if (count<0 || count>200000) return false;
+            for (int i=0;i<count;++i) {
+                if (!getline(file,teamsLine) || !club_management::readRow(career.management,teamsLine)) return false;
+            }
+            if (!getline(file,teamsLine)) return false;
+        }
         // Deserialize new gameplay systems
         career.managerStress = initializeManagerStress();
         career.infrastructure = InfrastructureSystem{};
@@ -1881,6 +2081,7 @@ bool deserializeCareer(istream& file, Career& career) {
         
         if (teamsLine.rfind("TEAMS ", 0) != 0) return false;
         int teamCount = parseIntField(trim(teamsLine.substr(6)));
+        bool hasProfiles=false;
 
         allTeams.clear();
         for (int i = 0; i < teamCount; ++i) {
@@ -1962,6 +2163,12 @@ bool deserializeCareer(istream& file, Career& career) {
             if (hasNamedStaffFields && fields.size() > extra + 47) team.goalkeepingCoachName = fields[extra + 47]; else team.goalkeepingCoachName.clear();
             if (hasNamedStaffFields && fields.size() > extra + 48) team.performanceAnalystName = fields[extra + 48]; else team.performanceAnalystName.clear();
             if (hasNamedStaffFields && fields.size() > extra + 49) team.headCoachTenureWeeks = parseIntField(fields[extra + 49], 0); else team.headCoachTenureWeeks = 0;
+            for (size_t slot = 0; slot < team.lineupPresets.size(); ++slot) {
+                const size_t start = extra + 50 + 3 * slot;
+                if (fields.size() < start + 3) break;
+                LineupPreset preset{fields[start], decodeStringList(fields[start+1]), decodeStringList(fields[start+2])};
+                if (preset.valid()) team.lineupPresets[slot] = std::move(preset);
+            }
             if (fields.size() <= extra + 19) {
                 team.preferredBench.clear();
                 if (fields.size() > extra + 11) team.captain = fields[extra + 11];
@@ -1995,7 +2202,7 @@ bool deserializeCareer(istream& file, Career& career) {
                 if (!getline(file, line) || line.rfind("PLAYER ", 0) != 0) return false;
                 auto playerFields = splitEscapedFields(line.substr(7), '|');
                 if (playerFields.size() < 13) continue;
-                team.addPlayer(decodePlayerFields(playerFields));
+                team.addPlayer(decodePlayerFields(playerFields,hasProfiles));
             }
             if (!getline(file, line) || trim(line) != "ENDTEAM") return false;
             allTeams.push_back(std::move(team));
@@ -2035,8 +2242,16 @@ bool deserializeCareer(istream& file, Career& career) {
         career.syncActiveHumanManager();
         if (boardExpectedFinish <= 0) career.initializeBoardObjectives();
         if (boardMonthlyObjective.empty()) career.initializeDynamicObjective();
-        if (!cupActive && career.getActiveTeamCount() > 0) career.initializeSeasonCup();
+        if (!hadCup && career.getActiveTeamCount()>0) career.initializeSeasonCup();
+        else if (!hasDomestic && cupActive && cupRound==0 && cupChampion.empty() && currentWeek==1)
+            season_cup::startNational(career);
+        domestic::initialize(career);
+        for (const auto& club:career.cups.super.clubs)
+            if (!club.empty() && !career.findTeamByName(club)) return false;
+        for (const auto& club:career.cups.league.seeds)
+            if (!career.findTeamByName(club)) return false;
         if (hasIntegrity && !validateLoadedIntegrity(career, expectedIntegrity)) return false;
+        if (!hasProfiles) completeLegacyProfiles(allTeams);
         if (!validateLoadedCareerBasics(career)) return false;
         if (career.effectiveBoardMonthlyObjectiveType() ==
             BoardObjectiveType::RelegationRisk) {

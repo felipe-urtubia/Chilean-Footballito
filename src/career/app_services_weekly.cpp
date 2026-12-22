@@ -218,22 +218,16 @@ ServiceResult applyWeeklyDecisionService(Career& career, WeeklyDecision decision
         }
         case WeeklyDecision::MatchPreparation: {
             const Team* opponent = nextOpponent(career);
-            team.trainingFocus = "Preparacion partido";
-            if (opponent) {
-                if (opponent->defensiveLine >= 4) team.matchInstruction = "Juego directo";
-                else if (opponent->width <= 2) team.matchInstruction = "Por bandas";
-                else if (opponent->pressingIntensity >= 4) team.matchInstruction = "Pausar juego";
-                else team.matchInstruction = "Contra-presion";
-            } else {
-                team.matchInstruction = "Equilibrado";
-            }
+            const auto plan = matchPreparationFor(opponent);
+            team.trainingFocus = plan.training;
+            team.matchInstruction = plan.instruction;
             int tunedPlayers = 0;
             for (auto& player : team.players) {
                 if (player.injured || player.matchesSuspended > 0) continue;
                 player.tacticalDiscipline = clampInt(player.tacticalDiscipline + 1 + max(0, team.performanceAnalyst - 60) / 20, 1, 99);
                 if (++tunedPlayers >= 11) break;
             }
-            career.managerStress.energy = clampInt(career.managerStress.energy - 4, 0, 100);
+            career.managerStress.energy = clampInt(career.managerStress.energy - plan.energyCost, 0, 100);
             result.messages.push_back("Preparacion rival: " +
                                       string(opponent ? opponent->name : "sin rival confirmado") +
                                       " | instruccion " + team.matchInstruction + ".");

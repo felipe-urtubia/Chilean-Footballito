@@ -33,15 +33,23 @@ string joinOrDash(const vector<string>& values) {
 
 namespace transfer_briefing {
 
-string scoutingAttributeLabel(int value, int scoutingConfidence) {
+AttributeRange scoutingAttributeRange(int value, int scoutingConfidence) {
     const int confidence = clampInt(scoutingConfidence, 0, 100);
     const int clampedValue = clampInt(value, 1, 99);
-    if (confidence >= 82) return to_string(clampedValue);
+    if (confidence >= 82) return {clampedValue, clampedValue};
 
     const int spread = confidence >= 68 ? 2 : (confidence >= 52 ? 4 : 7);
     const int low = clampInt(clampedValue - spread, 1, 99);
     const int high = clampInt(clampedValue + spread + (confidence < 52 ? 1 : 0), 1, 99);
-    return to_string(low) + "-" + to_string(high);
+    return {low, high};
+}
+
+string AttributeRange::label() const {
+    return low == high ? to_string(low) : to_string(low) + "-" + to_string(high);
+}
+
+string scoutingAttributeLabel(int value, int scoutingConfidence) {
+    return scoutingAttributeRange(value, scoutingConfidence).label();
 }
 
 string scoutingMoneyLabel(long long value, int scoutingConfidence) {

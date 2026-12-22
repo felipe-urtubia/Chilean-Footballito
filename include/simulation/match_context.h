@@ -28,6 +28,9 @@ struct TeamMatchSnapshot {
     double tacticalCompatibility = 1.0;
     double tacticalAdvantage = 0.0;
     TacticalProfile tacticalProfile;
+    // Porcentaje relativo para intervenir en el último pase o el remate.
+    // Vacío en los tramos sin órdenes individuales.
+    std::vector<int> attackingInvolvement{};
 };
 
 struct MatchSetup {

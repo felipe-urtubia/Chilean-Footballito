@@ -1,4 +1,5 @@
 #include "simulation/match_event_generator.h"
+#include "engine/player_identity.h"
 
 #include "career/career_runtime.h"
 #include "simulation/match_engine_internal.h"
@@ -6,6 +7,7 @@
 #include "simulation/match_field_zone.h"
 #include "simulation/player_condition.h"
 #include "simulation/match_resolution.h"
+#include "simulation/match_stats.h"
 #include "simulation/tactics_engine.h"
 #include "utils/utils.h"
 
@@ -76,10 +78,13 @@ bool replaceInjuredPlayer(Team& team,
                           vector<int>& participants,
                           int playerIndex,
                           int minute,
-                          MatchTimeline& timeline) {
+                          MatchTimeline& timeline,
+                          const vector<int>* matchBench) {
     if (playerIndex < 0 || playerIndex >= static_cast<int>(team.players.size())) return false;
     const string targetPos = normalizePosition(team.players[static_cast<size_t>(playerIndex)].position);
-    const int replacement = match_internal::bestBenchReplacement(team, activeXI, targetPos);
+    // Las lesiones también consumen un cambio y no habilitan el reingreso.
+    const int replacement = match_stats::countSubstitutions(timeline,team.name) >= 5 ? -1 :
+        match_internal::bestBenchReplacement(team,activeXI,targetPos,0,0,0,11,matchBench,&participants);
     if (replacement < 0) {
         removeActivePlayer(activeXI, playerIndex);
         return false;
@@ -96,10 +101,12 @@ bool replaceInjuredPlayer(Team& team,
     }
 
     MatchEvent sub;
-    sub.minute = clampInt(minute + 1, 1, 90);
+    sub.minute = minute;
     sub.teamName = team.name;
     sub.playerName = team.players[static_cast<size_t>(replacement)].name;
     sub.type = MatchEventType::Substitution;
+    sub.playerOutIndex = playerIndex;
+    sub.playerInIndex = replacement;
     sub.description = team.players[static_cast<size_t>(playerIndex)].name + " sale lesionado; entra " +
                       team.players[static_cast<size_t>(replacement)].name;
     timeline.events.push_back(sub);
@@ -161,8 +168,11 @@ void playPhaseSequences(Team& attacking,
                                       attacking.matchInstruction == "Juego directo" ||
                                       rand01() <= clampValue(0.18 + transitionThreat * 0.45, 0.10, 0.62);
 
-        const MatchFieldZone middleZone = match_field_zone::middleThird(attacking, i);
-        const MatchFieldZone finalZone = match_field_zone::finalThird(attacking, i);
+        // Con pasos de un minuto el contador local casi siempre empieza y acaba en cero.
+        // Rotar el carril sin modificar la secuencia de los partidos automáticos.
+        const int laneIndex = minuteStart == minuteEnd ? minuteStart - 1 + i : i;
+        const MatchFieldZone middleZone = match_field_zone::middleThird(attacking, laneIndex);
+        const MatchFieldZone finalZone = match_field_zone::finalThird(attacking, laneIndex);
 
         if (i < progressionCount && rand01() <= progressionSuccess) {
             MatchEvent progression;
@@ -196,7 +206,8 @@ void playPhaseSequences(Team& attacking,
                 interruption.description = attacking.name + " rompe mal la linea y queda adelantado";
             } else if (interruptionRoll <= 0.72) {
                 interruption.type = MatchEventType::Foul;
-                interruption.description = defending.name + " frena la jugada antes de que llegue al area";
+                interruption.teamName = defending.name;
+                interruption.description = defending.name + " comete falta en el último tramo";
             } else {
                 interruption.type = MatchEventType::Progression;
                 interruption.description = defending.name + " recupera y obliga a reiniciar la posesion";
@@ -215,18 +226,33 @@ void playPhaseSequences(Team& attacking,
                 MatchEvent setPiece;
                 setPiece.minute = clampInt(minute + 1, minuteStart, minuteEnd);
                 setPiece.teamName = attacking.name;
-                setPiece.type = MatchEventType::Corner;
+                using Restart = ChanceResolutionInput::Restart;
+                // Mantener la resolución automática de las ligas sin encargados.
+                const bool useSpecialists = calibrateInteractiveGoals || !attacking.freeKickTaker.empty() ||
+                                            !attacking.cornerTaker.empty() || !attacking.penaltyTaker.empty();
+                const bool foul = useSpecialists && interruption.type == MatchEventType::Foul;
+                // La franja final de las faltas con remate sucede dentro del área.
+                const bool penalty = foul && interruptionRoll > 0.70;
+                const auto restart = !foul ? Restart::Corner : penalty ? Restart::Penalty : Restart::FreeKick;
+                const auto& specialist = !foul ? attacking.cornerTaker :
+                                         penalty ? attacking.penaltyTaker : attacking.freeKickTaker;
+                const int taker = player_identity::kicker(attacking, attackingXI, specialist);
+                if (taker >= 0) setPiece.playerName = attacking.players[taker].name;
+                const auto& label = setPiece.playerName.empty() ? attacking.name : setPiece.playerName;
+                setPiece.type = foul ? MatchEventType::AttackBuildUp : MatchEventType::Corner;
                 setPiece.zone = finalZone;
-                setPiece.description = attacking.matchInstruction == "Balon parado"
-                                           ? attacking.name + " activa una rutina preparada a balon parado"
-                                           : attacking.name + " aprovecha la accion para cargar el area a balon parado";
-                if (attackingIsHome) setPiece.impact.homeCornersDelta = 1;
-                else setPiece.impact.awayCornersDelta = 1;
+                setPiece.description = label + (penalty ? " se prepara para lanzar el penal" :
+                                                foul ? " prepara el tiro libre" : " lanza el córner");
+                if (!foul) {
+                    if (attackingIsHome) setPiece.impact.homeCornersDelta = 1;
+                    else setPiece.impact.awayCornersDelta = 1;
+                }
                 match_stats::pushEvent(timeline, stats, setPiece);
 
                 ChanceResolutionInput setPieceInput;
                 setPieceInput.minute = clampInt(setPiece.minute + 1, minuteStart, minuteEnd);
-                setPieceInput.bigChance = false;
+                if (useSpecialists) setPieceInput.restart = restart;
+                setPieceInput.bigChance = penalty;
                 setPieceInput.attackingTeamIsHome = attackingIsHome;
                 setPieceInput.calibrateInteractiveGoals = calibrateInteractiveGoals; // FOOTBALLITO_GOAL_SCOPING_1454Q11D
                 setPieceInput.zone = finalZone;
@@ -243,7 +269,8 @@ void playPhaseSequences(Team& attacking,
                 setPieceInput.goalkeeperQuality = defendingSnapshot.goalkeeperPower / 100.0;
 
                 ChanceResolutionOutput setPieceOutput =
-                    match_event_resolver::resolveChance(attacking, defending, attackingXI, defendingXI, setPieceInput);
+                    match_event_resolver::resolveChance(attacking, defending, attackingXI, defendingXI, setPieceInput,
+                                                        attackingSnapshot.attackingInvolvement);
                 match_stats::pushEvent(timeline, stats, setPieceOutput.attemptEvent);
                 for (const MatchEvent& event : setPieceOutput.outcomeEvents) {
                     match_stats::pushEvent(timeline, stats, event);
@@ -289,7 +316,8 @@ void playPhaseSequences(Team& attacking,
         input.goalkeeperQuality = defendingSnapshot.goalkeeperPower / 100.0;
 
         ChanceResolutionOutput output =
-            match_event_resolver::resolveChance(attacking, defending, attackingXI, defendingXI, input);
+            match_event_resolver::resolveChance(attacking, defending, attackingXI, defendingXI, input,
+                                                attackingSnapshot.attackingInvolvement);
         match_stats::pushEvent(timeline, stats, output.attemptEvent);
         for (const MatchEvent& event : output.outcomeEvents) {
             match_stats::pushEvent(timeline, stats, event);
@@ -351,6 +379,7 @@ void registerDiscipline(Team& team,
         red.teamName = team.name;
         red.playerName = playerName;
         red.type = MatchEventType::RedCard;
+        red.playerOutIndex = idx;
         red.description = straightRed ? playerName + " ve la roja directa por una entrada temeraria"
                                       : playerName + " es expulsado por doble amarilla";
         if (teamIsHome) red.impact.homeRedCardsDelta = 1;
@@ -379,17 +408,20 @@ void maybeInjure(Team& team,
                  int minuteStart,
                  int minuteEnd,
                  MatchTimeline& timeline,
-                 vector<string>& injuredPlayers) {
+                 vector<string>& injuredPlayers,
+                 const vector<int>* matchBench,
+                 int riskChecks) {
     if (activeXI.empty()) return;
     const int idx = pickPhysicalRiskPlayer(team, activeXI);
     if (idx < 0 || idx >= static_cast<int>(team.players.size())) return;
     const Player& player = team.players[static_cast<size_t>(idx)];
-    const double triggerChance =
+    const double matchRisk =
         clampValue(injuryRisk +
                        player_condition::workloadRisk(player, team) / 350.0 +
                        player_condition::relapseRisk(player, team) / 520.0,
                    0.04,
                    0.36);
+    const double triggerChance = riskChecks>1 ? 1.0-pow(1.0-matchRisk,1.0/riskChecks) : matchRisk;
     if (rand01() > triggerChance) return;
     const string playerName = team.players[static_cast<size_t>(idx)].name;
     if (find(injuredPlayers.begin(), injuredPlayers.end(), playerName) != injuredPlayers.end()) return;
@@ -402,7 +434,9 @@ void maybeInjure(Team& team,
     event.type = MatchEventType::Injury;
     event.description = playerName + " acusa un problema fisico por el desgaste";
     timeline.events.push_back(event);
-    replaceInjuredPlayer(team, activeXI, participants, idx, event.minute, timeline);
+    if (!replaceInjuredPlayer(team,activeXI,participants,idx,min(event.minute+1,minuteEnd),timeline,matchBench)) {
+        timeline.events.back().playerOutIndex = idx;
+    }
 }
 
 }  // namespace match_event_generator

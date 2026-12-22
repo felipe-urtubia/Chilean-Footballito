@@ -20,6 +20,10 @@ compile_commands.json
 Makefile
 
 # Runtime data
+/LigaChilena/
+/LigaChilena_respaldos/
+/data/LigaChilena_respaldos/
+__pycache__/
 saves/*
 !saves/.gitkeep
 career_save.txt

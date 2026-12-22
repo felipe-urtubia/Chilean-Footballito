@@ -8,6 +8,7 @@
 #include "ai/ai_squad_planner.h"
 #include "ai/ai_transfer_manager.h"
 #include "ai/team_ai.h"
+#include "engine/formations.h"
 #include "career/analytics_service.h"
 #include "career/app_services.h"
 #include "career/career_modules.h"
@@ -29,6 +30,8 @@
 #include "career/career_support.h"
 #include "career/season_service.h"
 #include "career/season_transition.h"
+#include "career/season_cup.h"
+#include "career/player_development.h"
 #include "career/world_state_service.h"
 #include "competition/competition.h"
 #include "competition/league_registry.h"
@@ -42,12 +45,24 @@
 #ifdef _WIN32
 #include "gui/gui_view_builders.h"
 #include "gui/gui_dialogs.h"
+#include "gui/match_center_layout.h"
+#include "../src/gui/footballito_match_modern_1454q5.h"
+#include "../src/gui/footballito_match_presentation_1454q14e.h"
 #endif
 #include "io/footballito_save_container.h"
 #include "io/save_serialization.h"
 #include "io/save_manager.h"
 #include "io/io.h"
+#include "engine/player_identity.h"
+#include "simulation/match_event_resolver.h"
 #include "simulation/match_context.h"
+#include "gui/match_advice.h"
+#include "simulation/match_management.h"
+#include "simulation/match_day.h"
+#include "career/club_management.h"
+#include "gui/match_replays.h"
+#include "../src/gui/footballito_match_playback_1454q14d4.h"
+#include "simulation/match_live.h"
 #include "simulation/match_engine_internal.h"
 #include "simulation/match_engine.h"
 #include "simulation/match_event_generator.h"
@@ -75,6 +90,7 @@ void runTeamAiMomentumTests();
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -670,6 +686,776 @@ void testInteractiveMatchInvokesManagerAtDecisionPoints() {
     }
 }
 
+void testMatchReplayLineups() {
+    using namespace match_replays;
+    MatchStartingLineup local{"4-3-3",{0,1,2},{"Portero","Defensa","Titular","Suplente"}};
+    MatchStartingLineup visitor{"5-3-2",{0,1,2},{"Arquero","Lateral","Delantero"}};
+    local.shirtNumbers={1,4,99,33};
+    Action first{45,goal,7,false}, change{45,10,0,false,2,3}, second{45,save,9,false};
+    first.shooterIndex=2;
+    first.addedMinute=change.addedMinute=second.addedMinute=2;
+    change.newFormation="3-5-2";
+    second.shooterIndex=3;
+    Action last{90,miss,8,true};
+    last.shooterIndex=2;
+    last.addedMinute=4;
+    const auto album=collect("Local","Visita",local,visitor,
+        {{3,2,9,false},first,change,second,{52,11,0,true,1,-1},last});
+    expect(album.plays.size()==3,"Conservar solo los desenlaces, sin repetir el intento.");
+    expect(album.shooter(album.plays[0])=="Titular" && album.shooter(album.plays[1])=="Suplente" &&
+           album.shooter(album.plays[2])=="Delantero","Respetar los cambios dentro del mismo minuto.");
+    expect(album.plays[0].teams[0].shirt(2)==99 && album.plays[1].teams[0].shirt(2)==33,
+           "Respetar el dorsal del suplente en las repeticiones.");
+    expect(album.plays[0].teams[0].roster[2]==2 && album.plays[1].teams[0].roster[2]==3 &&
+           album.plays[0].teams[0].scheme.forwards==3 && album.plays[1].teams[0].scheme.forwards==2 &&
+           album.plays[1].teams[1].present(1) && !album.plays[2].teams[1].present(1),
+           "Cada repetición debe conservar la formación y los participantes de su jugada.");
+    const auto noLineup=collect("A","B",local,{}, {first});
+    const auto noZone=collect("A","B",local,visitor, {{34,goal,0,true}});
+    expect(album.plays[2].shot.addedMinute==4 && local.starters[2]==2 &&
+           noLineup.plays.empty() && noZone.plays.empty(),
+           "Respetar el descuento y omitir los registros incompletos sin alterar la alineación.");
+}
+
+void testMatchReplayKeeper() {
+    vector<match_replays::Action> actions;
+    MatchEvent shot;
+    shot.minute=90;
+    shot.addedMinute=2;
+    shot.zone=MatchFieldZone::FinalRight;
+    shot.type=MatchEventType::Shot;
+    shot.teamName="Visita";
+    shot.shooterIndex=3;
+    footballito_match_playback_1454q14d4::appendEvent(actions,shot,"Visita");
+    shot.type=MatchEventType::Save;
+    shot.teamName="Local";
+    shot.playerName="Arquero suplente";
+    footballito_match_playback_1454q14d4::appendEvent(actions,shot,"Visita");
+    expect(actions.size()==1 && actions.front().type==match_replays::save && actions.front().away &&
+           actions.front().keeper=="Arquero suplente" && actions.front().shooterIndex==3 &&
+           actions.front().addedMinute==2,"La atajada conserva al arquero real y el sentido del remate visitante.");
+}
+
+void testMatchReplayControls() {
+    match_replays::Album album;
+    album.plays={{{10,4,8,false},{}},{{12,3,8,true},{}},{{78,3,7,false},{}}};
+    match_replays::Player video;
+    using match_replays::Filter;
+    expect(video.show(album,Filter::All) && video.indices.size()==3 && !video.select(-1) &&
+           video.show(album,Filter::Goals) && video.indices==vector<int>{1,2} && video.select(1) &&
+           !video.show(album,Filter::Saves) && video.selected==1 && !video.select(2),
+           "Los filtros sin jugadas y los límites no deben perder la selección.");
+    video.slow=true;
+    video.tick(501); video.tick(499);
+    video.toggle(); video.tick(2000);
+    expect(video.elapsed==500 && video.paused,"Pausar también detiene la cámara lenta.");
+    video.toggle(); video.tick(7000);
+    expect(video.elapsed==video.duration && video.paused,"Conservar el desenlace al terminar.");
+    video.toggle();
+    expect(!video.paused && video.elapsed==0 && video.selected==1 && video.slow,
+           "Reiniciar la misma jugada conservando la velocidad.");
+}
+
+struct ClubScenario {
+    Career c;
+    MatchResult result{};
+    WorldMatchRecord world{};
+    ClubScenario() {
+        c.currentSeason=1;
+        c.currentWeek=1;
+        c.currentDay=5;
+        c.currentDate={2026,1,30};
+        c.managerName="DT de prueba";
+        c.divisions.push_back({"primera division","data/LigaChilena/primera division","Primera Division"});
+        for (int i=0;i<16;++i)
+            c.allTeams.push_back(makeTeam("Equipo "+to_string(i),"primera division",70,3,3,"Balanced","Equilibrado"));
+        c.setActiveDivision("primera division");
+        c.myTeam=c.getActiveTeamAt(0);
+        c.schedule={{{0,1},{2,3},{4,5},{6,7},{8,9},{10,11},{12,13},{14,15}}};
+        result.homeStarters=result.awayStarters={0,1,2,3,4,5,6,7,8,9,10};
+        world.season=world.week=1;
+        world.playedDate="30/1/2026";
+        world.divisionId=c.activeDivision;
+        world.competition="Liga";
+        world.homeTeam=c.myTeam->name;
+        world.awayTeam=c.getActiveTeamAt(1)->name;
+        result.homeGoals=world.homeGoals=1;
+        result.awayGoals=world.awayGoals=0;
+        MatchEvent goal;
+        goal.type=MatchEventType::Goal;
+        goal.teamName=world.homeTeam;
+        goal.shooterIndex=10;
+        goal.assisterIndex=5;
+        goal.playerName=c.myTeam->players[10].name;
+        result.timeline.events.push_back(goal);
+        result.report.playerOfTheMatch=goal.playerName;
+    }
+    void play() {
+        club_management::record(c,*c.myTeam,*c.getActiveTeamAt(1),result,world);
+        c.worldMatchHistory.push_back(world);
+    }
+};
+
+void testClubPress() {
+    using namespace club_management;
+    ClubScenario game;
+    auto& c=game.c;
+    int morale=c.myTeam->morale;
+    expect(!pressAvailable(c,true) && press(c,false,Answer::Confidence).ok &&
+           c.myTeam->morale==morale+3 && !press(c,false,Answer::Challenge).ok,"Solo una rueda de prensa previa.");
+    game.play();
+    expect(!pressAvailable(c,false) && press(c,true,Answer::Caution).ok &&
+           !pressAvailable(c,true),"Una sola intervención tras el partido.");
+    c.currentDate.day++;
+    expect(!pressAvailable(c,true),"No repetir la conferencia en otra fecha.");
+}
+
+void testClubCupPress() {
+    using namespace club_management;
+    ClubScenario game;
+    auto& c=game.c;
+    c.schedule.push_back(c.schedule.front());
+    c.currentWeek=2;
+    c.currentDate={2026,2,4};
+    c.currentDay=3;
+    c.cupActive=true;
+    c.cupRemainingTeams={game.world.awayTeam,c.getActiveTeamAt(2)->name,game.world.homeTeam};
+    expect(!pressAvailable(c,false),"Sin conferencia para quien pasa libre en la copa.");
+    c.cupRemainingTeams={game.world.awayTeam,game.world.homeTeam};
+    expect(press(c,false,Answer::Caution).ok && !pressAvailable(c,false),"Previa de copa el miércoles.");
+    CareerService(c).simulateSeasonCupRound();
+    expect(press(c,true,Answer::Confidence).ok && !pressAvailable(c,true),"Resultado de copa sin cambiar de fecha.");
+}
+
+void testClubPromises() {
+    using namespace club_management;
+    ClubScenario game;
+    auto& c=game.c;
+    auto& p=c.myTeam->players[12];
+    p.desiredStarts=12;
+    for (int i=0;i<3;++i) game.play();
+    expect(relationship(c,p).request && talk(c,12,Topic::Promise).ok && !relationship(c,p).request,
+           "Responder a una solicitud de titularidad.");
+    expect(!talk(c,12,Topic::Encourage).ok,"Una conversación por jugador y día.");
+    p.injured=true;
+    game.play();
+    p.injured=false;
+    p.matchesSuspended=1;
+    game.play();
+    p.matchesSuspended=0;
+    game.world.competition="Amistoso";
+    game.play();
+    expect(relationship(c,p).remaining==3,"Lesiones, sanciones y amistosos no agotan la promesa.");
+    game.world.competition="Copa";
+    game.result.homeStarters[1]=12;
+    game.play();
+    game.play();
+    const int trust=relationship(c,p).trust;
+    expect(relationship(c,p).fulfilled==1 && trust>50,"Dos titularidades cumplen la promesa.");
+    c.currentDate.day++;
+    expect(talk(c,12,Topic::Promise).ok,"Se puede acordar una nueva promesa.");
+    game.result.homeStarters[1]=1;
+    for (int i=0;i<3;++i) game.play();
+    expect(relationship(c,p).broken==1 && relationship(c,p).trust<trust,"Incumplir reduce la confianza.");
+}
+
+void testClubStadium() {
+    using namespace club_management;
+    ClubScenario game;
+    auto& c=game.c;
+    auto& home=*c.myTeam;
+    expect(configureStadium(c,"Estadio del Sur",0).ok && stadiumName(c,home)=="Estadio del Sur",
+           "Personalizar la sede.");
+    const Gate popular=estimate(c,home);
+    expect(estimate(c,home,nullptr,2).price==24 && estimate(c,home).price==12,
+           "Previsualizar una tarifa sin aplicarla al partido.");
+    expect(configureStadium(c,"Estadio del Sur",2).ok && estimate(c,home).attendance<popular.attendance,
+           "La tarifa modifica la demanda.");
+    game.play();
+    const auto& g=club(c,home).ground;
+    expect(g.pending==g.attendance*24LL && g.pending>0 && g.attendance<=g.capacity,"Taquilla según aforo y tarifa.");
+    const auto before=home.budget;
+    const auto cost=expansionCost(home);
+    expect(upgradeClubService(c,ClubUpgrade::Stadium).ok && home.budget==before-cost &&
+           estimate(c,home).capacity==popular.capacity+2500 && g.capacity==popular.capacity,
+           "Ampliar sin modificar el partido ya disputado.");
+    CareerService(c).processWeeklyFinances({{c.getTeamIdFor(&home),home.points}});
+    expect(g.pending==0 && g.revenue>0,"El cierre liquida la recaudación y conserva el registro de taquilla.");
+    home.stadiumLevel=5;
+    expect(!upgradeClubService(c,ClubUpgrade::Stadium).ok,"Respetar el límite de ampliaciones.");
+    const auto proposal=staffProposal(home);
+    const auto funds=home.budget;
+    expect(reviewStaffStructureService(c).ok && home.budget==funds-proposal.second,"El gasto en personal coincide con la propuesta.");
+}
+
+void testClubAwards() {
+    using namespace club_management;
+    ClubScenario game;
+    auto& c=game.c;
+    auto& home=*c.myTeam;
+    home.players[10].age=21;
+    MatchEvent save;
+    save.teamName=home.name;
+    save.type=MatchEventType::Save;
+    save.playerName=home.players[0].name;
+    game.result.timeline.events.push_back(save);
+    game.play();
+    closeMonth(c);
+    expect(c.management.awards.empty(),"No cerrar el mes antes de tiempo.");
+    c.currentDate={2026,2,4};
+    closeMonth(c);
+    closeMonth(c);
+    const auto& awards=c.management.awards;
+    expect(awards.size()==4 && awards[0].name==home.players[10].name && awards[1].name==c.managerName &&
+           awards[2].name==save.playerName && awards[2].reason.find("1 atajada · 1 valla invicta")!=string::npos &&
+           awards[3].name==home.players[10].name && awards[3].period==202601,"Cuatro premios únicos del mes anterior.");
+}
+
+void testClubHistoryAndCoach() {
+    using namespace club_management;
+    ClubScenario game;
+    auto& c=game.c;
+    game.play();
+    game.play();
+    game.world.competition="Amistoso";
+    game.play();
+    champion(c,c.myTeam->name,"Copa");
+    champion(c,c.myTeam->name,"Copa");
+    const auto lines=history(c);
+    expect(lines.front().find("2 partidos")!=string::npos && lines.back().find("2 goles")!=string::npos &&
+           club(c,*c.myTeam).titles.size()==1,"Excluir amistosos y evitar títulos duplicados.");
+    expect(coach(c).xp==55 && improve(c,1).ok && !improve(c,0).ok && coach(c).skills[1]==1,
+           "Gastar solo los puntos obtenidos.");
+    c.myTeam=c.getActiveTeamAt(1);
+    expect(coach(c).xp==55 && club(c,*c.myTeam).titles.empty(),"Las habilidades siguen al DT y los títulos al club.");
+    c.activeHumanManagerIndex=1;
+    expect(coach(c).xp==0,"Separar perfiles de entrenadores.");
+}
+
+void testClubPersistence() {
+    using namespace club_management;
+    ClubScenario game;
+    auto& c=game.c;
+    configureStadium(c,"Estadio \"El Cóndor\" | Sur",2);
+    press(c,false,Answer::Challenge);
+    talk(c,6,Topic::Promise);
+    game.play();
+    champion(c,c.myTeam->name,"Copa");
+    c.currentDate={2026,2,1};
+    closeMonth(c);
+    game.play();
+    expect(improve(c,0).ok,"Debe haber un punto para asignar.");
+    const auto rows=saveRows(c.management);
+    c.saveFile=processScopedTestPath("saves/test_club_management.txt");
+    expect(c.saveCareer(),"Guardar la gestión con premios, promesas y nuevas candidaturas.");
+    Career loaded;
+    loaded.saveFile=c.saveFile;
+    expect(loaded.loadCareer() && saveRows(loaded.management)==rows,"Recuperar la gestión completa en una partida real.");
+    std::remove(c.saveFile.c_str());
+}
+
+void testLiveKickoffs() {
+    using namespace footballito_calendar;
+    set<string> slots;
+    for (int week=1;week<=4;++week) slots.insert(hourLabel(kickoff(1,week,"Club local")));
+    expect(slots==set<string>{"12:00","15:30","18:00","20:30"},"Rotar los cuatro turnos de liga.");
+    match_day::Fixture match{"A","B","liga",2,0,{{26,MatchEventType::Goal,false}},930};
+    expect(match.minuteAt(720,44)<0 && match.at(match.minuteAt(1080,1)).home==2 &&
+           match.at(match.minuteAt(930,25)).home==0 && match.at(match.minuteAt(930,26)).home==1,
+           "Los resultados dependen de la hora, sin adelantar los goles del mismo turno.");
+}
+
+void testLiveAllowance() {
+    MatchTimeline t;
+    const auto add=[&](int minute,MatchEventType type) {
+        MatchEvent event;
+        event.minute=minute; event.type=type;
+        t.events.push_back(event);
+    };
+    add(30,MatchEventType::Goal);
+    add(41,MatchEventType::Injury);
+    add(53,MatchEventType::Goal);
+    add(77,MatchEventType::Substitution);
+    add(77,MatchEventType::Substitution);
+    expect(match_live::allowance(t,45)==2 && match_live::allowance(t,90)==2 &&
+           matchClock(90,3)=="90+3'","Cada mitad cuenta sus interrupciones.");
+    for(int i=0;i<12;++i) add(88,MatchEventType::Injury);
+    expect(match_live::allowance(t,90)==8 && match_live::allowance(t,45)==2,"Límite por mitad.");
+}
+
+void testLiveTalks() {
+    TeamMatchSnapshot a,b,c;
+    match_live::applyTalk(match_engine::TeamTalk::Encourage,-1,a);
+    match_live::applyTalk(match_engine::TeamTalk::Praise,1,b);
+    match_live::applyTalk(match_engine::TeamTalk::Demand,0,c);
+    expect(a.moraleFactor>1 && b.defensiveShape>0 && b.pressResistance>0 &&
+           c.attackPower>0 && c.defensePower<0,"La charla modifica el segundo tiempo según la opción.");
+}
+
+void testLiveWeather() {
+    for (int roll : {0,50,90}) {
+        MatchContext context;
+        context.weather="Despejado";
+        TeamMatchSnapshot team;
+        match_live::changeWeather(context,roll);
+        match_live::conditions(context,team);
+        expect(context.weatherModifier<1 && (roll==0 ? team.lineBreakThreat<0 :
+               roll==50 ? team.pressResistance<0 : team.fatigueFactor<1),
+               "El viento, la lluvia y el calor afectan aspectos distintos del juego.");
+        match_live::changeWeather(context,99);
+        expect(context.weather=="Despejado" && context.weatherModifier==1.,"El tiempo vuelve a despejarse.");
+    }
+}
+
+void testLiveMinutes() {
+    using namespace match_engine;
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::MatchCenter;
+    runtime.liveMatchState=[](const string&,const string&,const InteractiveMatchState&){};
+    ScopedCareerRuntimeContext scope(runtime);
+    setRandomSeed(128);
+    const auto a=makeTeam("Local","primera division",71,3,3,"Balanced","Equilibrado");
+    const auto b=makeTeam("Visita","primera division",69,3,3,"Balanced","Equilibrado");
+    int extraGoals=0;
+    for(int seed=1;seed<=40;++seed) {
+        setRandomSeed(seed);
+        int regular=0,pauses=0,lastStop=0,changes=0,extra=0;
+        string weather;
+        auto sim=simulateInteractive(a,b,true,[&](const InteractiveMatchState& s){
+            ManagerDecision d;
+            if (s.addedMinute==0) expect(++regular==s.minute,"Sin saltos en el reloj.");
+            else ++extra;
+            if (s.stoppage) lastStop=s.minute;
+            expect(s.minute-lastStop<3,"Siempre hay un saque o una interrupción para dar órdenes.");
+            if (s.halftime()) {
+                ++pauses;
+                d.teamTalk=TeamTalk::Encourage;
+                weather=s.weather;
+            }
+            if (s.minute==46) expect(!weather.empty() && s.weather!=weather,"El clima evoluciona.");
+            if (s.stoppage && changes==0 && s.activeXi.size()>=4 && s.availableBench.size()>=4) {
+                changes=s.minute;
+                d.type=ManagerDecisionType::Substitute;
+                d.playerOutIndex=s.activeXi[1]; d.playerInIndex=s.availableBench[0];
+                for(int i=1;i<4;++i) d.additionalChanges.emplace_back(s.activeXi[i+1],s.availableBench[i]);
+            }
+            return d;
+        });
+        int batch=0,goals=0;
+        for(const auto& e:sim.result.timeline.events) {
+            if (e.type==MatchEventType::Goal) {++goals; if (e.addedMinute) ++extraGoals;}
+            if (e.minute==changes && e.teamName==a.name && e.type==MatchEventType::Substitution) ++batch;
+            if (e.addedMinute) expect(e.minute==45 || e.minute==90,"Descuento al final de cada tiempo.");
+        }
+        expect(regular==90 && pauses==1 && extra>=1 && sim.result.timeline.phases.size()==6 &&
+               sim.result.timeline.energy.size()==7,"Un descanso, minutos extra y seis tramos de desgaste.");
+        expect(batch>=3 && sim.result.homeSubstitutions<=5 &&
+               goals==sim.result.homeGoals+sim.result.awayGoals,"Los cambios y goles se contabilizan una sola vez.");
+    }
+    resetRandomSeed();
+    expect(extraGoals>0,"El motor puede generar goles durante el descuento.");
+}
+
+void testMatchdayResults() {
+    Career career;
+    career.currentSeason=1;
+    career.currentWeek=1;
+    career.currentDate={2026,1,30};
+    career.currentDay=5;
+    career.divisions.push_back({"primera division","","Primera"});
+    career.divisions.push_back({"primera b","","Primera B"});
+    for (int i=0;i<32;++i)
+        career.allTeams.push_back(makeTeam("Jornada "+to_string(i),i<16 ? "primera division" : "primera b",
+                                            70,3,3,"Balanced","Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam=career.getActiveTeamAt(0);
+    career.schedule={{{0,1},{2,3},{4,5},{6,7},{8,9},{10,11},{12,13},{14,15}}};
+    static shared_ptr<const match_day::Round> seen;
+    static match_day::Score finalScore;
+    seen.reset();
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::MatchCenter;
+    runtime.liveMatchState=[](const string&,const string&,const match_engine::InteractiveMatchState& state){
+        if (state.minute==90) {
+            seen=state.round;
+            finalScore={state.homeGoals,state.awayGoals};
+            for (const auto& e : state.timelineEventsDetailed) {
+                if (!seen) break;
+                const bool away=e.teamName==seen->away;
+                if (e.type==MatchEventType::YellowCard) ++(away ? finalScore.awayYellows : finalScore.homeYellows);
+                if (e.type==MatchEventType::RedCard) ++(away ? finalScore.awayReds : finalScore.homeReds);
+            }
+        }
+    };
+    runtime.liveMatchDecision=[](const match_engine::InteractiveMatchState&){return match_engine::ManagerDecision{};};
+    ScopedCareerRuntimeContext scope(runtime);
+    setRandomSeed(107);
+    int delta=0;
+    CareerService service(career);
+    service.simulateWeekMatches({{0,1},{2,3}}, {},delta);
+    resetRandomSeed();
+    expect(seen && seen->weekday==5 && seen->games.size()==3 && seen->before.size()==16,
+           "El viernes deben aparecer solo el otro duelo local y los dos simultáneos de Primera B.");
+    expect(career.worldMatchHistory.size()==4,"Una sola simulación oficial por encuentro.");
+    service.simulateBackgroundDivisionWeek("primera b",5,false);
+    expect(career.worldMatchHistory.size()==4,"El calendario no debe duplicar los encuentros del visor.");
+    for (const auto& game : seen->games) {
+        const Team* local=career.findTeamByName(game.home);
+        const Team* visitor=career.findTeamByName(game.away);
+        const auto* saved=footballito_calendar::leagueResult(career,1,*local,*visitor);
+        expect(saved && game.at(90).home==saved->homeGoals && game.at(90).away==saved->awayGoals,
+               "Los marcadores en vivo terminan con el resultado guardado.");
+    }
+    const auto live=seen->tableAt(90,finalScore);
+    for (const auto& game : seen->games) {
+        if (game.division != seen->division) continue;
+        const auto row = find_if(live.begin(),live.end(),[&](const auto& t){return t.club == game.home;});
+        expect(row != live.end() && row->played == int(game.kickoff <= seen->kickoff),
+               "El último pitazo propio no adelanta la tabla de los turnos siguientes.");
+    }
+    auto closing = *seen;
+    closing.kickoff = 1230;
+    const auto standings=closing.tableAt(90,finalScore);
+    career.leagueTable.sortTable();
+    expect(standings.size()==career.leagueTable.teams.size(),"La tabla debe incluir a todos los clubes.");
+    for (size_t i=0;i<standings.size();++i) {
+        const Team* t=career.leagueTable.teams[i];
+        expect(standings[i].points==t->points && standings[i].club==t->name &&
+               standings[i].difference==t->goalsFor-t->goalsAgainst &&
+               standings[i].played==t->wins+t->draws+t->losses,
+               "La tabla al 90 debe coincidir con los puntos, partidos, desempates y goles oficiales.");
+    }
+    expect(career.lastMatchCenter.playerRatingLines.size()>=22,"El resumen incluye a los dos onces.");
+    const match_day::Fixture delay{"Local","Visita","liga",2,1,
+        {{38,MatchEventType::Goal,false},{45,MatchEventType::Goal,true},{72,MatchEventType::Goal,false}}};
+    expect(delay.at(37).home==0 && delay.at(38).home==1 && delay.at(44).away==0 &&
+           delay.at(45).away==1 && delay.at(71).home==1 && delay.at(72).home==2,
+           "No anticipar los goles de otros partidos.");
+    seen.reset();
+}
+
+void testMatchdayOrders() {
+    using namespace match_orders;
+    Team home=makeTeam("Local","primera division",70,3,3,"Balanced","Equilibrado");
+    Team away=makeTeam("Rival","primera division",70,3,3,"Balanced","Equilibrado");
+    const auto setup=match_context::buildMatchSetup(home,away,false,false);
+    const int p=setup.home.xi.at(3), rival=setup.away.xi.at(9);
+    for (auto duty : {Duty::Normal,Duty::Attack,Duty::Hold,Duty::Mark}) {
+        auto a=setup.home, b=setup.away;
+        match_management::applyOrders({{p,duty,rival}},home,away,a,b);
+        if (duty==Duty::Attack || duty==Duty::Hold)
+            expect((a.attackingInvolvement.at(p)>100)==(duty==Duty::Attack) &&
+                   a.attackingInvolvement.at(setup.home.xi.at(1))==100,
+                   "La orden ofensiva solo modifica la participación del jugador elegido.");
+        if (duty==Duty::Mark)
+            expect(b.attackingInvolvement.at(rival)<100 && b.attackingInvolvement.at(setup.away.xi.at(1))==100,
+                   "La marca reduce las opciones de pase y tiro del rival seleccionado.");
+        expect((duty==Duty::Attack)==(a.attackPower>setup.home.attackPower) &&
+               (duty==Duty::Hold)==(a.defensePower>setup.home.defensePower) &&
+               (duty==Duty::Mark)==(b.attackPower<setup.away.attackPower),
+               "Cada orden debe afectar el rendimiento correspondiente.");
+    }
+    vector<Order> orders;
+    match_orders::set(orders,{p,Duty::Attack});
+    match_orders::set(orders,{p,Duty::Mark,rival});
+    expect(orders.size()==1 && !valid(orders.front(),setup.home.xi,{}) && !valid(orders.front(),{},setup.away.xi),
+           "La orden nueva sustituye a la anterior y la marca termina cuando sale cualquiera.");
+    MatchTimeline log;
+    expect(!match_management::adaptShape(away,30,-1,log) &&
+           match_management::adaptShape(away,45,-2,log) && away.formation=="3-4-3" &&
+           !match_management::adaptShape(away,75,-1,log) && match_management::adaptShape(away,80,1,log) &&
+           away.formation=="5-3-2" && match_management::adaptShape(away,85,0,log) &&
+           away.formation=="4-4-2" && log.events.size()==3, "La IA reacciona al marcador sin repetir órdenes.");
+    const auto before=home.players[p].individualInstruction;
+    setRandomSeed(924);
+    const auto sim=match_engine::simulateInteractive(home,away,true,[](const auto& state) {
+        match_engine::ManagerDecision d;
+        if (state.minute==15) {
+            d.playerOrders={{state.activeXi.at(3),Duty::Attack},{-1,Duty::Mark,10000}};
+            d.formation="3-5-2";
+        }
+        return d;
+    });
+    resetRandomSeed();
+    expect(home.players[p].individualInstruction==before &&
+           count_if(sim.result.timeline.events.begin(),sim.result.timeline.events.end(),[](const MatchEvent& e) {
+               return e.minute==15 && e.description.find("Atacar más")!=string::npos;})==1,
+           "El partido registra la orden y respeta los atributos de la plantilla.");
+}
+
+void testMatchdayAssistant() {
+    Team t=makeTeam("Consejo","primera division",69,3,3,"Balanced","Equilibrado");
+    vector<string> names;
+    for (const auto& p:t.players) names.push_back(p.name);
+    t.players[4].position=t.players[6].position="DEF";
+    t.players[5].position="DEL";
+    vector<MatchEnergyFrame> frames{{30,{},vector<int>(names.size(),95)}};
+    frames[0].away[4]=45;
+    player_rating_system::ParticipantRatings ratings;
+    MatchEvent booked;
+    booked.teamName=t.name;
+    booked.playerName=names[4];
+    booked.type=MatchEventType::YellowCard;
+    booked.minute=41;
+    ratings.update({booked});
+    const auto tip=match_advice::recommend(t,{4},{5,6},{},frames,ratings,names,true,35);
+    expect(tip.outgoing==4 && tip.incoming==6 && !tip.booked && tip.fresh==95,
+           "El asistente de visita elige un suplente del mismo puesto y no anticipa tarjetas.");
+    expect(match_advice::recommend(t,{4},{5,6},{4},frames,ratings,names,true,42).outgoing<0,
+           "Ignorar debe ocultar ese aviso.");
+    t.players[6].injured=true;
+    const auto warning=match_advice::recommend(t,{4},{5,6},{},frames,ratings,names,true,42);
+    expect(warning.booked && warning.incoming<0,"Avisar de la amarilla sin recomendar un lesionado.");
+}
+
+void testMatchdayLimits() {
+    setRandomSeed(424242);
+    const auto a=makeTeam("Cinco Cambios Local","primera division",70,3,3,"Balanced","Equilibrado");
+    const auto b=makeTeam("Cinco Cambios Rival","primera division",68,3,3,"Counter","Juego directo");
+    for (int seed=0;seed<32;++seed) {
+        setRandomSeed(seed==0 ? 424242 : seed);
+        const auto sim=match_engine::simulateInteractive(a,b,true,[](const auto& state) {
+            match_engine::ManagerDecision d;
+            if (!state.activeXi.empty() && !state.availableBench.empty()) {
+                d.type=match_engine::ManagerDecisionType::Substitute;
+                d.playerInIndex=state.availableBench.front();
+                d.playerOutIndex=state.activeXi.front();
+            }
+            return d;
+        });
+        expect(sim.result.homeSubstitutions<=5 && sim.result.awaySubstitutions<=5,
+               "Una lesión tampoco debe permitir un sexto cambio.");
+        for (const auto* list : {&sim.homeParticipants,&sim.awayParticipants}) {
+            const auto& side=list==&sim.homeParticipants ? a : b;
+            const auto starters=side.getStartingXIIndices();
+            const auto bench=side.getBenchIndices(7);
+            expect(set<int>(list->begin(),list->end()).size()==list->size() &&
+                   all_of(list->begin(),list->end(),[&](int index) {
+                       return match_orders::contains(starters,index) || match_orders::contains(bench,index);
+                   }),"Solo deben jugar los convocados y nadie puede reingresar.");
+        }
+        expect(sim.result.report.playerRatingLines.size()==sim.homeParticipants.size()+sim.awayParticipants.size(),
+               "Cada participante debe aparecer exactamente una vez en las notas finales.");
+    }
+    resetRandomSeed();
+}
+
+void testMatchEnergyHistory() {
+    Team home = makeTeam("Local", "primera division", 70, 4, 4, "Pressing", "Equilibrado");
+    Team away = makeTeam("Visita", "primera division", 71, 3, 3, "Balanced", "Equilibrado");
+    for (auto& p : home.players) p.fitness = p.stamina;
+    for (auto& p : away.players) p.fitness = p.stamina/2;
+    setRandomSeed(3401);
+    bool checked = false;
+    const auto game = match_engine::simulateInteractive(home,away,true,
+        [&](const match_engine::InteractiveMatchState& state) {
+            if (state.minute==15) {
+                const int starter = state.activeXi.at(0);
+                const int reserve = state.availableBench.at(0);
+                const int rival = state.awayLineup.starters.at(0);
+                expect(matchEnergyAt(state.energy,false,starter,14)==100 &&
+                       matchEnergyAt(state.energy,false,starter,15)<100 &&
+                       matchEnergyAt(state.energy,false,reserve,15)==100,
+                       "La energía solo baja al completar el tramo y respeta a los suplentes.");
+                expect(matchEnergyAt(state.energy,true,rival,0)>=49 && matchEnergyAt(state.energy,true,rival,0)<=50 &&
+                       matchEnergyAt(state.energy,true,rival,15)<50 &&
+                       matchEnergyAt(state.energy,true,-1,15)==-1,
+                       "Las energías de ambos clubes son independientes.");
+                checked = true;
+            }
+            return match_engine::ManagerDecision{};
+        });
+    resetRandomSeed();
+    expect(checked && game.result.timeline.energy.size()==7 && game.result.timeline.energy.back().minute==90 &&
+           home.players[0].fitness==home.players[0].stamina, "El visor conserva la energía hasta el minuto 90 sin tocar la plantilla.");
+    expect(match_engine::simulate(home,away).result.timeline.energy.empty(),
+           "Las simulaciones automáticas no necesitan guardar cuadros de energía.");
+}
+
+void testCpuFormationVariety() {
+    Career career;
+    for (int i=0; i<35; ++i)
+        career.allTeams.push_back(makeTeam("Club "+to_string(i),i<17 ? "primera division":"segunda division",
+                                           70,3,3,"Balanced","Equilibrado"));
+    for (auto& t : career.allTeams) {
+        t.formation = "4-4-2";
+        t.headCoachStyle = "Equilibrado";
+        for (auto& p : t.players) { p.skill=70; p.fitness=70; p.currentForm=65; }
+    }
+    career.myTeam=&career.allTeams[0];
+    career.addHumanManager("DT local",career.myTeam->name,60,true);
+    career.addHumanManager("DT visitante",career.allTeams[1].name,60,false);
+    career.myTeam->formation="5-3-2";
+    career.allTeams[1].formation="3-4-3";
+    team_ai::initializeFormations(career);
+    team_ai::prepareFormations(career,*career.myTeam,career.allTeams[1]);
+    expect(career.myTeam->formation=="5-3-2" && career.allTeams[1].formation=="3-4-3",
+           "Los dos entrenadores humanos conservan sus esquemas.");
+    set<string> schemes;
+    for (size_t i=2; i<career.allTeams.size(); ++i) {
+        const auto& t = career.allTeams[i];
+        schemes.insert(t.formation);
+        expect(formations::findScheme(t.formation) && t.formation==team_ai::chooseFormation(t) &&
+               t.getStartingXIIndices().size()==11, "Cada club debe alinear once jugadores con un esquema válido y estable.");
+    }
+    expect(schemes.size()==5,"Los clubes con planteles similares pueden utilizar los cinco esquemas.");
+    Team stronger = *career.myTeam, weaker = *career.myTeam;
+    for (auto& p : stronger.players) p.skill = 80;
+    for (auto& p : weaker.players) p.skill = 60;
+    int adapted = 0;
+    for (size_t i=2; i<career.allTeams.size(); ++i) {
+        const auto& side = career.allTeams[i];
+        const auto defensive = team_ai::chooseFormation(side,&stronger);
+        const auto attacking = team_ai::chooseFormation(side,&weaker);
+        if (defensive != attacking) ++adapted;
+        expect(defensive==team_ai::chooseFormation(side,&stronger),
+               "La vista previa debe ser estable con el mismo rival y plantilla.");
+    }
+    expect(adapted>0,"Los clubes pueden adaptar su formación al nivel del rival.");
+    Team& team = career.allTeams[3];
+    for (auto& p:team.players) if (p.position=="DEF") p.injured=true;
+    const auto plan=team_ai::chooseFormation(team,career.myTeam);
+    expect(formations::findScheme(plan)->defenders==3, "Las bajas defensivas favorecen una línea de tres.");
+    team_ai::adjustCpuTactics(team,*career.myTeam,career.myTeam);
+    expect(team.formation==plan,"El once del partido debe respetar la formación prevista.");
+}
+
+#ifdef _WIN32
+void testMatchdayMotion() {
+    namespace motion=footballito_match_motion_1454q14c;
+    match_formation::Teams teams{};
+    for (bool second : {false,true}) {
+        motion::Players base{};
+        for (int i=0;i<22;++i) base[i]=teams[i/11].position(i%11,i>=11,second);
+        auto regular=base;
+        motion::coordinate(regular,teams,151,second,{},0,{});
+        auto marked=base;
+        motion::coordinate(marked,teams,151,second,{},0,{{2,match_orders::Duty::Mark,9},
+                           {6,match_orders::Duty::Attack},{7,match_orders::Duty::Hold}});
+        const auto distance=[](match_formation::Point p,match_formation::Point q){
+            return std::hypot((p.x-q.x)*105,(p.y-q.y)*68);
+        };
+        expect(distance(marked[2],marked[20]) < distance(regular[2],regular[20]) &&
+               (marked[6].x>regular[6].x)!=second && (marked[7].x<regular[7].x)!=second,
+               "Las órdenes siguen al rival y se invierten al cambiar de lado.");
+        expect(std::abs(marked[0].y-0.5)<0.09 && std::abs(marked[11].y-0.5)<0.09 &&
+               all_of(marked.begin(),marked.end(),[](const auto& p){return p.x>0 && p.x<1 && p.y>0 && p.y<1;}),
+               "Arqueros y desmarques conservan los límites del campo.");
+    }
+}
+
+void testMatchCardSubstitution() {
+    gui_win32::MatchCenterUiState m;
+    m.minute=45;
+    m.activeXi={0,4,6};
+    m.availableBench={9,10};
+    m.pitchPicker.team=0;
+    m.pitchPicker.player=4;
+    expect(gui_win32::canChangeSelectedPlayer(m),"Se puede pedir el cambio de un titular propio.");
+    m.userIsHome=false;
+    expect(!gui_win32::canChangeSelectedPlayer(m),"Los rivales no admiten sustituciones.");
+    m.pitchPicker.team=1;
+    expect(gui_win32::canChangeSelectedPlayer(m),"Se puede pedir el cambio al jugar de visita.");
+    m.changeQueued=true;
+    expect(!gui_win32::canChangeSelectedPlayer(m),"Una sustitución pendiente debe conservarse.");
+    m.changeQueued=false;
+    m.substitutionsUsed=5;
+    expect(!gui_win32::canChangeSelectedPlayer(m),"El acceso de la ficha respeta el límite de cambios.");
+    m.substitutionsUsed=0;
+    m.minute=90;
+    expect(!gui_win32::canChangeSelectedPlayer(m),"No se admiten cambios después del último corte.");
+    m.minute=75;
+    m.availableBench.clear();
+    expect(!gui_win32::canChangeSelectedPlayer(m),"La ficha necesita suplentes disponibles.");
+}
+#endif
+
+void testLiveFormationDecision() {
+    for (bool isHome : {true, false}) {
+        Team home = makeTeam("Plan Local", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 700000);
+        Team away = makeTeam("Plan Visita", "primera division", 68, 3, 3, "Counter", "Juego directo", 650000);
+        home.formation = away.formation = "4-4-2";
+        const auto& club = isHome ? home : away;
+        int incoming = -1, outgoing = -1;
+        bool changed = false, rejected = false, resumed = false;
+        setRandomSeed(424242);
+        const auto game = match_engine::simulateInteractive(home, away, isHome,
+            [&](const match_engine::InteractiveMatchState& state) {
+                match_engine::ManagerDecision d;
+                const auto& lineup = isHome ? state.homeLineup : state.awayLineup;
+                expect(lineup.formation == "4-4-2" && lineup.playerNames.size() == club.players.size() &&
+                       lineup.playerNames.at(lineup.starters.back()) == club.players.at(lineup.starters.back()).name,
+                       "El visor necesita el once original y los nombres de toda la plantilla.");
+                if (state.minute == 15) {
+                    d.formation = "3-4-3";
+                    d.changeTactics = d.changeInstruction = true;
+                    d.tactics = "Offensive";
+                    d.instruction = "Por bandas";
+                    d.type = match_engine::ManagerDecisionType::Substitute;
+                    d.playerOutIndex = outgoing = state.activeXi.back();
+                    d.playerInIndex = incoming = state.availableBench.at(0);
+                } else if (state.minute == 30) {
+                    // Una lesión puede obligar al mismo equipo a hacer otro cambio en el tramo.
+                    const auto manualChanges = count_if(state.timelineEventsDetailed.begin(),
+                        state.timelineEventsDetailed.end(), [&](const MatchEvent& event) {
+                            return event.minute == 15 && event.teamName == club.name &&
+                                   event.type == MatchEventType::Substitution &&
+                                   event.playerOutIndex == outgoing && event.playerInIndex == incoming;
+                        });
+                    changed = state.currentFormation == "3-4-3" && state.currentTactics == "Offensive" &&
+                              state.currentInstruction == "Por bandas" && manualChanges == 1 &&
+                              state.substitutionsUsed >= 1 &&
+                              find(state.activeXi.begin(),state.activeXi.end(),incoming) != state.activeXi.end();
+                    d.formation = "8-8-8";
+                } else if (state.minute == 45) {
+                    rejected = state.currentFormation == "3-4-3";
+                    d.formation = "5-3-2";
+                } else if (state.minute == 60) {
+                    resumed = state.currentFormation == "5-3-2";
+                }
+                return d;
+            }, true, false);
+        resetRandomSeed();
+        int changes = 0;
+        for (const auto& event : game.result.timeline.events) {
+            if (event.newFormation.empty()) continue;
+            if (event.teamName != club.name) {
+                expect(event.teamName == (isHome ? away : home).name && event.minute >= 45 &&
+                       event.minute < 90 && event.type == MatchEventType::TacticalChange &&
+                       formations::findScheme(event.newFormation), "El rival solo puede adaptar su propio esquema.");
+                continue;
+            }
+            ++changes;
+            expect(event.teamName == club.name && event.type == MatchEventType::TacticalChange &&
+                   ((event.minute == 15 && event.newFormation == "3-4-3") ||
+                    (event.minute == 45 && event.newFormation == "5-3-2")),
+                   "El cambio de esquema debe corresponder al club y al corte táctico.");
+        }
+        expect(changed && rejected && resumed && changes==2 && home.formation=="4-4-2" && away.formation=="4-4-2",
+               "Las órdenes deben combinarse y regir solo para este encuentro.");
+    }
+}
+
+void testLiveShotIdentity() {
+    Team home = makeTeam("Remate Local", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 700000);
+    Team away = makeTeam("Remate Visita", "primera division", 68, 3, 3, "Counter", "Juego directo", 650000);
+    setRandomSeed(424242);
+    const auto game = match_engine::simulateInteractive(home, away, false,
+        [](const match_engine::InteractiveMatchState&) { return match_engine::ManagerDecision{}; });
+    resetRandomSeed();
+    int shots = 0;
+    for (const auto& e : game.result.timeline.events) {
+        if (e.type != MatchEventType::Shot && e.type != MatchEventType::BigChance &&
+            e.type != MatchEventType::Goal && e.type != MatchEventType::Miss) continue;
+        ++shots;
+        const auto& club = e.teamName == home.name ? home : away;
+        expect(e.shooterIndex>=0 && club.players.at(e.shooterIndex).name==e.playerName &&
+               e.assisterIndex!=e.shooterIndex && e.assisterIndex<static_cast<int>(club.players.size()),
+               "El rematador debe coincidir con el evento de su club.");
+    }
+    expect(shots>0, "La prueba debe incluir remates.");
+}
+
 void testInteractiveMatchAppliesHumanTacticalChange() {
     Team home = makeTeam("Tactica Local", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 700000);
     Team away = makeTeam("Tactica Rival", "primera division", 68, 3, 3, "Counter", "Juego directo", 650000);
@@ -880,6 +1666,8 @@ void testInteractiveMatchExposesAiSubstitutionToMatchCenter() {
     bool sawAiSubstitutionDetailed = false;
     bool sawAiSubstitutionRecent = false;
     bool sawSaleEntra = false;
+    const auto homeXI = home.getStartingXIIndices();
+    const auto awayXI = away.getStartingXIIndices();
 
     setRandomSeed(424242);
 
@@ -897,6 +1685,12 @@ void testInteractiveMatchExposesAiSubstitutionToMatchCenter() {
                 }
 
                 sawAiSubstitutionDetailed = true;
+                expect(state.homeLineup.formation == home.formation && state.awayLineup.formation == away.formation &&
+                       state.homeLineup.starters == homeXI && state.awayLineup.starters == awayXI,
+                       "La cancha debe conservar ambos onces originales al sustituir.");
+                expect(event.playerOutIndex >= 0 && event.playerInIndex >= 0 &&
+                       away.players.at(event.playerInIndex).name == event.playerName,
+                       "El relevo rival debe identificar ambos jugadores sin interpretar comentarios.");
 
                 if (event.description.find("sale") != string::npos &&
                     event.description.find("entra") != string::npos) {
@@ -972,7 +1766,12 @@ void testInteractiveMatchAppliesManualSubstitution() {
                          state.activeXi.end(),
                          playerIn) != state.activeXi.end();
 
-                substitutionApplied =
+                const bool hasChange = any_of(state.timelineEventsDetailed.begin(), state.timelineEventsDetailed.end(),
+                    [&](const MatchEvent& e) {
+                        return e.type == MatchEventType::Substitution && e.teamName == home.name &&
+                               e.playerOutIndex == playerOut && e.playerInIndex == playerIn && e.minute == 15;
+                    });
+                substitutionApplied = hasChange &&
                     !outgoingStillActive &&
                     incomingIsActive &&
                     state.substitutionsUsed == 1;
@@ -2259,7 +3058,28 @@ void testSeasonTransitionAdvancesCareerWithoutUiDependencies() {
     }
     career.leagueTable.sortTable();
 
+    auto& veteran = career.myTeam->players.front();
+    veteran.age = 32;
+    veteran.matchesPlayed = 23;
+    veteran.startsThisSeason = 17;
+    veteran.goals = 8;
+    veteran.assists = 3;
+    veteran.seasonYellowCards = 4;
+    veteran.seasonRedCards = 1;
+    veteran.contractWeeks = 100;
+    const int closingSkill = veteran.skill;
+    player_dev::recordWeek(career);
     SeasonTransitionSummary summary = endSeason(career);
+
+    const auto& next = career.myTeam->players.front();
+    expect(next.seasonHistory.size() == 1 && next.weeklyProgress.empty() &&
+               next.matchesPlayed == 0 && next.startsThisSeason == 0 && next.goals == 0,
+           "El cambio de temporada debe archivar el curso y reiniciar solo el progreso semanal y los contadores.");
+    const auto& previous = next.seasonHistory.front();
+    expect(previous.season == 6 && previous.matches == 23 && previous.starts == 17 &&
+               previous.goals == 8 && previous.assists == 3 && previous.yellowCards == 4 &&
+               previous.redCards == 1 && previous.skill == closingSkill && next.skill == closingSkill-1,
+           "La media de cierre y los totales deben guardarse antes de envejecer al jugador.");
 
     expect(summary.champion == "Campeon Capital", "La transicion debe reconocer al campeon de la tabla.");
     expect(!summary.lines.empty(), "La transicion de temporada debe devolver un resumen legible.");
@@ -2377,6 +3197,10 @@ void testSimulatedLeagueWeekRoundTripPreservesResults() {
 
     expect(loaded.currentWeek == career.currentWeek,
            "La carga debe conservar la jornada.");
+    expect(loaded.myTeam && !loaded.myTeam->players.empty() &&
+               loaded.myTeam->players.front().weeklyProgress.size()==1 &&
+               loaded.myTeam->players.front().weeklyProgress.front().week==1,
+           "Una semana simulada debe dejar una medicion aun despues de cargar.");
 
     expect(loaded.allTeams.size() == career.allTeams.size(),
            "La carga debe conservar los ocho clubes.");
@@ -6902,8 +7726,7 @@ void testLegacyRenewalSeasonFieldCompatibility() {
         "Debe generarse una partida moderna de prueba."
     );
 
-    // Simular el formato anterior eliminando solamente
-    // el ultimo campo de cada registro PLAYER.
+    // Quitar la extensión opcional antes de reconstruir el formato sin renovación.
     std::istringstream modernInput(serialized.str());
     std::ostringstream legacyOutput;
 
@@ -6919,6 +7742,8 @@ void testLegacyRenewalSeasonFieldCompatibility() {
                 line.pop_back();
             }
 
+            const auto profile = line.find("|PROFILE1|");
+            if (profile!=std::string::npos) line.erase(profile);
             const size_t lastSeparator =
                 line.rfind('|');
 
@@ -7013,6 +7838,268 @@ void testLegacyRenewalSeasonFieldCompatibility() {
         "La compatibilidad debe conservar "
         "la temporada de la carrera."
     );
+}
+
+void testLineupPresetRoundTrip() {
+    Career career;
+    career.currentSeason = 3;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+    career.allTeams.push_back(makeTeam("Visita", "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam = &career.allTeams.front();
+    auto& team = *career.myTeam;
+    team.players[1].name = "Ñúñez | Díaz; O'Hara";
+    auto load = [&](Career& target) {
+        ostringstream saved;
+        expect(save_serialization::serializeCareer(saved,career), "Se debe guardar la carrera");
+        istringstream input(saved.str());
+        expect(save_serialization::deserializeCareer(input,target) && target.myTeam,
+               "Las partidas con y sin alineaciones deben poder abrirse");
+    };
+    Career old;
+    load(old);
+    expect(!old.myTeam->lineupPresets[0].valid() && !old.myTeam->lineupPresets[1].valid(),
+           "Las partidas antiguas comienzan sin alineaciones");
+    LineupPreset rotation;
+    rotation.formation = "4-3-3";
+    for (size_t i=0; i<team.players.size(); ++i)
+        (i<11 ? rotation.starters : rotation.bench).push_back(team.players[i].name);
+    team.lineupPresets[1] = rotation;
+    Career onlyRotation;
+    load(onlyRotation);
+    expect(!onlyRotation.myTeam->lineupPresets[0].valid() &&
+           onlyRotation.myTeam->lineupPresets[1].starters == rotation.starters &&
+           onlyRotation.myTeam->lineupPresets[1].bench == rotation.bench,
+           "Se conserva el segundo espacio aunque el primero esté vacío, incluidos los delimitadores");
+    auto& main = team.lineupPresets[0];
+    main = rotation;
+    main.formation = "4-4-2";
+    swap(main.starters[3], main.bench[1]);
+    Career both;
+    load(both);
+    expect(both.myTeam->lineupPresets[0].formation=="4-4-2" &&
+           both.myTeam->lineupPresets[0].starters==main.starters &&
+           both.myTeam->lineupPresets[0].bench==main.bench &&
+           both.myTeam->lineupPresets[1].formation=="4-3-3" &&
+           both.myTeam->lineupPresets[1].starters==rotation.starters &&
+           !both.allTeams[1].lineupPresets[0].valid(), "Cada club conserva sus dos alineaciones por separado");
+    main.starters[0] = main.bench[0];
+    Career partial;
+    load(partial);
+    expect(!partial.myTeam->lineupPresets[0].valid() && partial.myTeam->lineupPresets[1].valid(),
+           "Un jugador duplicado invalida solo su alineación");
+}
+
+void testLineupPresetReplacements() {
+    auto team = makeTeam("Local", "primera division", 70, 3, 3, "Balanced", "Equilibrado");
+    auto& saved = team.lineupPresets[0];
+    saved.formation = team.formation;
+    for (size_t i=0; i<team.players.size(); ++i)
+        (i<11 ? saved.starters : saved.bench).push_back(team.players[i].name);
+    expect(team.prepareLineupPreset(0).starters == saved.starters, "Mantener los once puestos disponibles");
+    team.players[0].injured = true;
+    expect(!team.prepareLineupPreset(0).valid(), "No cargar si faltan jugadores disponibles");
+    auto extra = team.players[5];
+    extra.name = "Nuevo medio";
+    extra.skill = 99;
+    extra.fitness = 99;
+    team.players[11].skill = 30;
+    team.addPlayer(extra);
+    auto revised = team.prepareLineupPreset(0);
+    expect(revised.valid() && revised.starters[0]==saved.bench[0] && revised.bench[0]==extra.name &&
+           saved.starters[0]==team.players[0].name, "Promover al arquero suplente y completar el banco sin alterar el original");
+    team.players[0].injured = false;
+    team.players[2].matchesSuspended = 1;
+    team.players[15].name = "Recién fichado";
+    revised = team.prepareLineupPreset(0);
+    expect(revised.valid() && revised.starters[2]!=saved.starters[2] && revised.bench[4]!=saved.bench[4] &&
+           revised.starters[0]==saved.starters[0] && revised.starters[1]==saved.starters[1],
+           "Cubrir suspendidos y salidas sin mover a los demás titulares");
+    expect(!team.prepareLineupPreset(1).valid() && !team.prepareLineupPreset(2).valid(),
+           "Rechazar espacios vacíos o inexistentes");
+}
+
+void testPlayerIdentityImports() {
+    Team team("Prueba");
+    for (int i=0;i<5;++i) {
+        Player player;
+        player.position="DEL";
+        player.name="Jugador "+to_string(i);
+        team.addPlayer(player,1);
+    }
+    player_identity::reserveNumbers(team,{0,1,1,101,30});
+    expect(team.players[0].shirtNumber==2 && team.players[1].shirtNumber==1 &&
+           team.players[2].shirtNumber==3 && team.players[3].shirtNumber==4 &&
+           team.players[4].shirtNumber==30 && team.players[2].automaticShirt &&
+           !team.players[1].automaticShirt,"Reservar primero los dorsales válidos sin duplicados.");
+    auto& p=team.players[4];
+    player_identity::readProfile(p,"Medina Right Winger","#30","CHI");
+    expect(p.shirtNumber==30 && p.nationality=="Chile" && p.specificPosition=="ED",
+           "Interpretar la posición específica al final del texto.");
+    expect(!player_identity::edit(team,p,1,"ED",{}) && !player_identity::edit(team,p,0,"ED",{}) &&
+           !player_identity::edit(team,p,100,"ED",{}) && !player_identity::edit(team,p,10,"LD",{}) &&
+           !player_identity::edit(team,p,10,"ED",{"ED"}) && p.shirtNumber==30,
+           "Rechazar conflictos sin cambiar el dorsal.");
+    expect(player_identity::edit(team,p,99,"EI",{"MCO","ED"}) && p.shirtNumber==99 &&
+           positionFitScore(p,"MED")>=78 && positionFitScore(p,"EI")>positionFitScore(p,"DC"),
+           "Permitir ocupar otra línea como puesto secundario.");
+    player_identity::readProfile(p,"Centre-Forward","12a","N/A");
+    expect(!p.shirtNumber && p.nationality.empty() && p.specificPosition=="DC","No inventar el país ni aceptar números parciales.");
+}
+
+void testPlayerClubTrail() {
+    Career career;
+    career.allTeams.push_back(makeTeam("Casa","primera division",70,3,3,"Balanced","Equilibrado"));
+    career.allTeams.push_back(makeTeam("Fuera","primera division",65,3,3,"Balanced","Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam=&career.allTeams.front();
+    auto& team=*career.myTeam;
+    auto& p=team.players.back();
+    p.clubHistory={{"Primer club",1,false},{"Club | Azul",2,true},{"Casa",3,false}};
+    p.nationality="Uruguay";
+    expect(player_identity::edit(team,p,96,p.position,{}),"Reservar un dorsal libre.");
+    team.captain=p.name;
+    team.penaltyTaker=team.players[2].name;
+    team.cornerTaker=team.players[3].name;
+    team.freeKickTaker=team.players[4].name;
+    ostringstream data;
+    expect(save_serialization::serializeCareer(data,career),"Guardar los encargados.");
+    istringstream input(data.str());
+    Career loaded;
+    expect(save_serialization::deserializeCareer(input,loaded) && loaded.myTeam,"Recargar la ficha.");
+    const auto& club=*loaded.myTeam;
+    const auto& saved=club.players.back();
+    expect(saved.shirtNumber==96 && !saved.automaticShirt && saved.nationality=="Uruguay" &&
+           saved.secondaryPositions.empty() && saved.positionsEdited && saved.clubHistory.size()==3 &&
+           saved.clubHistory[1].club=="Club | Azul" && saved.clubHistory[1].loan &&
+           saved.clubHistory[2].season==3 && club.captain==team.captain &&
+           club.penaltyTaker==team.penaltyTaker && club.cornerTaker==team.cornerTaker &&
+           club.freeKickTaker==team.freeKickTaker,"Conservar dorsal, país, trayectoria, puestos y encargados.");
+    Team destination("Nuevo");
+    auto loan=saved;
+    loan.name="Otro";
+    destination.addPlayer(loan,3);
+    loan=saved;
+    loan.onLoan=true;
+    loan.parentClub="Casa";
+    destination.addPlayer(loan,4);
+    const auto& arrived=destination.players.back();
+    expect(arrived.shirtNumber!=96 && arrived.clubHistory.size()==4 && arrived.clubHistory.back().loan &&
+           arrived.clubHistory.back().season==4,"Al prestar, resolver colisiones sin tocar al jugador local.");
+    Player returned=arrived;
+    returned.onLoan=false;
+    player_identity::registerClub(returned,"Casa",5);
+    expect(returned.clubHistory.size()==5 && returned.clubHistory.back().club=="Casa" &&
+           !returned.clubHistory.back().loan,"Conservar el regreso al club de origen.");
+    string legacy=data.str();
+    for (size_t marker=legacy.find("|PROFILE1|");marker!=string::npos;marker=legacy.find("|PROFILE1|")) {
+        auto end=legacy.find('\n',marker);
+        legacy.erase(marker,end-marker);
+    }
+    istringstream oldData(legacy);
+    Career oldCareer;
+    expect(save_serialization::deserializeCareer(oldData,oldCareer) && oldCareer.myTeam &&
+           oldCareer.myTeam->players.back().automaticShirt &&
+           oldCareer.myTeam->players.back().clubHistory.size()==1,"Una partida sin PROFILE1 debe seguir abriendo.");
+}
+
+void testNaturalFlanksAndManualLineup() {
+    Team team=makeTeam("Bandas","primera division",70,3,3,"Balanced","Equilibrado");
+    for (auto& p:team.players) {
+        if (p.position=="ARQ") continue;
+        p.secondaryPositions.clear();
+        p.versatility=20;
+        p.skill=75;
+    }
+    team.players.resize(11);
+    team.players[1].specificPosition="LD";
+    team.players[4].specificPosition="LI";
+    team.players[8].specificPosition="ED";
+    team.players[10].specificPosition="EI";
+    const auto xi=team.getStartingXIIndices();
+    expect(xi.size()==11 && xi[1]==4 && xi[4]==1 && xi[8]==10 && xi[10]==8,
+           "El asistente debe respetar las dos bandas al ordenar el equipo.");
+    for (const auto& p:team.players) team.preferredXI.push_back(p.name);
+    const auto manual=team.getStartingXIIndices();
+    expect(manual[1]==1 && manual[4]==4 && manual[8]==8 && manual[10]==10,
+           "Conservar la formación elegida a mano.");
+}
+
+void testMatchSpecialists() {
+    Team team=makeTeam("Prueba","primera division",70,3,3,"Balanced","Equilibrado");
+    Team opponent=makeTeam("Visita","primera division",65,3,3,"Balanced","Equilibrado");
+    const vector<int> lineup{0,1,2,3,4,5,6,7,8,9,10};
+    team.penaltyTaker=team.players[2].name;
+    team.freeKickTaker=team.players[3].name;
+    team.cornerTaker=team.players[4].name;
+    ChanceResolutionInput chance;
+    using Restart=ChanceResolutionInput::Restart;
+    auto resolve=[&](Restart type) {
+        chance.restart=type;
+        return match_event_resolver::resolveChance(team,opponent,lineup,lineup,chance);
+    };
+    auto penalty=resolve(Restart::Penalty);
+    auto freeKick=resolve(Restart::FreeKick);
+    auto corner=resolve(Restart::Corner);
+    expect(penalty.shooterIndex==2 && penalty.assisterIndex==-1 &&
+           freeKick.shooterIndex==3 && freeKick.assisterIndex==-1 &&
+           corner.assisterIndex==4 && corner.shooterIndex!=4,"Respetar los tres lanzadores en cancha.");
+    team.freeKickTaker=team.players[11].name;
+    team.players[6].setPieceSkill=110;
+    expect(resolve(Restart::FreeKick).shooterIndex==6,"Reemplazar al lanzador ausente por un jugador del once.");
+}
+
+void testPlayerHistoryRoundTrip() {
+    Career career;
+    career.currentSeason = 5;
+    career.allTeams.push_back(makeTeam("Casa", "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+    career.allTeams.push_back(makeTeam("Fuera", "primera division", 65, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam = &career.allTeams.front();
+    auto& player = career.myTeam->players.front();
+    player.seasonHistory = {{3, 6, 2, 1, 0, 1, 0, 62}, {4, 14, 7, 3, 5, 4, 1, 66}};
+    for (int week=1; week<=15; ++week) {
+        career.currentWeek = week;
+        player.currentForm = 30 + week;
+        player_dev::recordWeek(career);
+        player_dev::recordWeek(career);
+    }
+    career.currentWeek = 16;
+    player.onLoan = true;
+    player.parentClub = "Fuera";
+    player.loanWeeksRemaining = 4;
+    player.wageBeforeLoan = 4300000000LL;
+    auto& oldLoan = career.myTeam->players[1];
+    oldLoan.onLoan = true;
+    oldLoan.parentClub = "Fuera";
+    oldLoan.loanWeeksRemaining = 5;
+    oldLoan.wageBeforeLoan = -1;
+    ostringstream data;
+    expect(save_serialization::serializeCareer(data,career), "Debe guardarse la trayectoria.");
+    istringstream input(data.str());
+    Career loaded;
+    expect(save_serialization::deserializeCareer(input,loaded) && loaded.myTeam &&
+           loaded.myTeam->players.size()>=3,"Debe cargar la trayectoria de los jugadores.");
+    const auto& team = *loaded.myTeam;
+    const auto& first = team.players.front();
+    expect(first.wageBeforeLoan == 4300000000LL && first.seasonHistory.size()==2 &&
+           first.seasonHistory[0].season==3 && first.seasonHistory[1].assists==5 &&
+           first.seasonHistory[1].skill==66 && team.players[1].wageBeforeLoan == -1,
+           "Conservar la cesion y las cifras de cada temporada.");
+    for (int i=0; i<3; ++i) {
+        const auto& samples = team.players[i].weeklyProgress;
+        expect(samples.size()==player_dev::progressWeeks && samples.front().week==4 && samples.back().week==15,
+               "Conservar doce semanas sin duplicados para cedidos y jugadores propios.");
+    }
+    expect(first.weeklyProgress.front().form==34 && first.weeklyProgress.back().form==45,
+           "La forma debe corresponder a la semana registrada.");
+    string broken = data.str();
+    const auto marker = broken.find("|STATS1|2|");
+    expect(marker != string::npos, "Falta la seccion de estadisticas.");
+    broken.replace(marker,10,"|STATS1|999999|");
+    istringstream malformed(broken);
+    Career rejected;
+    expect(!save_serialization::deserializeCareer(malformed,rejected), "Rechazar un historial truncado.");
 }
 
 void testDailyAutosavePreservesPlayerAndMatchRecords() {
@@ -7278,6 +8365,85 @@ void testWeeklyWorldStateResolvesMinutesPromise() {
     expect(youngster.happiness >= 64, "Cumplir una promesa debe mejorar el estado del jugador.");
 }
 
+
+void testIndividualTrainingOptionsAndAdvice() {
+    using namespace development;
+    Player p = makeTeam("Plan", "primera division", 70, 3, 3, "Balanced", "Equilibrado").players.front();
+    p.injured = false;
+    p.stamina = 76;
+    p.skill = 65;
+    p.potential = 84;
+    for (const string pos : {"ARQ", "DEF", "MED", "DEL"}) {
+        p.position = pos;
+        const auto advice = individualTrainingAdvice(p);
+        expect(advice.plan == defaultDevelopmentPlanForPosition(pos) && !advice.reason.empty() &&
+               individualPlan(p, advice.plan) && individualGrowthBonus(p,advice.plan) > 0,
+               "El consejo del cuerpo tecnico debe concordar con el puesto y con el motor.");
+        expect((individualPlan(p,"Reflejos") != nullptr) == (pos == "ARQ"),
+               "Solo los arqueros deben tener un plan de reflejos.");
+        expect(individualGrowthBonus(p, "Creatividad") == (pos == "MED" ? 4 : 0),
+               "La especializacion de mediocampista debe respetar la posicion.");
+    }
+    p.stamina = 48;
+    p.developmentPlan = "Finalizacion";
+    expect(individualTrainingAdvice(p).plan == "Fisico", "La baja resistencia requiere trabajo fisico.");
+    p.injured = true;
+    expect(individualTrainingAdvice(p).plan == p.developmentPlan,
+           "El tecnico debe respetar el plan durante la recuperacion.");
+    p.injured = false;
+    p.potential = p.skill;
+    expect(individualTrainingAdvice(p).plan == p.developmentPlan,
+           "No se deben prometer subidas por encima del potencial actual.");
+}
+
+void testIndividualTrainingSelectionAndReload() {
+    Career career;
+    career.allTeams.push_back(makeTeam("Enero", "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+    career.allTeams.push_back(makeTeam("Rival", "primera division", 71, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam = career.getActiveTeamAt(0);
+    career.syncActiveHumanManager();
+    auto& keeper = career.myTeam->players[0];
+    auto& field = career.myTeam->players[1];
+    keeper.developmentPlan = "Equilibrado";
+    const auto instruction = keeper.individualInstruction;
+    const auto teamPlan = career.myTeam->trainingFocus;
+    const auto fieldPlan = field.developmentPlan;
+    const auto previous = career.newsFeed.size();
+    const int skill = keeper.skill;
+    expect(!setPlayerDevelopmentPlanService(career, field.name, "Reflejos").ok &&
+           !setPlayerDevelopmentPlanService(career, keeper.name, "Invalido").ok &&
+           !setPlayerDevelopmentPlanService(career, "Jugador ausente", "Fisico").ok &&
+           career.newsFeed.size() == previous, "Rechazar selecciones invalidas sin registrar cambios.");
+    expect(setPlayerDevelopmentPlanService(career,keeper.name,"Reflejos").ok &&
+           setPlayerDevelopmentPlanService(career,keeper.name,"Reflejos").ok &&
+           career.newsFeed.size() == previous + 1 && keeper.developmentPlan == "Reflejos",
+           "El cambio de plan debe registrar una sola noticia.");
+    expect(keeper.skill == skill && keeper.individualInstruction == instruction &&
+           career.myTeam->trainingFocus == teamPlan && field.developmentPlan == fieldPlan,
+           "No alterar el nivel, la tactica ni el plan de otro jugador.");
+    ostringstream output;
+    expect(save_serialization::serializeCareer(output,career),"Debe poder guardarse el nuevo plan.");
+    Career loaded;
+    istringstream input(output.str());
+    expect(save_serialization::deserializeCareer(input,loaded) && loaded.myTeam &&
+           loaded.myTeam->players.front().developmentPlan == "Reflejos",
+           "La recarga debe conservar el entrenamiento individual.");
+}
+
+void testIndividualTrainingWeeklyImpact() {
+    auto player = makeTeam("Puesto", "primera division", 69, 3, 3, "Balanced", "Equilibrado").players[0];
+    player.position = "ARQ";
+    expect(development::individualGrowthBonus(player,"Reflejos") == 5 &&
+           development::individualGrowthBonus(player,"Defensa") == 4 &&
+           development::individualGrowthBonus(player,"Equilibrado") == 0 &&
+           development::individualGrowthBonus(player,"Fisico") == 3 &&
+           development::individualGrowthBonus(player,"Liderazgo") == 2,
+           "El arquero debe aprovechar Reflejos en el calculo semanal y mensual.");
+    Career unemployed;
+    expect(!setPlayerDevelopmentPlanService(unemployed,player.name,"Reflejos").ok,
+           "Un entrenador sin club no puede asignar planes.");
+}
 
 void testWeeklyTrainingScheduleAdaptsToCongestion() {
     Team team = makeTeam("Microciclo FC", "primera division", 70, 4, 4, "Pressing", "Juego directo", 700000);
@@ -7702,13 +8868,13 @@ void testCareerDailyCalendarDefaults() {
     expect(
         career.currentDate.year == 2026 &&
         career.currentDate.month == 1 &&
-        career.currentDate.day == 30,
-        "La carrera debe comenzar el 30 de enero de 2026."
+        career.currentDate.day == 1 && footballito_calendar::isPreseason(career),
+        "La carrera debe comenzar el 1 de enero de 2026."
     );
 
     expect(
-        footballito_calendar::dayOfWeek(career.currentDate) == 5,
-        "La fecha inicial debe corresponder a viernes."
+        footballito_calendar::dayOfWeek(career.currentDate) == 4,
+        "La fecha inicial debe corresponder a jueves."
     );
 
     expect(
@@ -7722,8 +8888,8 @@ void testCareerDailyCalendarDefaults() {
     );
 
     expect(
-        career.currentDay == 5,
-        "La carrera debe comenzar en el primer dia de la semana."
+        career.currentDay == 4,
+        "El dia inicial debe coincidir con el calendario."
     );
 }
 void testCareerDailyCalendarSaveCompatibility() {
@@ -8039,8 +9205,309 @@ void testCareerProjectedLeagueFixtureDates() {
     );
 }
 
+void testLeagueWeekdayDistribution() {
+    using namespace footballito_calendar;
+    for (size_t count = 1; count <= 12; ++count) {
+        int visits[7] = {};
+        for (int week = 2; week <= 8; ++week) {
+            int matches[7] = {};
+            for (size_t i = 0; i < count; ++i) {
+                const int day = leagueWeekday(1, week, i, count);
+                expect(day >= 1 && day <= 7, "El dia debe pertenecer a la semana.");
+                ++matches[day - 1];
+                ++visits[day - 1];
+            }
+            for (int number : matches) {
+                expect(number >= static_cast<int>(count / 7) &&
+                       number <= static_cast<int>((count + 6) / 7),
+                       "Los partidos deben quedar repartidos de forma equilibrada.");
+            }
+        }
+        for (int number : visits) {
+            expect(number == static_cast<int>(count), "Los dias deben rotar entre jornadas.");
+        }
+    }
+    for (size_t i = 0; i < 8; ++i) {
+        const int day = leagueWeekday(1, 1, i, 8);
+        expect(day >= 5 && day <= 7, "La carrera empieza un viernes.");
+    }
+    expect(projectedLeagueMatchDateLabel({2028, 2, 28}, 3, 3, 2) == "Mar 29/02/2028" &&
+           projectedLeagueMatchDateLabel({2026, 1, 31}, 1, 2, 1) == "Lun 02/02/2026",
+           "Las fechas entre semana deben respetar el calendario.");
+}
+
+void prepareDistributedLeagueWeek(Career& career) {
+    for (const string division : {"primera division", "primera b"}) {
+        career.divisions.push_back({division, "data/LigaChilena/" + division, division});
+        for (int i = 0; i < 14; ++i) {
+            Team team = makeTeam(division + " FC " + to_string(i), division, 70, 3, 3,
+                                 "Balanced", "Equilibrado", 700000);
+            team.tiebreakerSeed = i + 1;
+            career.allTeams.push_back(team);
+        }
+    }
+    career.currentSeason = 1;
+    career.currentWeek = 2;
+    career.currentDate = {2026, 2, 2};
+    career.currentDay = 1;
+    career.setActiveDivision("primera division");
+    career.cupActive = false;
+    career.myTeam = career.getActiveTeamAt(career.schedule.at(1).at(0).first);
+    career.syncActiveHumanManager();
+}
+
+void testLeagueDailyResultsAndReload() {
+    using namespace footballito_calendar;
+    Career original, restored;
+    prepareDistributedLeagueWeek(original);
+    Career* current = &original;
+    const auto fixture = nextManagedFixture(original);
+    expect(fixture.week == 2 && fixture.weekday == 4, "El equipo debe jugar el jueves.");
+    original.myTeam->players.front().matchesSuspended = 2;
+    const int contract = original.myTeam->players.front().contractWeeks;
+    int points = 0;
+    for (int day = 1; day <= 7; ++day) {
+        expect(canPlayManagedLeagueMatchToday(*current) == (day == 4),
+               "Jugar partido solo se habilita el dia del club.");
+        if (day == 4) {
+            expect(playScheduledCareerMatchService(*current).ok &&
+                   current->currentDate.day == 5 && !current->leagueMatchesPlayedThisWeek,
+                   "El partido del jueves no debe cerrar la jornada ni avanzar la fecha.");
+            points = current->myTeam->points;
+            expect(current->myTeam->players.front().matchesSuspended == 1,
+                   "La suspension se descuenta al jugar.");
+            ostringstream output;
+            expect(save_serialization::serializeCareer(output, *current),
+                   "La jornada parcial debe poder guardarse.");
+            istringstream input(output.str());
+            expect(save_serialization::deserializeCareer(input, restored) && restored.myTeam,
+                   "La jornada parcial debe poder recuperarse.");
+            current = &restored;
+            expect(!playScheduledCareerMatchService(*current).ok &&
+                   nextManagedFixture(*current).week == 3,
+                   "Al cargar debe aparecer el siguiente rival sin repetir el partido.");
+        }
+        expect(current->myTeam->players.front().contractWeeks == contract,
+               "El contrato solo cambia al cerrar el domingo.");
+        expect(simulateCareerDayService(*current).ok, "El calendario debe avanzar cada dia.");
+        for (const string division : {"primera division", "primera b"}) {
+            int results = 0;
+            for (const auto& match : current->worldMatchHistory) {
+                if (match.competition != "Liga" || match.divisionId != division) continue;
+                ++results;
+                expect(match.week == 2 && match.playedDate == to_string(results + 1) + "/2/2026",
+                       "Cada division debe disputar un partido por dia en la fecha correcta.");
+            }
+            expect(results == day, "No debe faltar ni repetirse un encuentro al avanzar.");
+        }
+    }
+    expect(current->currentWeek == 3 && current->currentDay == 1 &&
+           current->myTeam->points == points && current->myTeam->players.front().matchesSuspended == 1 &&
+           current->myTeam->players.front().contractWeeks == contract - 1,
+           "El domingo debe cerrar la semana una sola vez y conservar puntos y sanciones.");
+    for (const auto& team : current->allTeams) {
+        expect(team.wins + team.draws + team.losses == 1, "Cada club debe jugar una sola vez.");
+    }
+}
+
+void testLeagueDailyAndWeeklySimulationAgree() {
+    Career daily, weekly;
+    setRandomSeed(31);
+    prepareDistributedLeagueWeek(daily);
+    setRandomSeed(31);
+    prepareDistributedLeagueWeek(weekly);
+    CareerRuntimeContext runtime = currentCareerRuntimeContext();
+    runtime.presentation = WeekSimulationPresentation::Compact;
+    ScopedCareerRuntimeContext scope(runtime);
+    setRandomSeed(31);
+    bool advanced = true;
+    for (int day = 1; day <= 7; ++day) {
+        if (footballito_calendar::canPlayManagedLeagueMatchToday(daily)) {
+            advanced = playScheduledCareerMatchService(daily).ok && advanced;
+        }
+        advanced = simulateCareerDayService(daily).ok && advanced;
+    }
+    setRandomSeed(31);
+    const auto result = simulateCareerWeekService(weekly);
+    resetRandomSeed();
+    expect(advanced && result.ok && daily.worldMatchHistory.size() == 14 &&
+           weekly.worldMatchHistory.size() == 14,
+           "Ambas formas de avanzar deben completar los catorce encuentros.");
+    for (size_t i = 0; i < daily.worldMatchHistory.size(); ++i) {
+        const auto& a = daily.worldMatchHistory[i];
+        const auto& b = weekly.worldMatchHistory.at(i);
+        expect(a.playedDate == b.playedDate && a.homeTeam == b.homeTeam &&
+               a.awayTeam == b.awayTeam && a.homeGoals == b.homeGoals && a.awayGoals == b.awayGoals,
+               "La simulacion diaria y semanal deben respetar el mismo orden, fechas y marcadores.");
+    }
+}
+
+void testLeagueWeekFromMidweek() {
+    Career career;
+    prepareDistributedLeagueWeek(career);
+    // Una partida anterior puede llegar al miércoles con toda la jornada pendiente.
+    career.currentDate = {2026, 2, 4};
+    career.currentDay = 3;
+    expect(simulateCareerDayService(career).ok && career.worldMatchHistory.size() == 6,
+           "Deben recuperarse los pendientes del lunes y martes en ambas divisiones.");
+    expect(playScheduledCareerMatchService(career).ok, "Debe jugarse el jueves.");
+    expect(simulateCareerWeekService(career).ok && career.currentDay == 1 &&
+           career.currentDate.day == 9 && career.currentWeek == 3,
+           "Simular la semana debe terminar el lunes siguiente.");
+    int results[7] = {};
+    for (const auto& record : career.worldMatchHistory) {
+        if (record.competition != "Liga") continue;
+        expect(record.week == 2 && record.playedDate.size() >= 1, "Cada partido debe tener fecha.");
+        const int index = stoi(record.playedDate) - 2;
+        expect(index >= 2 && index < 7, "La fecha debe estar entre el miercoles y el domingo.");
+        ++results[index];
+    }
+    expect(results[2] == 6 && results[3] == 2 && results[4] == 2 &&
+           results[5] == 2 && results[6] == 2,
+           "El avance semanal debe respetar la fecha de cada encuentro sin repetir resultados.");
+}
+
+void preparePreseason(Career& career) {
+    for (int i = 0; i < 8; ++i) {
+        career.allTeams.push_back(makeTeam("Enero " + to_string(i), "primera division",
+                                          72, 3, 3, "Balanced", "Equilibrado", 2000000));
+    }
+    career.setActiveDivision("primera division");
+    career.myTeam = career.getActiveTeamAt(0);
+    career.syncActiveHumanManager();
+    career.initializeSeasonCup();
+    career.myTeam->trainingFocus = "Fisico";
+}
+
+void testPreseasonFullJanuary() {
+    using namespace footballito_calendar;
+    Career career;
+    preparePreseason(career);
+    const auto cupRound = career.cupRound;
+    const auto confidence = career.boardConfidence;
+    const auto contract = career.myTeam->players.front().contractWeeks;
+    const auto initialBudget = career.myTeam->budget;
+    int friendlies = 0;
+    for (int day = 1; day < 30; ++day) {
+        const bool matchDay = day == 10 || day == 17 || day == 24;
+        expect(career.currentDate.day == day && isPreseason(career) && career.currentWeek == 1 &&
+               career.currentDay == dayOfWeek(career.currentDate) && transfer_market::isTransferWindowOpen(career),
+               "La pretemporada debe conservar la fecha, jornada inicial y mercado abierto.");
+        expect(!canPlayManagedLeagueMatchToday(career) && canPlayManagedMatchToday(career) == matchDay,
+               "Solo deben habilitarse los amistosos de enero.");
+        if (matchDay) {
+            ++friendlies;
+            expect(playScheduledCareerMatchService(career).ok &&
+                   !playScheduledCareerMatchService(career).ok && career.currentDate.day == day &&
+                   career.lastMatchCenter.competitionLabel == "Amistoso",
+                   "Un amistoso se juega una vez y conserva el dia y la ficha.");
+        }
+        expect(simulateCareerDayService(career).ok, "Se debe poder avanzar cada dia de enero.");
+        expect(career.worldMatchHistory.size() == static_cast<size_t>(friendlies * 4) &&
+               !career.leagueMatchesPlayedThisWeek && career.cupRound == cupRound &&
+               career.boardConfidence == confidence, "No debe haber partidos oficiales ni cambios de directiva.");
+        if (day == 4) {
+            expect(career.myTeam->players.front().contractWeeks == contract - 1 &&
+                   career.myTeam->budget != initialBudget, "El domingo debe actualizar contratos y finanzas.");
+        }
+    }
+    expect(!isPreseason(career) && career.currentWeek == 1 && career.currentDay == 5 &&
+           career.currentDate.day == 30 && career.myTeam->players.front().contractWeeks == contract - 4,
+           "El viernes 30 debe empezar la liga tras cuatro cierres.");
+    for (const auto& match : career.worldMatchHistory) {
+        expect(match.competition == "Amistoso" && match.round >= 1 && match.round <= 3 &&
+               match.playedDate == to_string(3 + match.round * 7) + "/1/2026",
+               "El historial debe distinguir fecha y numero de cada amistoso.");
+    }
+    for (const auto& team : career.allTeams) {
+        expect(team.points == 0 && team.wins + team.draws + team.losses == 0 &&
+               team.goalsFor == 0 && team.goalsAgainst == 0, "La tabla debe seguir en cero.");
+        for (const auto& player : team.players) {
+            expect(player.matchesPlayed == 0 && player.goals == 0 && player.assists == 0 &&
+                   player.seasonYellowCards == 0 && player.seasonRedCards == 0,
+                   "Los amistosos no deben alterar las estadisticas oficiales.");
+        }
+    }
+    expect(simulateCareerDayService(career).ok && career.worldMatchHistory.size() > 12 &&
+           career.worldMatchHistory[12].competition == "Liga" &&
+           career.worldMatchHistory[12].playedDate == "30/1/2026",
+           "Los primeros partidos oficiales deben disputarse el viernes 30.");
+}
+
+void testPreseasonTrainingAndMatchCenter() {
+    Career career;
+    preparePreseason(career);
+    expect(setTrainingFocusService(career, "Resistencia").ok &&
+           career.myTeam->trainingFocus == "Resistencia", "Debe poder elegirse el trabajo fisico.");
+    expect(setTrainingFocusService(career, "Tactico").ok &&
+           !setTrainingFocusService(career, "desconocido").ok &&
+           career.myTeam->trainingFocus == "Tactico", "El plan tactico debe admitir solo opciones validas.");
+    for (auto& p : career.myTeam->players) {
+        p.tacticalDiscipline = 30;
+        p.age = 21;
+    }
+    career.currentDate = {2026, 1, 4};
+    career.currentDay = 7;
+    expect(simulateCareerDayService(career).ok && career.myTeam->players.front().tacticalDiscipline > 30,
+           "El plan elegido debe entrenar al plantel el domingo de pretemporada.");
+    career.currentDate = {2026, 1, 10};
+    career.currentDay = 6;
+    const auto* rival = footballito_calendar::nextManagedFixture(career).opponent;
+    static int updates;
+    updates = 0;
+    CareerRuntimeContext runtime = currentCareerRuntimeContext();
+    runtime.presentation = WeekSimulationPresentation::MatchCenter;
+    runtime.liveMatchState = [](const string&, const string&, const match_engine::InteractiveMatchState&) {
+        ++updates;
+    };
+    runtime.liveMatchDecision = [](const match_engine::InteractiveMatchState&) {
+        return match_engine::ManagerDecision{};
+    };
+    ScopedCareerRuntimeContext scope(runtime);
+    expect(rival && playScheduledCareerMatchService(career).ok && updates > 0 &&
+           career.lastMatchCenter.opponentName == rival->name &&
+           career.lastMatchCenter.competitionLabel == "Amistoso",
+           "El Match Center debe dirigir y registrar el amistoso contra el rival anunciado.");
+    expect(any_of(career.newsFeed.begin(), career.newsFeed.end(), [](const string& news) {
+               return news.find("[Cantera] Juveniles que jugaron el amistoso") != string::npos;
+           }), "La cantera debe informar de los jovenes que participaron.");
+    for (const auto& player : career.myTeam->players) {
+        expect(player.matchesPlayed == 0 && player.startsThisSeason == 0,
+               "Los amistosos interactivos no deben contabilizar titularidades oficiales.");
+    }
+}
+
+void testPreseasonReloadAndWeeklyAdvance() {
+    using namespace footballito_calendar;
+    Career original;
+    preparePreseason(original);
+    original.currentDate = {2026, 1, 10};
+    original.currentDay = 6;
+    expect(playScheduledCareerMatchService(original).ok, "Se necesita un amistoso disputado.");
+    ostringstream output;
+    expect(save_serialization::serializeCareer(output, original), "Debe poder guardarse el amistoso.");
+    Career loaded;
+    istringstream input(output.str());
+    expect(save_serialization::deserializeCareer(input, loaded) && loaded.myTeam,
+           "Debe poder cargarse la pretemporada.");
+    expect(!playScheduledCareerMatchService(loaded).ok && nextManagedFixture(loaded).friendlyDay == 17,
+           "La recarga no debe repetir un amistoso.");
+    for (int date : {12, 19, 26, 30}) {
+        expect(simulateCareerWeekService(loaded).ok && loaded.currentWeek == 1 &&
+               loaded.currentDate.day == date, "El avance semanal debe detenerse al inicio de liga.");
+    }
+    expect(loaded.worldMatchHistory.size() == 12 && !isPreseason(loaded) &&
+           nextManagedFixture(loaded).week == 1, "La recarga semanal debe conservar los tres amistosos.");
+}
+
+void enterLeagueOpeningDay(Career& career) {
+    career.currentDate = footballito_calendar::leagueStart;
+    career.currentDay = footballito_calendar::dayOfWeek(career.currentDate);
+}
+
 void testCareerDailyAdvanceService() {
     Career career;
+    enterLeagueOpeningDay(career);
 
     career.allTeams.push_back(
         makeTeam(
@@ -8084,7 +9551,7 @@ void testCareerDailyAdvanceService() {
         career.currentDate.month == 1 &&
         career.currentDate.day == 30 &&
         career.currentDay == 5,
-        "La carrera debe comenzar el viernes 30 de enero."
+        "La liga debe comenzar el viernes 30 de enero."
     );
 
     ServiceResult saturday =
@@ -8324,6 +9791,8 @@ void testCareerScheduledMatchCanBePlayedSeparately() {
     ServiceResult early =
         playScheduledCareerMatchService(career);
 
+    expect(career.myTeam->players.front().weeklyProgress.empty(),
+           "Un intento de jugar antes de la fecha no debe crear historial.");
     expect(
         !early.ok &&
         career.myTeam->points == originalPoints &&
@@ -8342,9 +9811,13 @@ void testCareerScheduledMatchCanBePlayedSeparately() {
         "El boton Jugar partido debe activarse el domingo."
     );
 
+    const int formBefore = career.myTeam->players.front().currentForm;
     ServiceResult played =
         playScheduledCareerMatchService(career);
 
+    expect(career.myTeam->players.front().weeklyProgress.size() == 1 &&
+               career.myTeam->players.front().weeklyProgress.front().form == formBefore,
+           "El historial debe recoger la forma previa al partido jugado por separado.");
     expect(
         played.ok &&
         career.leagueMatchesPlayedThisWeek,
@@ -8401,6 +9874,9 @@ void testCareerScheduledMatchCanBePlayedSeparately() {
         !career.leagueMatchesPlayedThisWeek,
         "El cierre no debe repetir partidos y debe reiniciar el estado."
     );
+    expect(career.myTeam->players.front().weeklyProgress.size() == 1 &&
+               career.myTeam->players.front().weeklyProgress.front().form == formBefore,
+           "Cerrar el domingo debe conservar una sola medicion de esa semana.");
 }
 
 void testCareerAlreadyPlayedWeekNotRepeated() {
@@ -13629,6 +15105,39 @@ void testMatchPreparationPlanServiceAppliesOpponentInstruction() {
            "El servicio debe explicar el plan aplicado y anexar checklist del asistente.");
 }
 
+void testMatchPreparationMatchesPreview() {
+    Career career;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+    career.allTeams.push_back(makeTeam("Visita", "primera division", 72, 4, 4, "Pressing", "Contra-presion"));
+    career.setActiveDivision("primera division");
+    career.myTeam = &career.allTeams.front();
+    career.schedule = {{{0,1}}};
+    career.currentWeek = 1;
+    for (auto& p : career.myTeam->players) p.fitness = 58;
+    auto& rival = career.allTeams.back();
+    struct Scenario { int line, width, pressure; const char* instruction; };
+    for (const auto& scenario : {Scenario{5,2,5,"Juego directo"}, Scenario{3,2,4,"Por bandas"},
+                                 Scenario{3,3,5,"Pausar juego"}, Scenario{2,4,2,"Contra-presion"}}) {
+        rival.defensiveLine = scenario.line;
+        rival.width = scenario.width;
+        rival.pressingIntensity = scenario.pressure;
+        career.managerStress.energy = 80;
+        const auto plan = matchPreparationFor(&rival);
+        expect(plan.instruction == scenario.instruction && !plan.reason.empty(), "El plan debe explicar la instruccion.");
+        const auto checklist = joinLines(buildNextOpponentPlanLines(career, 4));
+        expect(checklist.find("instruccion " + plan.instruction + " | entrenamiento " + plan.training) != string::npos,
+               "El informe y el servicio deben coincidir incluso con fatiga acumulada.");
+        const auto result = applyMatchPreparationPlanService(career);
+        expect(result.ok && career.myTeam->matchInstruction == plan.instruction &&
+               career.myTeam->trainingFocus == plan.training && career.managerStress.energy == 76,
+               "Aplicar exactamente la preparacion anunciada y descontar cuatro puntos de energia.");
+    }
+    career.schedule.clear();
+    career.managerStress.energy = 2;
+    expect(applyMatchPreparationPlanService(career).ok && career.myTeam->matchInstruction == "Equilibrado" &&
+           career.managerStress.energy == 0, "La preparacion general conserva el limite inferior de energia.");
+}
+
 void testMonthlyDevelopmentCycleImprovesStableProspects() {
     Team team = makeTeam("Cantera Pro", "primera division", 67, 3, 3, "Balanced", "Equilibrado", 860000);
     team.youthCoach = 82;
@@ -13737,6 +15246,8 @@ void testFootballitoWindowFrames() {
     WindowOwner host{createHost(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)};
     expect(host.handle != nullptr, "Se necesita una ventana de prueba.");
     dialogs::styleMain(host.handle);
+    expect(getWindowTextUtf8(host.handle) == "Chilean Footballito",
+           "La barra de titulo de Windows debe usar el nombre completo del juego.");
     const auto height = headerHeight(host.handle);
     expect(height > 10 && !(GetWindowLongPtrW(host.handle, GWL_STYLE) & WS_CAPTION),
            "El juego debe reservar su propia barra de titulo.");
@@ -13772,8 +15283,110 @@ void testFootballitoWindowFrames() {
     }
 }
 
+void testMatchViewLayout() {
+    using namespace gui_win32::match_ui;
+    for (const auto& client : {RECT{0,0,800,558}, RECT{0,0,1022,728}, RECT{0,0,1364,728}, RECT{0,0,1918,1040}}) {
+        for (int dpi : {96, 120, 144, 192}) {
+            const auto ui = layout(client, dpi);
+            expect(ui.broadcast.top > 0 && ui.broadcast.bottom < ui.formation.top &&
+                   ui.formation.bottom < ui.tactics.top &&
+                   ui.tactics.bottom < ui.instructions.top && ui.instructions.bottom < ui.actions.top &&
+                   ui.changes.bottom < ui.actions.top && ui.actions.bottom < ui.hint.top &&
+                   ui.hint.bottom <= client.bottom, "Los paneles del partido deben quedar separados.");
+            expect(ui.broadcast.bottom - ui.broadcast.top >= MulDiv(294, ui.dpi, 96),
+                   "La cancha debe seguir disponible al aumentar la escala de Windows.");
+            for (auto line : {ui.formation, ui.tactics, ui.instructions, ui.actions}) {
+                const int count = line.top == ui.actions.top ? 4 : 5;
+                for (int i = 0; i < count; ++i) {
+                    const auto r = slot(line, i, count);
+                    expect(r.left >= line.left && r.right <= line.right && r.bottom > r.top && r.right > r.left &&
+                           (i == 0 || slot(line, i-1, count).right < r.left),
+                           "Las opciones tácticas deben tener zonas de clic separadas.");
+                }
+            }
+        }
+    }
+}
+
+void testMatchViewSubstitutes() {
+    using namespace gui_win32;
+    struct Host {
+        HWND window;
+        HDC dc;
+        ~Host() { if (dc) DeleteDC(dc); if (window) DestroyWindow(window); }
+    } host{CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 1022, 728,
+                           nullptr, nullptr, GetModuleHandleW(nullptr), nullptr), CreateCompatibleDC(nullptr)};
+    expect(host.window && host.dc, "Se necesita un lienzo oculto para las sustituciones.");
+    AppState state;
+    state.window = host.window;
+    state.dpi = 120;
+    state.career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    state.career.myTeam = &state.career.allTeams.front();
+    state.simulationProgressActive = true;
+    state.simulationProgressPhase = "EN VIVO | 62' | Local 1 - 0 Visita";
+    auto& match = state.matchCenter;
+    match.live = match.paused = match.substitutionPanelOpen = true;
+    match.activeXi = state.career.myTeam->getStartingXIIndices();
+    match.availableBench = state.career.myTeam->getBenchIndices(7);
+    paintWindowChrome(state, host.dc);
+    expect(match.substitutionOutRects.size() == 11 && !match.availableBench.empty() &&
+           match.substitutionInRects.size() == match.availableBench.size(),
+           "A 125% de escala deben estar los once titulares y toda la banca.");
+    for (const auto& rows : {match.substitutionOutRects, match.substitutionInRects}) {
+        LONG previous = match.substitutionPanelRect.top;
+        for (const auto& r : rows) {
+            expect(r.top > previous && !IsRectEmpty(&r) && r.bottom < match.substitutionPanelRect.bottom &&
+                   r.bottom < match.continueRect.top, "Cada jugador debe conservar su propia zona de clic.");
+            previous = r.bottom;
+        }
+    }
+    match.activeXi[2] = -1;
+    paintWindowChrome(state, host.dc);
+    expect(IsRectEmpty(&match.substitutionOutRects.at(2)) && !IsRectEmpty(&match.substitutionOutRects.at(10)),
+           "Una posición vacía no debe desplazar los índices de los demás jugadores.");
+}
+
+void testMatchViewInstructions() {
+    using namespace gui_win32::match_ui;
+    const array<string, 5> expected{"Bloque bajo", "Equilibrado", "Por bandas", "Contra-presion", "Juego directo"};
+    for (size_t i = 0; i < tactics.size(); ++i) {
+        const auto slots = instructionSlots(tactics[i]);
+        set<string> choices;
+        for (auto index : slots) choices.insert(instructions.at(index));
+        expect(choices.size() == 5 && choices.count(expected[i]),
+               "Cada mentalidad debe ofrecer cinco instrucciones distintas e incluir la predeterminada.");
+    }
+}
+
+void testMatchViewReplay() {
+    using namespace footballito_match_modern_1454q5;
+    using namespace footballito_match_presentation_1454q14e;
+    Cache cache;
+    ViewData view;
+    view.homeTeam = "CSD Colo-Colo";
+    view.awayTeam = "Visita";
+    view.phase = "EN VIVO | 89' | CSD Colo-Colo 1 - 1 Visita";
+    view.detail = "Posesion 51%-49% | Tiros 5-3";
+    present(cache, view, false, 0, 89, 200);
+    const string goal = "EN VIVO | 90+2' | CSD Colo-Colo 2 - 1 Visita";
+    view.phase = goal;
+    view.detail = "Posesion 51%-49% | Tiros 6-3";
+    view.events = {"90' Gol del local"};
+    present(cache, view, true, 90, 90, 201);
+    expect(scoreFromPhase(view.phase) == "1 - 1" && statSegment(view.detail, "Tiros") == "5-3" &&
+           view.events.size() == 1 && view.events.front().find("Gol") == string::npos &&
+           clockLabel(view).find(L"Jugada") != wstring::npos,
+           "Durante la jugada se retienen el marcador, los tiros y el comentario del gol.");
+    view.phase = goal;
+    present(cache, view, false, 0, 90, 250);
+    expect(scoreFromPhase(view.phase) == "2 - 1" && clockLabel(view) == L"90+2′",
+           "El desenlace debe mostrar el gol y el tiempo añadido.");
+}
+
 void testScrollKeepsPartialPanelsVisible() {
     using namespace gui_win32;
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES};
+    expect(InitCommonControlsEx(&controls) != FALSE, "No se pudo inicializar la tabla de Cantera.");
     // La ventana queda oculta. Solo interesan las posiciones y regiones de Win32.
     struct WindowOwner {
         HWND handle;
@@ -13787,33 +15400,120 @@ void testScrollKeepsPartialPanelsVisible() {
     state.dpi = 96;
     state.summaryEdit = CreateWindowExW(0, L"EDIT", L"Informe", WS_CHILD | WS_VISIBLE | ES_MULTILINE,
                                         0, 0, 1, 1, state.window, nullptr, GetModuleHandleW(nullptr), nullptr);
-    expect(state.summaryEdit != nullptr, "No se pudo crear el control de prueba.");
+    state.squadList = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT,
+                                      0, 0, 1, 1, state.window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    expect(state.summaryEdit && state.squadList, "No se pudieron crear los controles de prueba.");
 
     for (GuiPage page : {GuiPage::Squad, GuiPage::Tactics, GuiPage::Calendar, GuiPage::League,
                          GuiPage::Transfers, GuiPage::Finances, GuiPage::Youth, GuiPage::Board, GuiPage::News}) {
         state.currentPage = page;
         state.pageScrollY = 0;
         layoutWindow(state);
-        const RECT start = state.layout.summaryPanel.body;
+        // En Cantera, la lista es el primer control desplazable bajo los indicadores.
+        HWND control = page == GuiPage::Youth ? state.squadList : state.summaryEdit;
+        const auto& panel = page == GuiPage::Youth ? state.layout.secondaryPanel : state.layout.summaryPanel;
+        const RECT start = panel.body;
         const RECT viewport = state.layout.scrollViewport;
+        // Un control puede pintarse en WM_WINDOWPOSCHANGED, antes de terminar el layout.
+        struct ClipTrace { LONG top; bool crossed; bool leaked; } trace{viewport.top, false, false};
+        SUBCLASSPROC observe = [](HWND control, UINT msg, WPARAM wp, LPARAM lp,
+                                 UINT_PTR, DWORD_PTR data) -> LRESULT {
+            if (msg == WM_WINDOWPOSCHANGED) {
+                auto& clip = *reinterpret_cast<ClipTrace*>(data);
+                const RECT box = childRectOnParent(control, GetParent(control));
+                if (box.top < clip.top && box.bottom > clip.top) {
+                    clip.crossed = true;
+                    RECT region{};
+                    const int kind = GetWindowRgnBox(control, &region);
+                    if (kind == ERROR || (kind != NULLREGION && box.top + region.top < clip.top)) {
+                        clip.leaked = true;
+                    }
+                }
+            }
+            return DefSubclassProc(control, msg, wp, lp);
+        };
+        expect(SetWindowSubclass(control, observe, 1, reinterpret_cast<DWORD_PTR>(&trace)) != FALSE,
+               "No se pudo observar el movimiento del panel.");
         state.pageScrollY = static_cast<int>(start.top - viewport.top) + 20;
         layoutWindow(state, true);
+        RemoveWindowSubclass(control, observe, 1);
+        expect(trace.crossed && !trace.leaked,
+               pageTitleFor(page) + " debe recortar el panel antes de que pueda pintar sobre los botones.");
 
         RECT region{};
-        const int kind = GetWindowRgnBox(state.summaryEdit, &region);
-        RECT bounds = childRectOnParent(state.summaryEdit, state.window);
+        const int kind = GetWindowRgnBox(control, &region);
+        RECT bounds = childRectOnParent(control, state.window);
         OffsetRect(&region, bounds.left, bounds.top);
         RECT expected{};
-        IntersectRect(&expected, &state.layout.summaryPanel.body, &viewport);
+        IntersectRect(&expected, &panel.body, &viewport);
         expect(kind == SIMPLEREGION && !IsRectEmpty(&expected) && EqualRect(&region, &expected),
-               pageTitleFor(page) + " debe mantener visible el resto del informe al cruzar el borde superior.");
+               pageTitleFor(page) + " debe mantener visible el resto del panel al cruzar el borde superior.");
 
         state.pageScrollY = 0;
         layoutWindow(state, true);
-        bounds = childRectOnParent(state.summaryEdit, state.window);
-        expect(EqualRect(&bounds, &start) && GetWindowRgnBox(state.summaryEdit, &region) == ERROR,
-               pageTitleFor(page) + " debe recuperar el informe completo al volver arriba.");
+        bounds = childRectOnParent(control, state.window);
+        expect(EqualRect(&bounds, &start) && GetWindowRgnBox(control, &region) == ERROR,
+               pageTitleFor(page) + " debe recuperar el panel completo al volver arriba.");
     }
+}
+
+void testTacticsScrollKeepsComboSizes() {
+    using namespace gui_win32;
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES};
+    expect(InitCommonControlsEx(&controls) != FALSE, "No se pudieron inicializar las tablas de Windows.");
+    int resizeCount = 0;
+    // El layout consulta IsWindowVisible. Mantener la ventana fuera del escritorio
+    // y sin foco para ejercitar los selectores reales de Windows.
+    struct WindowOwner {
+        HWND handle;
+        ~WindowOwner() { if (handle) DestroyWindow(handle); }
+    } host{CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"",
+                           WS_POPUP | WS_VSCROLL | WS_CLIPCHILDREN, -30000, -30000, 1366, 768,
+                           nullptr, nullptr, GetModuleHandleW(nullptr), nullptr)};
+    expect(host.handle != nullptr, "No se pudo crear la ventana de Tacticas.");
+    AppState state;
+    state.window = host.handle;
+    state.dpi = 120;
+    state.currentPage = GuiPage::Tactics;
+    state.career.allTeams.emplace_back();
+    state.career.myTeam = &state.career.allTeams.front();
+    auto combo = [&]() {
+        return CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
+                               0, 0, 100, 240, state.window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    };
+    state.tacticFormationCombo = combo();
+    state.tacticLineupSlotCombo = combo();
+    state.squadList = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT,
+                                      0, 0, 100, 150, state.window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    expect(state.tacticFormationCombo && state.tacticLineupSlotCombo && state.squadList,
+           "Se necesitan los dos selectores y la tabla de la convocatoria.");
+    ShowWindow(state.window, SW_SHOWNOACTIVATE);
+    layoutWindow(state);
+    SUBCLASSPROC observe = [](HWND control, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) -> LRESULT {
+        if (msg == WM_SIZE) ++*reinterpret_cast<int*>(data);
+        return DefSubclassProc(control, msg, wp, lp);
+    };
+    for (HWND control : {state.tacticFormationCombo, state.tacticLineupSlotCombo}) {
+        expect(SetWindowSubclass(control, observe, 1, reinterpret_cast<DWORD_PTR>(&resizeCount)) != FALSE,
+               "No se pudo observar el selector tactico.");
+    }
+    auto inViewport = [&](HWND control) {
+        RECT bounds = childRectOnParent(control, state.window), visible{};
+        return IntersectRect(&visible, &bounds, &state.layout.scrollViewport) != FALSE;
+    };
+    bool sawFormation = false, sawSlot = false;
+    for (int y = 0; y <= state.maxPageScrollY; y += 47) {
+        state.pageScrollY = y;
+        layoutWindow(state, true);
+        sawFormation |= inViewport(state.tacticFormationCombo);
+        sawSlot |= inViewport(state.tacticLineupSlotCombo);
+    }
+    state.pageScrollY = 0;
+    layoutWindow(state, true);
+    RemoveWindowSubclass(state.tacticFormationCombo, observe, 1);
+    RemoveWindowSubclass(state.tacticLineupSlotCombo, observe, 1);
+    expect(sawFormation && sawSlot, "Ambos selectores deben pasar por la zona visible.");
+    expect(resizeCount == 0, "Desplazar Tacticas solo debe mover los selectores.");
 }
 
 void testCompactCareerAndPinnedHeaders() {
@@ -14050,6 +15750,7 @@ void testCalendarModelShowsMatchPreparationPreview() {
         fullPhase.career.myTeam =
             fullPhase.career.findTeamByName("Fase Local");
         fullPhase.career.currentWeek = 1;
+        enterLeagueOpeningDay(fullPhase.career);
         fullPhase.career.schedule.clear();
         fullPhase.career.schedule.resize(26);
         for (auto& week : fullPhase.career.schedule) {
@@ -14077,6 +15778,7 @@ void testCalendarModelShowsMatchPreparationPreview() {
     expect(state.career.myTeam != nullptr, "La prueba de calendario necesita club usuario.");
     state.career.currentWeek = 1;
     state.career.schedule = {{{1, 0}}, {{0, 1}}, {{0, 1}}};
+    enterLeagueOpeningDay(state.career);
     state.career.myTeam->players[0].fitness = 55;
     state.career.myTeam->players[1].fatigueLoad = 65;
     state.career.myTeam->players[2].fatigueLoad = 68;
@@ -14137,6 +15839,7 @@ void testCalendarModelShowsMatchPreparationPreview() {
         stadiumCareer.findTeamByName("CD Universidad Católica");
 
     stadiumCareer.currentWeek = 1;
+    enterLeagueOpeningDay(stadiumCareer);
     stadiumCareer.schedule = {
         {{0, 1}},
         {{1, 0}},
@@ -14188,6 +15891,58 @@ void testCalendarModelShowsMatchPreparationPreview() {
         );
     }
 
+}
+
+void testPreseasonCalendarAndOpponent() {
+    using namespace footballito_calendar;
+    gui_win32::AppState state;
+    preparePreseason(state.career);
+    state.currentPage = gui_win32::GuiPage::Calendar;
+    state.currentFilter = "Proximos 5";
+    const auto upcoming = gui_win32::buildCalendarModel(state);
+    const auto& rows = upcoming.primary.rows;
+    expect(rows.size() == 5 && rows[0][0].find("Sáb 10/01/2026 ") == 0 && rows[0][1] == "Amistoso" &&
+           rows[1][0].find("Sáb 17/01/2026 ") == 0 && rows[2][0].find("Sáb 24/01/2026 ") == 0 &&
+           rows[3][0].find("J1 ") == 0 && rows[3][0].find("01/01/2026") == string::npos,
+           "Los amistosos deben preceder al debut oficial.");
+    expect(gui_win32::buildOpponentPreview(state.career).date == rows[0][0] &&
+           upcoming.summary.content.find("Pretemporada") != string::npos,
+           "La previa y el calendario deben mostrar el mismo amistoso.");
+    state.career.currentDate = {2026, 1, 10};
+    state.career.currentDay = 6;
+    expect(string(advanceButtonLabel(state.career)) == "Jugar amistoso" &&
+           playScheduledCareerMatchService(state.career).ok &&
+           string(advanceButtonLabel(state.career)) == "Avanzar día", "Debe cambiar el boton tras el amistoso.");
+    state.currentFilter = "Esta jornada";
+    const auto played = gui_win32::buildCalendarModel(state);
+    expect(played.primary.rows.size() == 3 && played.primary.rows[0][1].find(" - ") != string::npos &&
+           played.primary.rows[1][1] == "Pendiente", "El filtro debe conservar el marcador del amistoso.");
+    state.career.currentDate = {2026, 1, 25};
+    state.career.currentDay = 7;
+    const auto official = gui_win32::buildOpponentPreview(state.career);
+    expect(official.date == rows[3][0].substr(3) && !canPlayManagedMatchToday(state.career),
+           "El domingo anterior a la liga debe aparecer el debut oficial sin adelantarlo.");
+}
+
+void testCalendarCurrentRoundResults() {
+    gui_win32::AppState state;
+    prepareDistributedLeagueWeek(state.career);
+    state.currentPage = gui_win32::GuiPage::Calendar;
+    state.currentFilter = "Esta jornada";
+    expect(simulateCareerDayService(state.career).ok, "Debe avanzar hasta el martes.");
+    const auto model = gui_win32::buildCalendarModel(state);
+    const auto& rows = model.primary.rows;
+    expect(model.summary.content.find("1 de 7 partidos disputados") != string::npos &&
+           model.summary.content.find("Pendientes hoy: 1") != string::npos &&
+           rows.size() == 7 && rows[0][0].find("J2 Lun 02/02/2026 ") == 0 &&
+           rows[0][1].find(" - ") != string::npos && rows[1][1] == "Hoy" &&
+           rows[2][1] == "Pendiente" && rows[6][0].find("J2 Dom 08/02/2026 ") == 0,
+           "Esta jornada debe separar resultados, partidos de hoy y pendientes.");
+    state.currentFilter = "Proximos 5";
+    const auto upcoming = gui_win32::buildCalendarModel(state);
+    expect(upcoming.primary.rows[0][0].find("J2 Jue 05/02/2026 ") == 0 &&
+           upcoming.primary.rows[0][0] == "J2 " + gui_win32::buildOpponentPreview(state.career).date,
+           "Los proximos partidos deben usar la fecha del equipo.");
 }
 
 void testCalendarModelShowsUnemployedDivisionFixtures() {
@@ -14300,10 +16055,18 @@ void testCalendarModelShowsUnemployedDivisionFixtures() {
             "Deben distinguirse jornadas actuales y futuras."
         );
 
+        const auto hour = [&](int week,int club) {
+            return " " + footballito_calendar::hourLabel(footballito_calendar::kickoff(
+                career.currentSeason,week,"Calendario Laboral " + to_string(club)));
+        };
+        expect(model.primary.rows[0][0] == "J1 Vie 30/01/2026" + hour(1,1) &&
+               model.primary.rows[1][0] == "J1 Dom 01/02/2026" + hour(1,3) &&
+               model.primary.rows[2][0] == "J2 Jue 05/02/2026" + hour(2,2),
+               "El partido del miércoles a mediodía deja solo 66 horas tras el domingo de las 18 y se mueve al jueves.");
         for (const auto& row : model.primary.rows) {
             expect(
                 row.size() == 5 &&
-                row[0].find("Dom ") != string::npos &&
+                row[0].find("/2026") != string::npos &&
                 row[2].find(" vs ") != string::npos &&
                 row[3] == "No registrado",
                 "Las filas deben incluir fecha, dos clubes y estadio no registrado."
@@ -14560,6 +16323,830 @@ void testTransferFeedStaysMarketFocusedAcrossFilters() {
            "El feed de Transfers no debe abrirse a noticias generales por cambiar el filtro de jugadores.");
 }
 
+struct SearchSession {
+    explicit SearchSession(Career& career) { global_search::PlayerSearchEngine::initialize(&career); }
+    ~SearchSession() { global_search::PlayerSearchEngine::initialize(nullptr); }
+};
+
+void testTransferSearchTerms() {
+    using namespace gui_win32;
+    AppState state;
+    for (const string club : {"Local", "Audax Italiano", u8"\u00d1ublense", "O'Higgins", "Colo-Colo"}) {
+        state.career.allTeams.push_back(makeTeam(club, "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+    }
+    auto& teams = state.career.allTeams;
+    teams[1].players.front().name = u8"Tom\u00e1s Ahumada";
+    teams[2].players.front().name = u8"Tom\u00e1s Mu\u00f1oz";
+    teams[3].players.front().name = u8"Jos\u00e9 D\u00edaz";
+    teams[4].players.front().name = u8"Marti\u0301n P\u00e9rez";
+    state.career.setActiveDivision("primera division");
+    state.career.myTeam = state.career.findTeamByName("Local");
+    SearchSession session(state.career);
+    setTransferSearchActive(state, true);
+    auto search = [&](const string& text) {
+        state.globalSearchQuery = text;
+        refreshCurrentPage(state);
+        return state.currentModel.transferResults->size();
+    };
+    expect(search("TOMAS") == 2 && search(u8"TOM\u00c1S") == 2,
+           "La busqueda debe ignorar mayusculas y tildes sin perder homonimos.");
+    expect(search("  ahumada   AUDAX tomas ") == 1 && state.selectedTransferPlayer == u8"Tom\u00e1s Ahumada" &&
+               state.selectedTransferClub == "Audax Italiano",
+           "Las palabras pueden mezclar club y jugador en cualquier orden y conservar el nombre original.");
+    expect(search("nublense munoz") == 1 && state.selectedTransferClub == u8"\u00d1ublense" &&
+               search("ohiggins diaz") == 1 && search(u8"Jos\u00e9 O\u2019Higgins") == 1 &&
+               search("colo colo martin perez") == 1,
+           "La busqueda debe aceptar enes sin tilde, apostrofos, guiones y acentos separados.");
+    expect(search("tomas ohiggins") == 0 && search("...") == 0 && search("Local") == 0,
+           "Cada palabra debe corresponder al mismo objetivo o a su club y se excluye el equipo propio.");
+    setTransferSearchActive(state, true);
+    expect(state.globalSearchActive && state.globalSearchQuery.empty() && state.activeTransferPage() == 0 &&
+               state.currentModel.transferResults->size() == 72,
+           "Limpiar la consulta debe mantener el buscador abierto con todo el mercado.");
+}
+
+void testTransferMarketFilters() {
+    using namespace gui_win32;
+    AppState state;
+    auto& career = state.career;
+    for (const string club : {"Local", "Norte", "Sur"}) {
+        career.allTeams.push_back(makeTeam(club, "primera division", 70, 3, 3, "Balanced", "Equilibrado"));
+        for (auto& player : career.allTeams.back().players) {
+            player.age = 25;
+            player.contractWeeks = 52;
+        }
+    }
+    career.setActiveDivision("primera division");
+    career.myTeam = career.findTeamByName("Local");
+    auto& players = career.findTeamByName("Norte")->players;
+    players[0].contractWeeks = 20;
+    players[1].age = players[2].age = players[3].age = players[4].age = 24;
+    players[1].contractWeeks = 18;
+    players[2].contractWeeks = 19;
+    players[3].contractWeeks = 21;
+    players[4].contractWeeks = 19;
+    players[4].onLoan = true;
+    career.findTeamByName("Sur")->players.front().name = players[2].name;
+    const auto& model = state.currentModel;
+    auto filter = [&](const string& name) {
+        setCurrentPage(state, GuiPage::Transfers, name);
+        expect(state.currentFilter == name && state.transferPage == 0, "Debe existir el filtro " + name);
+    };
+    filter("Shortlist");
+    expect(model.transferTargets.empty() && !model.selectedTransferOnShortlist() &&
+               model.detail.content.find("pulsa Shortlist") != string::npos,
+           "Una shortlist vacia debe indicar como agregar jugadores.");
+    expect(shortlistPlayerService(career, "Norte", players[2].name).ok, "Se necesita un jugador en seguimiento.");
+    refreshCurrentPage(state);
+    expect(model.transferTargets.size() == 1 && model.infoLine == "1 jugador" && model.selectedTransferOnShortlist() &&
+               state.selectedTransferClub == "Norte" && model.detail.content.find("19 semanas") != string::npos,
+           "La shortlist debe actualizarse y distinguir jugadores del mismo nombre en clubes distintos.");
+    setTransferSearchActive(state, true);
+    expect(model.transferResults->size() == 35 && model.selectedTransferOnShortlist(),
+           "Buscar debe incluir el resto del mercado disponible.");
+    stepTransferPlayer(state, 1);
+    expect(!model.selectedTransferOnShortlist(), "El indicador de seguimiento debe cambiar con la ficha.");
+    setTransferSearchActive(state, false);
+    expect(state.currentFilter == "Shortlist" && model.selectedTransferOnShortlist(),
+           "Volver a filtros debe recuperar el jugador en seguimiento.");
+    filter("Contrato corto");
+    expect(model.transferTargets.size() == 3 && model.summary.content.find("20 semanas") != string::npos &&
+               all_of(model.transferTargets.begin(), model.transferTargets.end(),
+                      [](const auto& item) { return item.contractRunningOut; }),
+           "Contrato corto debe respetar el limite del radar y excluir a los cedidos.");
+    filter(u8"Posible cesi\u00f3n");
+    expect(model.transferTargets.size() == 2 && model.summary.content.find("19 semanas") != string::npos &&
+               model.detail.content.find(u8"Posible cesi\u00f3n") != string::npos &&
+               all_of(model.transferTargets.begin(), model.transferTargets.end(), [&](const auto& item) {
+                   return item.availableForLoan && (item.player == players[2].name || item.player == players[3].name);
+               }),
+           "Las opciones de cesion deben respetar la edad y el contrato evaluados por el radar.");
+}
+
+void testTacticsBoardLayout() {
+    using namespace gui_win32;
+    AppState state;
+    state.career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    auto& team = state.career.allTeams.front();
+    state.career.myTeam = &team;
+    state.currentPage = GuiPage::Tactics;
+    state.dpi = 120;
+    for (const char* formation : {"4-4-2", "4-3-3", "5-3-2", "3-4-3"}) {
+        team.formation = formation;
+        ensureTacticsLineupDraft(state);
+        const auto slots = tacticLineupSlots(team.formation);
+        state.layout.scrollViewport = state.layout.primaryPanel.body = RECT{110, 125, 950, 495};
+        const auto board = tacticsBoardLayout(state);
+        expect(board.header.bottom <= board.advice.top && board.advice.bottom <= board.field.top &&
+               board.advice.bottom <= board.bench.top, "El consejo debe quedar fuera de los puestos de la cancha");
+        for (int i = 0; i < 18; ++i) {
+            const RECT& r = board.slots[i];
+            const POINT p{(r.left+r.right)/2, (r.top+r.bottom)/2};
+            expect(tacticsSlotAt(state,p)==i && !tacticsPlayerAt(state,i).empty() &&
+                   PtInRect(i<11 ? &board.field : &board.bench,p), "Cada tarjeta debe tener un único destino visible");
+            for (int j = 0; j < i; ++j) {
+                RECT overlap{};
+                expect(!IntersectRect(&overlap,&r,&board.slots[j]), "Los puestos no deben solaparse");
+            }
+            if (i>0 && i<11) {
+                expect((board.slots[i-1].left==r.left)==(slots[i-1].substr(0,3)==slots[i].substr(0,3)),
+                       "El campo debe respetar las líneas de la formación");
+            }
+        }
+        const POINT point{board.slots[0].left+1,board.slots[0].top+1};
+        state.layout.scrollViewport.top = point.y+1;
+        expect(tacticsSlotAt(state,point)<0, "Un puesto recortado no recibe clics fuera del área visible");
+        state.layout.scrollViewport.top = 125;
+        state.simulationProgressActive = true;
+        expect(tacticsSlotAt(state,point)<0, "La simulación bloquea la edición del once");
+        state.simulationProgressActive = false;
+    }
+}
+
+void testLineupPresetDraft() {
+    using namespace gui_win32;
+    AppState state;
+    auto& career = state.career;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    auto& team = career.allTeams.front();
+    career.myTeam = &team;
+    setCurrentPage(state,GuiPage::Tactics);
+    expect(saveLineupPreset(state,0) && !state.tacticLineupDraftDirty, "Guardar la convocatoria activa");
+    const auto original = state.tacticLineupDraftXI;
+    state.selectedPlayerName = original[2];
+    assignTacticLineupSlot(state,12);
+    const auto rotated = state.tacticLineupDraftXI;
+    expect(saveLineupPreset(state,1) && state.tacticLineupDraftDirty && team.preferredXI.empty(),
+           "Guardar una rotación no aplica el borrador");
+    team.lineupPresets[1].formation = "3-5-2";
+    discardTacticsLineup(state);
+    expect(loadLineupPreset(state,1) && tacticsFormation(state)=="3-5-2" && team.formation=="4-3-3" &&
+           state.tacticLineupDraftXI==rotated && buildTacticsAdvice(state,-1,-1).cards[4].slot=="MED 1",
+           "La cancha usa el nuevo dibujo sin cambiar el esquema activo");
+    setCurrentPage(state,GuiPage::Squad);
+    expect(!loadLineupPreset(state,0) && !saveLineupPreset(state,1),"No editar desde otra pantalla");
+    setCurrentPage(state,GuiPage::Tactics);
+    expect(tacticsFormation(state)=="3-5-2", "La formación en borrador se conserva al navegar");
+    discardTacticsLineup(state);
+    expect(tacticsFormation(state)=="4-3-3" && state.tacticLineupDraftXI==original &&
+           state.lineupDraftFormation.empty(), "Descartar recupera el once y el esquema anterior");
+    expect(loadLineupPreset(state,1), "Recuperar la rotación");
+    applyTacticsLineup(state);
+    expect(team.formation=="3-5-2" && team.preferredXI==rotated && !state.tacticLineupDraftDirty,
+           "Aplicar confirma formación y jugadores juntos");
+    state.selectedPlayerName = rotated[1];
+    assignTacticLineupSlot(state,18);
+    expect(!saveLineupPreset(state,0) && team.lineupPresets[0].starters==original,
+           "Guardar una convocatoria incompleta no borra el plan previo");
+    state.simulationProgressActive = true;
+    expect(!loadLineupPreset(state,0) && !saveLineupPreset(state,1), "No cambiar durante la simulación");
+    state.simulationProgressActive = false;
+    expect(loadLineupPreset(state,0), "Cargar principal");
+    resetCareerNavigation(state);
+    expect(state.lineupDraftFormation.empty() && !state.tacticLineupDraftDirty, "No heredar borradores entre carreras");
+}
+
+Team& prepareComparisonTeam(Career& career) {
+    enterLeagueOpeningDay(career);
+    career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    career.allTeams.push_back(makeTeam("Visita", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.currentWeek = 1;
+    career.cupActive = false;
+    career.schedule = {{{0,1}}};
+    auto& team = career.allTeams.front();
+    career.myTeam = &team;
+    auto& main = team.lineupPresets[0];
+    main.formation = "4-3-3";
+    for (size_t i = 0; i < team.players.size(); ++i) {
+        auto& p = team.players[i];
+        p.skill = p.attack = p.defense = 70;
+        p.fitness = 80;
+        p.fatigueLoad = 0;
+        (i < 11 ? main.starters : main.bench).push_back(p.name);
+    }
+    auto& rotation = team.lineupPresets[1];
+    rotation = main;
+    std::swap(rotation.starters[9],rotation.bench[5]);
+    return team;
+}
+
+void testOpponentPreview() {
+    using namespace gui_win32;
+    Career career;
+    auto& team = prepareComparisonTeam(career);
+    auto& rival = career.allTeams.back();
+    career.schedule = {{{1,0}}};
+    career.managerStress.energy = 78;
+    rival.defensiveLine = 5;
+    rival.formation = "4-3-3";
+    rival.preferredXI.clear();
+    for (int i = 0; i < 11; ++i) rival.preferredXI.push_back(rival.players[i].name);
+    for (auto& p : rival.players) {
+        p.skill = p.position == "DEF" ? 66 : p.position == "MED" ? 75 : 78;
+        p.currentForm = 70;
+    }
+    rival.players[8].skill = 84;
+    rival.players[9].skill = 90;
+    rival.players[10].skill = 99;
+    rival.players[10].injured = true;
+    rival.players[16].skill = 97;
+    rival.players[16].matchesSuspended = 2;
+    rival.preferredXI[10] = rival.players[17].name;
+    const auto saved = team.lineupPresets[0];
+    const auto view = buildOpponentPreview(career);
+    expect(view.name == rival.name && view.venue == "Visita" && !view.date.empty() &&
+           view.formation == "4-3-3" && view.risk >= 0 && view.risk <= 100 && !view.riskLabel.empty(),
+           "La previa debe coincidir con la fecha del calendario.");
+    expect(view.strengths[0] == 66 && view.strengths[1] == 75 && view.strengths[2] == 84 &&
+           view.keyPlayer == rival.players[9].name && view.keyPosition == "DEL" && view.keySkill == 90,
+           "El informe debe usar las medias del once probable y excluir bajas.");
+    expect(view.plan.instruction == "Juego directo" && view.currentInstruction == "Equilibrado" &&
+           team.matchInstruction == view.currentInstruction && team.trainingFocus == view.currentTraining &&
+           view.energy == 78 && career.managerStress.energy == 78 && team.lineupPresets[0].starters == saved.starters &&
+           view.lineups.recommended == compareLineups(career).recommended,
+           "El informe debe conservar la carrera y recoger el consejo de las alineaciones.");
+    career.schedule = {{{0,1}}};
+    expect(buildOpponentPreview(career).venue == "Local", "Mostrar correctamente la localia.");
+}
+
+void testOpponentPreviewMissingData() {
+    using namespace gui_win32;
+    Career career;
+    expect(buildOpponentPreview(career).name.empty(), "Sin club no puede haber una previa.");
+    prepareComparisonTeam(career);
+    for (auto& player : career.allTeams.back().players) player.matchesSuspended = 1;
+    const auto incomplete = buildOpponentPreview(career);
+    expect(!incomplete.name.empty() && incomplete.keyPlayer.empty() && !incomplete.strengths[0] &&
+           !incomplete.strengths[1] && !incomplete.strengths[2], "No inventar medias ni jugadores para un once vacio.");
+    career.schedule.clear();
+    const auto bye = buildOpponentPreview(career);
+    expect(bye.name.empty() && bye.date.empty() && bye.plan.instruction == "Equilibrado",
+           "Una semana sin rival de liga solo debe ofrecer preparacion general.");
+}
+
+void testLineupComparisonMetrics() {
+    using namespace gui_win32;
+    Career career;
+    auto& team = prepareComparisonTeam(career);
+    auto& p = team.players[9];
+    p.skill = 92;
+    p.fitness = 58;
+    p.attack = 81;
+    p.defense = 37;
+    team.players[1].fatigueLoad = 58;
+    const auto result = compareLineups(career);
+    const auto& a = result.sides[0];
+    const auto& b = result.sides[1];
+    expect(a.ready && b.ready && a.skill == 72 && a.fitness == 78 && a.attack == 71 && a.defense == 67,
+           "Los promedios deben usar a los once titulares de Principal.");
+    expect(b.skill == 70 && b.fitness == 80 && b.attack == 70 && b.defense == 70 &&
+           a.tired == 2 && b.tired == 1 && !a.misplaced && !b.misplaced,
+           "El cansancio del suplente no cuenta para Rotacion.");
+    team.lineupPresets[1].formation = "5-3-2";
+    team.players[5].secondaryPositions.clear();
+    team.players[8].secondaryPositions.clear();
+    expect(compareLineups(career).sides[1].misplaced == 2, "Revisar el encaje con la formacion guardada.");
+    team.players[5].secondaryPositions = {"DEF"};
+    team.players[8].secondaryPositions = {"MED"};
+    expect(compareLineups(career).sides[1].misplaced == 0, "Respetar las posiciones secundarias de los titulares.");
+}
+
+void testLineupComparisonAvailability() {
+    using namespace gui_win32;
+    Career career;
+    expect(compareLineups(career).recommended < 0, "No sugerir alineaciones sin club.");
+    auto& team = prepareComparisonTeam(career);
+    auto& main = team.lineupPresets[0];
+    team.lineupPresets[1] = {};
+    auto read = compareLineups(career);
+    expect(read.sides[0].ready && !read.sides[1].saved && read.recommended < 0 && !read.reason.empty(),
+           "Pedir la segunda alineacion antes de recomendar.");
+    team.players[9].injured = true;
+    team.players[9].matchesSuspended = 1;
+    team.players[11].matchesSuspended = 2;
+    main.bench.back() = "Jugador traspasado";
+    const auto saved = main;
+    team.lineupPresets[1] = main;
+    read = compareLineups(career);
+    expect(!read.sides[0].ready && read.recommended < 0 && read.sides[0].injured == 1 &&
+           read.sides[0].otherAbsences == 2, "Contar cada baja una vez en los 18 incluso sin relevos.");
+    for (int i = 0; i < 2; ++i) {
+        auto player = team.players[16];
+        player.name = "Refuerzo " + std::to_string(i);
+        team.players.push_back(player);
+    }
+    team.players[9].skill = 4;
+    read = compareLineups(career);
+    expect(read.sides[0].ready && read.sides[0].skill == 70 && read.sides[0].injured == 1 &&
+           read.sides[0].otherAbsences == 2 && read.recommended < 0,
+           "Comparar con los relevos que se cargaran y mantener las bajas de la lista guardada.");
+    expect(main.starters == saved.starters && main.bench == saved.bench && team.preferredXI.empty(),
+           "Consultar la comparacion no cambia la convocatoria ni los equipos guardados.");
+}
+
+void testLineupComparisonAdvice() {
+    using namespace gui_win32;
+    Career career;
+    auto& team = prepareComparisonTeam(career);
+    auto& rival = career.allTeams.back();
+    team.players[9].attack = team.players[16].defense = 92;
+    team.players[9].defense = team.players[16].attack = 48;
+    for (auto& player : rival.players) {
+        player.skill = player.position == "DEL" ? 90 : 65;
+        player.currentForm = 0;
+    }
+    auto read = compareLineups(career);
+    expect(read.opponent == rival.name && read.recommended == 1 && read.reason.find("defensa") != string::npos,
+           "Priorizar la defensa de Rotacion ante un rival de ataque fuerte.");
+    for (auto& player : rival.players) player.skill = player.position == "DEF" ? 90 : 65;
+    career.schedule = {{{1,0}}};
+    expect(compareLineups(career).recommended == 0, "Priorizar el ataque de Principal de visita ante una defensa fuerte.");
+    career.schedule.clear();
+    read = compareLineups(career);
+    expect(read.opponent.empty() && read.recommended < 0, "No inventar un rival ni desempatar equipos equivalentes.");
+    team.players[9].fatigueLoad = 60;
+    expect(compareLineups(career).recommended == 1, "Preferir al titular descansado.");
+    team.players[9].fatigueLoad = 0;
+    team.lineupPresets[0].bench.back() = "Exjugador";
+    expect(compareLineups(career).recommended == 1, "Desempatar por bajas de la convocatoria original.");
+}
+
+void testTacticsBoardAdvice() {
+    using namespace gui_win32;
+    AppState state;
+    state.currentPage = GuiPage::Tactics;
+    state.career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    Team& team = state.career.allTeams.front();
+    state.career.myTeam = &team;
+    auto& players = team.players;
+    for (int i = 0; i < 18; ++i) {
+        auto& p = players[i];
+        p.secondaryPositions.clear();
+        p.fitness = 80;
+        p.fatigueLoad = 0;
+        p.versatility = 50;
+        (i < 11 ? state.tacticLineupDraftXI : state.tacticLineupDraftBench).push_back(p.name);
+    }
+    const auto before = state.tacticLineupDraftXI;
+    players[4].fitness = 63;
+    players[5].fatigueLoad = 58;
+    players[6].fitness = 64;
+    players[6].fatigueLoad = 57;
+    players[8].position = "DEF";
+    players[9].position = "MED";
+    players[9].secondaryPositions = {"DEL"};
+    auto read = buildTacticsAdvice(state, -1, -1);
+    expect(read.starters==11 && read.averageFitness==77 && read.tired==2 &&
+           read.cards[4].tired && read.cards[5].tired && !read.cards[6].tired,
+           "Los avisos y la media deben usar el estado físico de los titulares");
+    expect(read.misplaced==1 && read.cards[8].misplaced && !read.cards[9].misplaced,
+           "Una posición secundaria válida no genera alerta");
+    expect(read.suggested<0 && !read.swapMisplaced, "Sin selección no se propone un intercambio");
+    expect(buildTacticsAdvice(state,0,11).suggested==11 && !buildTacticsAdvice(state,0,11).swapMisplaced,
+           "El arquero suplente debe poder cubrir el arco");
+    expect(buildTacticsAdvice(state,0,12).swapMisplaced && buildTacticsAdvice(state,12,0).swapMisplaced &&
+           buildTacticsAdvice(state,1,0).swapMisplaced, "La comparación debe revisar ambos sentidos del intercambio");
+    players[12].skill = 95;
+    players[13].skill = 75;
+    expect(buildTacticsAdvice(state,4,-1).suggested==12, "Se destaca el mejor relevo compatible");
+    players[12].injured = true;
+    players[13].matchesSuspended = 1;
+    players[14].secondaryPositions = {"DEF"};
+    players[14].fatigueLoad = 58;
+    players[15].secondaryPositions = {"DEF"};
+    players[15].fitness = 63;
+    read = buildTacticsAdvice(state,4,-1);
+    expect(read.suggested<0 && read.unavailable==2 && read.tired==2,
+           "Se excluyen suplentes lesionados, suspendidos o cansados, sin sumarlos a la fatiga del once");
+    players[15].fitness = 85;
+    expect(buildTacticsAdvice(state,4,-1).suggested==15,
+           "El suplente descansado con posición secundaria también puede entrar");
+    expect(state.tacticLineupDraftXI==before && team.preferredXI.empty() && !state.tacticLineupDraftDirty,
+           "Comparar no cambia ni la convocatoria ni el borrador");
+    std::swap(state.tacticLineupDraftXI[4],state.tacticLineupDraftBench[4]);
+    read = buildTacticsAdvice(state,4,-1);
+    expect(read.suggested<0 && read.tired==1 && read.cards[4].player==&players[15],
+           "Los avisos reflejan el borrador aunque aún no se haya aplicado");
+    team.formation = "3-5-2";
+    expect(buildTacticsAdvice(state,4,-1).cards[4].slot=="MED 1", "Se debe respetar la nueva formación");
+    state.tacticLineupDraftXI.clear();
+    state.tacticLineupDraftBench.clear();
+    read = buildTacticsAdvice(state,0,17);
+    expect(read.starters==0 && read.averageFitness==0 && read.suggested<0, "No se sugiere un cambio entre puestos libres");
+}
+
+void testTacticsBoardDraft() {
+    using namespace gui_win32;
+    AppState state;
+    auto& career = state.career;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    auto& team = career.allTeams.front();
+    career.myTeam = &team;
+    setCurrentPage(state,GuiPage::Tactics);
+    const auto xi = state.tacticLineupDraftXI, bench = state.tacticLineupDraftBench;
+    expect(xi.size()==11 && bench.size()==7, "Se debe cargar la convocatoria de la carrera");
+    state.selectedPlayerName = xi[3];
+    assignTacticLineupSlot(state, 12);
+    expect(state.tacticLineupDraftDirty && tacticsPlayerAt(state,3)==bench[1] && tacticsPlayerAt(state,12)==xi[3] &&
+           team.preferredXI.empty() && team.preferredBench.empty(), "Solo el borrador cambia al intercambiar jugadores");
+    state.tacticsPointer.selected = 3;
+    setCurrentPage(state,GuiPage::Squad);
+    setCurrentPage(state,GuiPage::Tactics);
+    expect(state.tacticsPointer.selected<0 && tacticsPlayerAt(state,3)==bench[1], "Navegar conserva solo el borrador");
+    discardTacticsLineup(state);
+    expect(!state.tacticLineupDraftDirty && state.tacticLineupDraftXI==xi && state.tacticLineupDraftBench==bench,
+           "Descartar debe recuperar titulares y suplentes");
+    state.selectedPlayerName = xi[4];
+    assignTacticLineupSlot(state, 1);
+    state.selectedPlayerName = bench[0];
+    assignTacticLineupSlot(state, 17);
+    applyTacticsLineup(state);
+    expect(team.preferredXI==state.tacticLineupDraftXI && team.preferredBench==state.tacticLineupDraftBench &&
+           tacticsPlayerAt(state,1)==xi[4] && tacticsPlayerAt(state,17)==bench[0] && !state.tacticLineupDraftDirty,
+           "Aplicar debe conservar el orden de ambas listas");
+    state.selectedPlayerName = bench[0];
+    assignTacticLineupSlot(state,18);
+    applyTacticsLineup(state);
+    expect(state.tacticLineupDraftDirty && team.preferredBench.size()==7 && tacticsPlayerAt(state,17).empty(),
+           "No se puede confirmar con el banco incompleto");
+    assignTacticLineupSlot(state,17);
+    for (auto& player : team.players) if (player.name==bench[0]) player.matchesSuspended=1;
+    assignTacticLineupSlot(state,2);
+    expect(tacticsPlayerAt(state,2)==xi[2], "Un suspendido no puede entrar al once");
+    resetCareerNavigation(state);
+    expect(state.tacticLineupDraftXI.empty() && !state.tacticLineupDraftDirty, "Otra carrera empieza sin borradores");
+}
+
+void setupYouthRoster(gui_win32::AppState& state) {
+    auto& career = state.career;
+    career.currentWeek = 8;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam = &career.allTeams.front();
+    auto& players = career.myTeam->players;
+    for (auto& p : players) p.age = 25;
+    auto youth = [&](int index, const string& name, int age, int skill, int potential, int matches) {
+        auto& p = players[index];
+        p.name = name;
+        p.age = age;
+        p.skill = skill;
+        p.potential = potential;
+        p.matchesPlayed = matches;
+        p.developmentPlan = "Fisico";
+    };
+    youth(0, "Andrés", 23, 80, 87, 0);
+    youth(1, "Pedro", 21, 70, 78, 4);
+    youth(2, "Iván", 18, 64, 76, 0);
+    youth(3, "Lucas", 24, 75, 91, 0);
+    players[3].onLoan = true;
+    players[1].weeklyProgress = {{5, 67, 50}, {7, 69, 55}};
+    players[2].weeklyProgress = {{7, 65, 54}};
+}
+
+void testYouthFiltersAndSummary() {
+    using namespace gui_win32;
+    AppState state;
+    setupYouthRoster(state);
+    const auto& view = state.currentModel.youth;
+    setCurrentPage(state, GuiPage::Youth, "Todos");
+    expect(view.visible == 3 && view.withoutMatches == 2 && view.averagePotential == 80 &&
+           view.name == "Andrés", "La cantera incluye hasta 23 años y comienza por el mayor potencial.");
+    setCurrentPage(state, GuiPage::Youth, "Sub-21");
+    expect(view.visible == 2 && view.averagePotential == 77 && view.name == "Pedro",
+           "La selección y las cifras deben pertenecer al grupo visible.");
+    setCurrentPage(state, GuiPage::Youth, "Elite");
+    expect(view.visible == 1 && view.name == "Pedro" && !view.withoutMatches,
+           "Elite incluye al juvenil de 21 con potencial 78.");
+    setCurrentPage(state, GuiPage::Youth, "Margen de 8 o más");
+    expect(view.visible == 2 && view.withoutMatches == 1, "El margen de ocho puntos es inclusivo.");
+    setCurrentPage(state, GuiPage::Youth, "Sin partidos");
+    expect(view.visible == 2 && view.withoutMatches == 2 && view.name == "Andrés",
+           "Sin partidos excluye a quienes ya han jugado esta temporada.");
+    setCurrentPage(state, GuiPage::Youth, "Cedidos");
+    expect(!view.visible && !view.averagePotential && view.name.empty() && state.currentModel.secondary.rows.empty() &&
+           state.selectedPlayerName.empty() && !selectedPlayerSheet(state),
+           "Un cedido de 24 años no debe generar filas ni dejar una ficha anterior.");
+    state.career.myTeam->players[1].onLoan = true;
+    refreshCurrentPage(state);
+    expect(view.visible == 1 && view.name == "Pedro", "Los cedidos juveniles siguen disponibles.");
+}
+
+void testYouthProgressAndAdvice() {
+    using namespace gui_win32;
+    AppState state;
+    setupYouthRoster(state);
+    auto& players = state.career.myTeam->players;
+    players[0].weeklyProgress = {{8, 72, 45}};
+    setCurrentPage(state, GuiPage::Youth, "Todos");
+    const auto& view = state.currentModel.youth;
+    const auto& rows = state.currentModel.secondary.rows;
+    expect(!view.baselineWeek && rows.at(0).at(6) == "—", "La semana actual no es una medición anterior.");
+    expect(rows.at(1).at(5) == "+8" && rows.at(1).at(6) == "+3" && rows.at(2).at(6) == "-1",
+           "El margen futuro y el cambio real de media deben distinguirse.");
+    players[1].injured = true;
+    setCurrentPage(state, GuiPage::Youth, "Elite");
+    expect(view.baselineWeek == 5 && view.skillChange == 3 && view.plan == "Físico" &&
+           view.unavailable && view.advice.find("Lesionado") != string::npos,
+           "La tarjeta debe usar la primera semana disponible y priorizar el alta médica.");
+    players[1].injured = false;
+    players[1].matchesSuspended = 1;
+    refreshCurrentPage(state);
+    expect(view.unavailable && view.advice.find("Sancionado") != string::npos &&
+           players[1].developmentPlan == "Fisico" && players[1].weeklyProgress.size() == 2,
+           "Revisar al jugador debe respetar el plan y su historial.");
+}
+
+void testYouthTableOrdering() {
+    using namespace gui_win32;
+    AppState state;
+    setupYouthRoster(state);
+    state.squadSort = {1, true};
+    setCurrentPage(state, GuiPage::Youth, "Todos");
+    const auto& rows = state.currentModel.secondary.rows;
+    NMLISTVIEW click{};
+    click.hdr.idFrom = IDC_SQUAD_LIST;
+    click.iSubItem = 5;
+    handleListColumnClick(state, click);
+    expect(rows.at(0).at(0) == "Iván" && rows.at(2).at(0) == "Andrés",
+           "Ordenar el margen debe comparar números, incluidos los de dos cifras.");
+    click.iSubItem = 6;
+    handleListColumnClick(state, click);
+    expect(rows.at(0).at(0) == "Pedro" && rows.at(2).at(6) == "—", "La mayor mejora se muestra primero.");
+    handleListColumnClick(state, click);
+    expect(rows.at(0).at(0) == "Iván" && rows.at(2).at(6) == "—", "Sin historial queda al final en ambos sentidos.");
+    click.iSubItem = 7;
+    handleListColumnClick(state, click);
+    const auto sheet = selectedPlayerSheet(state);
+    expect(rows.at(0).at(7) == "4" && sheet && sheet->name == "Andrés" && state.currentModel.youth.name == sheet->name,
+           "Ordenar por partidos conserva la selección y su ficha.");
+    setCurrentPage(state, GuiPage::Squad, "Todos");
+    expect(state.squadSort.column == 1 && state.squadSort.ascending &&
+           state.currentModel.secondary.columns.size() == 12 && rows.at(0).at(0) == "Iván",
+           "Plantilla conserva su propio orden y sus columnas.");
+}
+
+void testPlayerSheetSelection() {
+    using namespace gui_win32;
+    AppState state;
+    Career& career = state.career;
+    career.currentSeason = 4;
+    career.currentWeek = 8;
+    career.allTeams.push_back(makeTeam("Local", "primera division", 72, 3, 3, "Balanced", "Equilibrado"));
+    career.allTeams.push_back(makeTeam("Sur", "primera division", 71, 3, 3, "Balanced", "Equilibrado"));
+    career.setActiveDivision("primera division");
+    career.myTeam = &career.allTeams.front();
+    career.myTeam->scoutingChief = 10;
+    auto& local = career.myTeam->players[0];
+    local.age = 27;
+    auto& target = career.allTeams[1].players[0];
+    target.name = local.name;
+    target.weeklyProgress = {{6,68,48},{7,69,51}};
+    target.seasonHistory = {{2,11,4,0,1,1,0,63},{3,14,6,0,1,0,0,66}};
+    state.selectedPlayerName = local.name;
+    setCurrentPage(state,GuiPage::Squad,"Todos");
+    auto sheet = selectedPlayerSheet(state);
+    expect(sheet && !sheet->trainingPlan.empty(), "La ficha propia debe indicar el plan individual.");
+    expect(sheet && sheet->seasons.size()==1 && sheet->progress.size()==1 && sheet->attributes.size()==7 &&
+               sheet->progress.back().skill.label()==to_string(local.skill) && sheet->progress.back().week==8,
+           "Una partida antigua debe mostrar solo la medicion actual, sin rellenar huecos.");
+    setCurrentPage(state,GuiPage::Youth,"Sub-21");
+    sheet = selectedPlayerSheet(state);
+    expect(sheet && sheet->age<=21 && sheet->name!=local.name,"La ficha debe pertenecer a un juvenil visible.");
+    setCurrentPage(state,GuiPage::Squad,"Lesionados");
+    expect(!selectedPlayerSheet(state),"Un filtro sin jugadores no debe abrir la seleccion anterior.");
+    setCurrentPage(state,GuiPage::Transfers,"ARQ");
+    state.selectedTransferClub = "Sur";
+    state.selectedTransferPlayer = target.name;
+    updateTransferDetail(state,state.currentModel);
+    sheet = selectedPlayerSheet(state);
+    expect(sheet && sheet->trainingPlan.empty() && sheet->club=="Sur" && sheet->confidence<82 && sheet->progress.size()==3 &&
+               sheet->progress.back().skill.label()==transfer_briefing::scoutingAttributeLabel(target.skill,sheet->confidence) &&
+               sheet->attributes.front().second.low<sheet->attributes.front().second.high &&
+               sheet->progress.front().form.low<sheet->progress.front().form.high,
+           "El mercado debe usar el club correcto y los rangos de scouting en todos los graficos.");
+    expect(sheet->seasons.size()==3 && sheet->seasons[0].season==4 && sheet->seasons[1].season==3 &&
+           sheet->seasons[2].matches==11 && sheet->seasons[1].skill.low<sheet->seasons[1].skill.high,
+           "Ordenar de mas reciente a mas antigua y proteger la media historica.");
+    target.onLoan = true;
+    expect(!selectedPlayerSheet(state),"No abrir un objetivo que ya no esta disponible.");
+}
+
+void testTransferColumnSorting() {
+    using namespace gui_win32;
+    AppState state;
+    auto& career = state.career;
+    for (int i=0; i<4; ++i) {
+        career.allTeams.push_back(makeTeam("Club " + to_string(i), "primera division", 70-i, 3, 3,
+                                           "Balanced", "Equilibrado"));
+        for (int j=0; j<18; ++j) {
+            auto& p = career.allTeams.back().players[j];
+            p.value = (j+1) * 45000LL;
+            p.wage = 2000 + j * 3000;
+        }
+    }
+    career.setActiveDivision("primera division");
+    career.myTeam = &career.allTeams.front();
+    setCurrentPage(state, GuiPage::Transfers, "Todos");
+    const auto& model = state.currentModel;
+    const auto ranking = model.transferResults;
+    expect(ranking && ranking->size() == 54, "Se necesitan tres paginas para verificar el orden global.");
+    NMLISTVIEW click{};
+    click.hdr.idFrom = IDC_TABLE_LIST;
+    auto sortBy = [&](int column) {
+        click.iSubItem = column;
+        handleListColumnClick(state, click);
+    };
+    auto check = [&](int column, auto member) {
+        changeTransferPage(state, 2);
+        for (bool ascending : {true, false}) {
+            sortBy(column);
+            const auto ordered = model.transferResults;
+            expect(state.transferPage == 0 && ordered->size() == ranking->size() &&
+                       is_sorted(ordered->begin(), ordered->end(), [&](const auto& a, const auto& b) {
+                           return ascending ? a.*member < b.*member : b.*member < a.*member;
+                       }), "Debe ordenar el mercado completo en ambos sentidos por columna " + to_string(column));
+            changeTransferPage(state, 1);
+            expect(model.transferResults == ordered && state.selectedTransferPlayer == ordered->at(20).player &&
+                       state.selectedTransferClub == ordered->at(20).club && model.selectedTransferIndex == 20,
+                   "La pagina dos y su ficha deben seguir el nuevo orden.");
+        }
+        sortBy(column);
+        expect(model.transferResults == ranking && state.transferSort.column == -1,
+               "El tercer clic debe recuperar la prioridad del radar sin recalcular objetivos.");
+    };
+    check(0,&TransferPreviewItem::player);
+    check(1,&TransferPreviewItem::position);
+    check(2,&TransferPreviewItem::age);
+    check(3,&TransferPreviewItem::skill);
+    check(4,&TransferPreviewItem::potential);
+    check(5,&TransferPreviewItem::expectedFee);
+    check(6,&TransferPreviewItem::expectedWage);
+    check(7,&TransferPreviewItem::scoutingConfidence);
+    check(8,&TransferPreviewItem::marketLabel);
+    check(9,&TransferPreviewItem::expectedRole);
+    check(10,&TransferPreviewItem::club);
+    sortBy(5);
+    changeTransferPage(state, 1);
+    const auto remembered = state.selectedTransferPlayer;
+    setTransferSearchActive(state,true);
+    sortBy(2);
+    setTransferSearchActive(state,false);
+    expect(state.transferPage == 1 && model.appliedTransferSort.column == 5 &&
+               state.selectedTransferPlayer == remembered, "Buscar no debe reemplazar el orden del mercado.");
+    state.actionInProgress = true;
+    sortBy(2);
+    state.actionInProgress = false;
+    sortBy(99);
+    expect(state.transferPage == 1 && state.transferSort.column == 5, "Ignorar cambios bloqueados o invalidos.");
+    resetCareerNavigation(state);
+    expect(state.transferSort.column == -1 && state.transferSearchSort.column == -1, "No heredar orden entre carreras.");
+}
+
+void testCombinedTransferFiltersAndComparison() {
+    using namespace gui_win32;
+    AppState state;
+    auto& career = state.career;
+    for (const string name : {"Local", "Norte", "Sur", "Este"}) {
+        career.allTeams.push_back(makeTeam(name, "primera division", 68, 3, 3, "Balanced", "Equilibrado"));
+    }
+    career.setActiveDivision("primera division");
+    career.myTeam = &career.allTeams.front();
+    career.myTeam->scoutingChief = 15;
+    for (auto& team : career.allTeams) {
+        auto& p = team.players[1];
+        p.name = u8"Jos\u00e9 Rojas";
+        p.position = "DEF";
+        p.age = 23;
+        p.contractWeeks = 20;
+        p.skill = 68;
+        p.potential = 75;
+    }
+    SearchSession session(career);
+    setCurrentPage(state, GuiPage::Transfers, "Todos");
+    changeTransferPage(state, 2);
+    const auto& model = state.currentModel;
+    TransferFilters filters{{"DEF","Sub-23","Potencial 75+","Contrato corto",u8"Posible cesi\u00f3n"}, "rojas norte"};
+    applyTransferFilters(state,filters);
+    expect(state.transferPage == 0 && model.transferTargets.size() == 1 && state.selectedTransferClub == "Norte" &&
+               model.summary.content.find("Sub-23") != string::npos, "Combinar club, nombre y varios criterios.");
+    expect(model.transferTargets.front().expectedRole.find(u8"Rotaci\u00f3n") == 0 &&
+               model.detail.content.find("Rol sugerido: " + promiseLabel(NegotiationPromise::Rotation)) != string::npos,
+           "La ficha y la comparacion deben conservar la misma sugerencia de rotacion.");
+    toggleTransferReference(state);
+    expect(state.currentPlayerPinned(), "Fijar debe identificar al objetivo por nombre y club.");
+    filters.query = "rojas sur";
+    applyTransferFilters(state,filters);
+    expect(!state.currentPlayerPinned() && state.selectedTransferClub == "Sur" &&
+               state.selectedTransferPlayer == state.comparisonPlayer.player, "No confundir homonimos de clubes diferentes.");
+    setCurrentPage(state,GuiPage::League);
+    setCurrentPage(state,GuiPage::Transfers);
+    expect(state.currentFilter == kCombinedTransferFilter && state.selectedTransferClub == "Sur" &&
+               activeTransferFilters(state).criteria == filters.criteria, "Recuperar la combinacion al volver de Liga.");
+    filters.criteria[0] = "MED";
+    applyTransferFilters(state,filters);
+    expect(model.transferTargets.empty() && model.selectedTransferIndex == -1 && !state.comparisonPlayer.empty(),
+           "Un cambio de criterio debe invalidar la cache y conservar el jugador fijado.");
+    setTransferSearchActive(state,true);
+    changeTransferPage(state,1);
+    expect(model.transferResults->size() == 54 && state.comparisonPlayer.club == "Norte",
+           "La referencia debe sobrevivir al cambio de pagina en la busqueda global.");
+    setTransferSearchActive(state,false);
+    const auto original = transferPreviewFor(career,state.comparisonPlayer);
+    expect(original && original->contractWeeks == 20 && original->skillLabel.find('-') != string::npos &&
+               original->expectedFeeLabel.find('-') != string::npos, "Comparar debe respetar los rangos de scouting.");
+    auto& pinned = career.findTeamByName("Norte")->players[1];
+    pinned.contractWeeks = 17;
+    auto updated = transferPreviewFor(career,state.comparisonPlayer);
+    expect(updated && updated->contractWeeks == 17 && !updated->availableForLoan,
+           "Comparar debe consultar las condiciones actuales del jugador fijado.");
+    pinned.onLoan = true;
+    expect(!transferPreviewFor(career,state.comparisonPlayer), "Un cedido ya no debe estar disponible para comparar.");
+    toggleTransferReference(state);
+    applyTransferFilters(state,{});
+    expect(state.comparisonPlayer.empty() && state.currentFilter == "Todos" && model.transferPageCount() == 3,
+           "Quitar la referencia y limpiar filtros debe recuperar el mercado.");
+    filters.criteria = {"DEF","Sub-23"};
+    applyTransferFilters(state,filters);
+    toggleTransferReference(state);
+    resetCareerNavigation(state);
+    expect(state.comparisonPlayer.empty() && state.combinedTransferFilters.criteria.empty() &&
+               state.combinedTransferFilters.query.empty(), "La referencia y los criterios son propios de cada carrera.");
+}
+
+void testTransferSearchToggle() {
+    using namespace gui_win32;
+    AppState state;
+    for (int i = 0; i < 4; ++i) {
+        state.career.allTeams.push_back(makeTeam("Equipo " + to_string(i), "primera division",
+                                                72 - i, 3, 3, "Balanced", "Equilibrado"));
+    }
+    // El nombre del jugador no contiene el del club, para distinguir ambas busquedas.
+    state.career.allTeams[1].players.front().name = "Pablo Rojas";
+    state.career.setActiveDivision("primera division");
+    state.career.myTeam = state.career.findTeamByName("Equipo 0");
+    SearchSession session(state.career);
+    setCurrentPage(state, GuiPage::Transfers, "Todos");
+    changeTransferPage(state, 2);
+    stepTransferPlayer(state, 1);
+    const auto player = state.selectedTransferPlayer;
+    const auto club = state.selectedTransferClub;
+    expect(state.currentModel.selectedTransferIndex == 41 && !player.empty() && !club.empty(),
+           "Se necesita una seleccion dentro de la tercera pagina.");
+
+    state.actionInProgress = true;
+    setTransferSearchActive(state, true);
+    state.actionInProgress = false;
+    expect(!state.globalSearchActive && state.activeTransferPage() == 2,
+           "Buscar debe esperar a que termine la accion.");
+    setTransferSearchActive(state, true);
+    expect(state.globalSearchActive && state.activeTransferPage() == 0 && state.transferPage == 2,
+           "Buscar debe abrir la primera pagina sin perder la del mercado.");
+    changeTransferPage(state, 1);
+    state.globalSearchQuery = "equipo 1";
+    refreshCurrentPage(state);
+    const auto& targets = state.currentModel.transferTargets;
+    expect(state.activeTransferPage() == 0 && targets.size() == 18 &&
+               all_of(targets.begin(), targets.end(), [](const auto& item) { return item.club == "Equipo 1"; }),
+           "Buscar un club debe incluir a todos sus jugadores disponibles y descartar los demas clubes.");
+    state.globalSearchQuery = "rojas";
+    refreshCurrentPage(state);
+    expect(targets.size() == 1 && state.selectedTransferPlayer == "Pablo Rojas" &&
+               state.selectedTransferClub == "Equipo 1",
+           "Buscar por apellido debe seleccionar al jugador y su club.");
+    setCurrentPage(state, GuiPage::League);
+    setCurrentPage(state, GuiPage::Transfers);
+    expect(state.globalSearchActive && state.globalSearchQuery == "rojas" && targets.size() == 1,
+           "Cambiar de pestana debe conservar la busqueda en curso.");
+    state.globalSearchQuery = "ZZZ_sin_coincidencias";
+    refreshCurrentPage(state);
+    expect(targets.empty() && state.selectedTransferPlayer.empty() && state.selectedTransferClub.empty() &&
+               state.currentModel.selectedTransferIndex == -1,
+           "Sin coincidencias no debe quedar una ficha activa.");
+    setTransferSearchActive(state, false);
+    expect(!state.globalSearchActive && state.globalSearchQuery.empty() && state.activeTransferPage() == 2 &&
+               state.currentModel.selectedTransferIndex == 41 && state.selectedTransferPlayer == player &&
+               state.selectedTransferClub == club,
+           "Volver a filtros debe recuperar la pagina, el jugador y su club incluso tras una busqueda vacia.");
+
+    setCurrentPage(state, GuiPage::Transfers, "ARQ");
+    setCurrentPage(state, GuiPage::League);
+    setTransferSearchActive(state, true);
+    expect(state.currentPage == GuiPage::Transfers && state.globalSearchActive &&
+               state.currentModel.transferResults && state.currentModel.transferResults->size() == 54,
+           "La busqueda global desde otra pestana debe incluir todas las posiciones.");
+    setTransferSearchActive(state, false);
+    expect(state.currentFilter == "ARQ" && !state.currentModel.transferTargets.empty() &&
+               state.currentModel.transferTargets.front().position == "ARQ",
+           "Cerrar la busqueda debe recuperar el filtro de posicion.");
+    setTransferSearchActive(state, true);
+    resetCareerNavigation(state);
+    expect(!state.globalSearchActive && state.playerBeforeSearch.empty() && state.clubBeforeSearch.empty(),
+           "La seleccion previa a la busqueda no debe pasar a otra carrera.");
+}
+
 void testTransferPlayerButtons() {
     using namespace gui_win32;
     AppState state;
@@ -14649,11 +17236,10 @@ void testTransferPagination() {
     changeTransferPage(state, 3);
     expect(seen == ranked->size() && state.transferPage == 2, "No se debe avanzar mas alla de la ultima pagina.");
 
-    global_search::PlayerSearchEngine::initialize(&state.career);
+    SearchSession session(state.career);
     state.globalSearchActive = true;
     state.globalSearchQuery = "Mercado";
     model = buildTransfersModel(state);
-    global_search::PlayerSearchEngine::initialize(nullptr);
     expect(model.transferPageCount() == 3 && state.activeTransferPage() == 0,
            "La busqueda no debe limitarse a las primeras 20 coincidencias sin filtrar.");
     changeTransferPage(state, 1);
@@ -14699,6 +17285,8 @@ void testTransferTargetsUseSelectablePrimaryList() {
     const gui_win32::GuiPageModel model = gui_win32::buildTransfersModel(state);
     expect(model.primary.title == "TransferMarketView",
            "Los objetivos comprables/cedibles deben renderizarse en el panel primario conectado a tableList.");
+    expect(model.summary.title == "TransferOverview" && model.summary.title != model.secondary.title,
+           "El resumen del mercado y el radar del plantel deben tener titulos distintos.");
     expect(model.secondary.title == "TransferSearchPanel",
            "El panel secundario de Fichajes debe quedar para lectura/filtros, no para acciones de compra.");
     expect(!model.primary.rows.empty() && model.primary.rows.front().size() > 10,
@@ -15479,9 +18067,16 @@ void testGuiKeyboardShortcutsAreIntegrated() {
     const string managementSource = managementBuffer.str();
     const string commonSource = commonBuffer.str();
 
-    expect(guiSource.find("state.globalSearchActive = true") != string::npos &&
-               guiSource.find("SetFocus(state.globalSearchEdit)") != string::npos,
-           "Ctrl+F debe activar y enfocar la busqueda global.");
+    ifstream runtimeInput(resolveProjectPath("src/gui/gui_runtime.cpp"), ios::binary);
+    ostringstream runtimeBuffer;
+    runtimeBuffer << runtimeInput.rdbuf();
+    const string runtimeSource = runtimeBuffer.str();
+    expect(guiSource.find("setTransferSearchActive(state, true)") != string::npos &&
+               guiSource.find("setTransferSearchActive(state, false)") != string::npos &&
+               guiSource.find("setTransferSearchActive(*state, !state->globalSearchActive)") != string::npos,
+           "Ctrl+F, Escape y el boton de Fichajes deben compartir la apertura y el cierre del buscador.");
+    expect(runtimeSource.find("SetFocus(active ? state.globalSearchEdit : state.window)") != string::npos,
+           "Al abrir la busqueda se debe enfocar el campo y al cerrarla devolver el foco a la ventana.");
     expect(guiSource.find("if (key == 'S')") != string::npos &&
                guiSource.find("runScoutingAction(state)") != string::npos,
            "El atajo S debe ejecutar scouting.");
@@ -15490,7 +18085,9 @@ void testGuiKeyboardShortcutsAreIntegrated() {
            "El atajo V debe ejecutar la venta.");
     expect(guiSource.find("isEditControlFocused()") != string::npos,
            "Los atajos simples deben respetar los controles de edicion.");
-    expect(managementSource.find("state.globalSearchActive ? state.globalSearchQuery") != string::npos,
+    expect(managementSource.find("activeTransferFilters(state)") != string::npos &&
+               managementSource.find("buildTransferTargets(state.career, strategy, filters)") != string::npos &&
+               commonSource.find("state.globalSearchActive) return {{}, state.globalSearchQuery}") != string::npos,
            "La vista de fichajes debe enviar la consulta global al buscador.");
     expect(commonSource.find("PlayerSearchEngine::search(searchQuery)") != string::npos,
            "La lista de fichajes debe usar PlayerSearchEngine para la busqueda global.");
@@ -15741,6 +18338,9 @@ void testWeeklyContractRegressionBaseline() {
 }
 void testWeeklyPhysicalStateRegressionBaseline() {
     Career career;
+    // Evaluar siete días completos. La primera jornada de enero solo dura tres.
+    career.currentDate={2026,2,2};
+    career.currentDay=1;
     career.allTeams.push_back(makeTeam("Fisico Local", "primera division", 70, 3, 3,
                                       "Balanced", "Equilibrado", 5000000));
     career.allTeams.push_back(makeTeam("Fisico Rival", "primera division", 68, 3, 3,
@@ -15824,6 +18424,10 @@ void testBackgroundDivisionWeekRegressionBaseline() {
     Career career;
     career.currentSeason = 2;
     career.currentWeek = 4;
+    // Esta referencia con semilla fija simula toda la jornada pendiente el domingo.
+    // Así conserva el orden del calendario de Primera B.
+    career.currentDate = {2026, 2, 22};
+    career.currentDay = 7;
     career.cupActive = false;
 
     career.divisions.push_back({"primera division", "data/LigaChilena/primera division", "Primera Division"});
@@ -15885,8 +18489,11 @@ void testBackgroundDivisionWeekRegressionBaseline() {
     expect(hasBackgroundHeadline,
            "La cuarta semana debe generar un titular de Primera B.");
 
+    const char* expectedFormations[] = {"3-5-2", "5-3-2", "3-4-3", "4-4-2"};
     for (int i = 0; i < 4; ++i) {
         const Team* team = career.findTeamByName("Secundario " + to_string(i));
+        expect(team->formation == expectedFormations[i],
+               "Los clubes de otras divisiones tambien deben adaptar sus esquemas.");
         expect(team->wins == 0 && team->draws == 1 &&
                    team->losses == 0 && team->points == 1,
                "Regresion secundaria: deben conservarse los resultados y puntos originales.");
@@ -15902,6 +18509,401 @@ void testBackgroundDivisionWeekRegressionBaseline() {
     }
     std::cout << '\n';
 }
+void testRestCalendarLeagueAndCup() {
+    using namespace footballito_calendar;
+    Career c;
+    prepareDistributedLeagueWeek(c);
+    const auto fixture=c.schedule[1][4];
+    c.myTeam=c.getActiveTeamAt(fixture.first);
+    c.syncActiveHumanManager();
+    Team* visitor=c.getActiveTeamAt(fixture.second);
+    Team* rival=c.getDivisionTeams("primera b").front();
+    c.cups.national=true;
+    c.cupActive=true;
+    c.cupRound=0;
+    c.cupRemainingTeams={c.myTeam->name,rival->name};
+    expect(leagueWeekday(1,2,4,7)==1 && season_cup::draw(c,0),"Cruce nominal de lunes y copa pendiente.");
+    const int rescheduled=pendingWeekday(c,2,4);
+    const int rest=(rescheduled-3)*1440+kickoff(1,2,c.myTeam->name)-cupKickoff;
+    expect(rest>=minimumRest && rescheduled<=7 && !canPlayManagedMatchToday(c),
+           "La liga se debe mover a un horario seguro para los dos clubes.");
+    auto next=nextManagedFixture(c);
+    expect(next.cup && next.opponent==rival && fixtureDateLabel(c,next)=="Mié 04/02/2026 20:30",
+           "La primera fecha de Copa Chile es el miércoles después del estreno de liga.");
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::Compact;
+    ScopedCareerRuntimeContext scope(runtime);
+    expect(simulateCareerDayService(c).ok && simulateCareerDayService(c).ok &&
+           string(advanceButtonLabel(c))=="Jugar copa" && !canPlayManagedLeagueMatchToday(c),
+           "El miércoles se ofrece la copa una sola vez.");
+    expect(playScheduledCareerMatchService(c).ok && c.currentDate.day==4 && !canPlayManagedMatchToday(c) &&
+           !leagueResult(c,2,*c.myTeam,*visitor) && pendingWeekday(c,2,4)==rescheduled,
+           "Disputar la copa no adelanta el día ni cambia la nueva fecha de liga.");
+    ostringstream bytes;
+    expect(save_serialization::serializeCareer(bytes,c),"Guardar después del miércoles.");
+    istringstream data(bytes.str());
+    Career loaded;
+    expect(save_serialization::deserializeCareer(data,loaded) && loaded.myTeam &&
+           pendingWeekday(loaded,2,4)==rescheduled && !season_cup::today(loaded),
+           "La reprogramación se mantiene al cargar y la copa no se repite.");
+    simulateCareerWeek(loaded);
+    int cups=0,league=0;
+    for (const auto& m:loaded.worldMatchHistory) {
+        if (m.homeTeam!=loaded.myTeam->name && m.awayTeam!=loaded.myTeam->name) continue;
+        if (m.competition=="Copa Chile") ++cups;
+        if (m.competition=="Liga") {
+            ++league;
+            expect(m.playedDate==to_string(1+rescheduled)+"/2/2026","Fecha real de liga reprogramada.");
+        }
+    }
+    expect(cups==1 && league==1,"Un partido por competición al combinar avance diario y semanal.");
+}
+
+void testRestAcrossWeeksAndRotations() {
+    using namespace footballito_calendar;
+    Career c;
+    prepareDistributedLeagueWeek(c);
+    auto* host=c.getActiveTeamAt(c.schedule[1][4].first);
+    auto* away=c.getActiveTeamAt(c.schedule[1][4].second);
+    WorldMatchRecord previous;
+    previous.season=1; previous.week=1; previous.playedDate="1/2/2026";
+    previous.competition="Liga"; previous.homeTeam="Domingo"; previous.awayTeam=away->name;
+    for (int i=0;i<100 && kickoff(1,1,previous.homeTeam)!=1230;++i)
+        previous.homeTeam="Domingo "+to_string(i);
+    expect(matchTime(previous)==1230,"El partido anterior comienza a las 20:30.");
+    c.worldMatchHistory.push_back(previous);
+    const int day=pendingWeekday(c,2,4);
+    expect(day*1440+kickoff(1,2,host->name)-1230>=minimumRest &&
+           (day-1)*1440+kickoff(1,2,host->name)-1230<minimumRest,
+           "Tras una visita el domingo de noche se elige el primer día con 72 horas de margen.");
+    expect(pendingWeekday(c,2,5)==leagueWeekday(1,2,5,7),"Los clubes sin conflicto conservan su fecha.");
+    c.currentDate={2026,2,4};
+    away->rotationPolicy="Titulares";
+    c.myTeam->rotationPolicy="Titulares";
+    {
+        MatchRotation cpu(c,*away,cupKickoff),human(c,*c.myTeam,cupKickoff);
+        expect(away->rotationPolicy=="Rotacion" && c.myTeam->rotationPolicy=="Titulares",
+               "La IA rota en una semana corta y el usuario conserva su elección.");
+    }
+    expect(away->rotationPolicy=="Titulares","La rotación temporal no se guarda como política permanente.");
+}
+
+void testGradualRestRecovery() {
+    using namespace footballito_calendar;
+    Career c;
+    prepareDistributedLeagueWeek(c);
+    auto& p=c.myTeam->players.front();
+    p.stamina=90; p.fitness=25; p.fatigueLoad=66;
+    c.myTeam->trainingFocus="Recuperacion";
+    const auto advance=[&](int n){while(n-->0) expect(advanceDay(c),"Avanzar día de recuperación.");};
+    advance(3);
+    const int afterThree=p.fitness, fatigue=p.fatigueLoad;
+    expect(afterThree>25 && fatigue<66 && c.currentDate.day==5,"Hay recuperación antes del cierre semanal.");
+    advance(4);
+    expect(p.fitness>afterThree && p.fitness<=p.stamina && p.fatigueLoad<fatigue,
+           "Una semana de descanso recupera más que tres días y respeta la resistencia.");
+}
+
+void testNationalCupDrawAndSave() {
+    Career c;
+    c.initializeLeague(true);
+    c.setActiveDivision("primera division");
+    c.myTeam=c.getActiveTeamAt(0);
+    c.managerName="Copa Chile 2026";
+    c.currentWeek=1;
+    c.currentSeason=1;
+    c.currentDate={2026,1,1};
+    c.initializeSeasonCup();
+    expect(c.cups.national && c.cupRemainingTeams.size()==32 && season_cup::pairs(c)==16,
+           "La Copa Chile reúne los 32 clubes de Primera y Primera B.");
+    set<string> entrants(c.cupRemainingTeams.begin(),c.cupRemainingTeams.end());
+    expect(entrants.size()==32 && !season_cup::scheduled(c),
+           "Participantes únicos y sin partidos durante la pretemporada.");
+    const auto groupGames=season_cup::nationalFixtures(c,1);
+    expect(groupGames.size()==16 && groupGames.front().first=="San Marcos de Arica" &&
+           groupGames.front().second=="Club Deportes Iquique",
+           "La primera jornada conserva los ocho grupos oficiales.");
+    expect(!season_cup::draw(c,0),"La Copa Chile actual no usa sorteo de cruces.");
+    ostringstream encoded;
+    expect(save_serialization::serializeCareer(encoded,c),"Guardar la fase de grupos.");
+    Career loaded;
+    istringstream input(encoded.str());
+    expect(save_serialization::deserializeCareer(input,loaded) && loaded.myTeam &&
+           loaded.cups.national && loaded.cupRemainingTeams==c.cupRemainingTeams &&
+           season_cup::nationalFixtures(loaded,1)==groupGames,
+           "La fase de grupos se conserva al cargar.");
+    loaded.currentDate={2026,2,4};
+    loaded.currentWeek=2;
+    expect(season_cup::nextWeek(loaded)==2 && season_cup::today(loaded),
+           "La primera fecha se juega el miércoles posterior al inicio de liga.");
+    loaded.myTeam=loaded.findTeamByName("San Marcos de Arica");
+    expect(season_cup::opponentToday(loaded)==loaded.findTeamByName("Club Deportes Iquique"),
+           "El rival de grupo coincide con la programación.");
+}
+
+void testNationalCupShortCalendar() {
+    Career c;
+    c.initializeLeague(true);
+    c.setActiveDivision("tercera division b");
+    c.myTeam=c.getActiveTeamAt(0);
+    c.managerName="Copa";
+    c.currentSeason=1;
+    c.currentWeek=1;
+    c.currentDate={2026,2,4};
+    c.initializeSeasonCup();
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::Compact;
+    ScopedCareerRuntimeContext scope(runtime);
+    int played=0;
+    for (int round=1;round<=13;++round) {
+        const int target=round;
+        footballito_calendar::Date date;
+        expect(footballito_calendar::projectedLeagueMatchDate(c.currentDate,c.currentWeek,target,date,3),
+               "La siguiente eliminatoria tiene un miércoles disponible.");
+        c.currentDate=date;
+        c.currentWeek=target;
+        expect(c.cups.national && season_cup::scheduled(c),
+               "Cada ronda debe tener fecha en la temporada corta r="+to_string(round)+
+               " target="+to_string(target)+" week="+to_string(c.currentWeek)+
+               " played="+to_string(c.cups.playedWeek)+" date="+to_string(c.currentDate.day));
+        played+=season_cup::pairs(c);
+        CareerService(c).simulateSeasonCupRound();
+        CareerService(c).simulateSeasonCupRound();
+        expect(c.cupRound==round && c.cups.playedWeek==target &&
+               season_cup::results(c).size()==static_cast<size_t>(played),
+               "Cada jornada de Copa Chile se disputa una sola vez r="+to_string(round)+
+               " cupRound="+to_string(c.cupRound)+" resultados="+to_string(season_cup::results(c).size())+
+               " esperados="+to_string(played));
+    }
+    expect(played==125 && !c.cupActive && !c.cupChampion.empty() && c.cups.honours.size()==1 &&
+           c.cups.honours.front().competition=="Copa Chile","Final y premiación de Copa Chile.");
+    for (const Team& t:c.allTeams)
+        expect(!t.points && !t.goalsFor && !t.goalsAgainst && !t.wins && !t.losses && !t.draws,
+               "La copa no cambia la tabla de liga.");
+    ostringstream data;
+    expect(save_serialization::serializeCareer(data,c),"Guardar copa finalizada.");
+    Career loaded;
+    istringstream saved(data.str());
+    expect(save_serialization::deserializeCareer(saved,loaded) && !loaded.cupActive &&
+           loaded.cupChampion==c.cupChampion && loaded.cups.honours.size()==1 &&
+           loaded.cups.honours.front().detail==c.cups.honours.front().detail,
+           "Cargar una copa finalizada conserva el campeón y la ceremonia sin reiniciarla.");
+}
+
+void testNationalCupDatesDoNotCollideWithLeague() {
+    using namespace footballito_calendar;
+    Career c;
+    c.initializeLeague(true);
+    c.setActiveDivision("primera division");
+    c.myTeam=c.getActiveTeamAt(0);
+    c.managerName="Copa Chile fechas";
+    c.currentSeason=1;
+    c.currentWeek=1;
+    c.currentDate={2026,1,1};
+    c.initializeSeasonCup();
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::Compact;
+    ScopedCareerRuntimeContext scope(runtime);
+    const set<int> nationalWeeks{2,3,4,5,6,7,9,10,11,12,13,14,16};
+    for (const int week:c.cups.league.weeks)
+        expect(!nationalWeeks.count(week),"La Copa de la Liga no debe compartir semana con la Copa de Chile: "+to_string(week));
+    int checked=0;
+    for (int round=1;round<=13;++round) {
+        const int week=season_cup::nextWeek(c);
+        expect(week>0 && week<=static_cast<int>(c.schedule.size()),
+               "Cada jornada de Copa Chile debe tener una semana valida.");
+        Date cupDate=leagueStart;
+        const int offset=7*(week-1)+3-dayOfWeek(leagueStart);
+        for (int day=0;day<offset;++day) expect(advanceOneDay(cupDate),"Fecha de copa valida.");
+        c.currentWeek=week;
+        c.currentDate=cupDate;
+        const auto& leagueRound=c.schedule[static_cast<size_t>(week-1)];
+        for (size_t i=0;i<leagueRound.size();++i) {
+            auto* home=c.getActiveTeamAt(leagueRound[i].first);
+            auto* away=c.getActiveTeamAt(leagueRound[i].second);
+            if (!home || !away || (!season_cup::inRound(c,home) && !season_cup::inRound(c,away))) continue;
+            const int leagueDay=pendingWeekday(c,week,i);
+            expect(leagueDay!=3,"Liga y Copa Chile no pueden jugarse el mismo miercoles.");
+            const int leagueKickoff=kickoff(c.currentSeason,week,home->name);
+            expect((leagueDay-3)*1440+leagueKickoff-cupKickoff>=minimumRest,
+                   "La reprogramacion debe conservar 72 horas de descanso.");
+            ++checked;
+        }
+        CareerService(c).simulateSeasonCupRound();
+    }
+    expect(checked>0,"La verificacion debe revisar partidos de liga de los clubes de Copa Chile.");
+    expect(!c.cupActive && !c.cupChampion.empty(),"La verificacion debe completar la Copa Chile.");
+}
+
+void prepareDomesticSeason(Career& c) {
+    c.initializeLeague(true);
+    c.setActiveDivision("primera division");
+    c.myTeam=c.findTeamByName("Huachipato FC");
+    c.managerName="Copas";
+    c.currentWeek=1;
+    c.currentSeason=1;
+    c.currentDate={2026,1,1};
+    c.resetSeason();
+    expect(c.myTeam && c.cups.league.seeds.size()==16,"Los 16 equipos de Primera tienen Copa de la Liga.");
+}
+
+void testSupercupAndDouble() {
+    for (bool repeated:{false,true}) {
+        Career c;
+        prepareDomesticSeason(c);
+        c.currentWeek=30;
+        c.currentDate={2026,8,23};
+        c.cupActive=false;
+        c.cupChampion="CD Cobreloa";
+        auto* second=c.findTeamByName("Coquimbo Unido");
+        c.cups.league.champion=repeated?second->name:"CD Palestino";
+        c.cups.league.finalists={c.cups.league.champion,"CD Cobresal"};
+        season_cup::finishSeason(c,c.myTeam,second);
+        season_cup::finishSeason(c,c.myTeam,second);
+        const auto& s=c.cups.super;
+        expect(s.year==2027 && s.clubs[0]==c.myTeam->name && s.clubs[1]==second->name &&
+               s.clubs[2]=="CD Cobreloa" && s.clubs[3]==(repeated?"CD Cobresal":"CD Palestino") &&
+               set<string>(s.clubs.begin(),s.clubs.end()).size()==4,
+               "Entra el campeón de Copa de la Liga, o el finalista si ya está clasificado.");
+        expect(c.worldMatchHistory.empty() && !s.played && c.currentDate.month==8 &&
+               domestic::superMatch(c,1).january==19 && domestic::superMatch(c,2).january==20 &&
+               domestic::superMatch(c,3).january==24 && domestic::venue(c)=="Francisco Sánchez Rumoroso",
+               "El cierre solo define clasificados para enero de la siguiente temporada.");
+    }
+}
+
+void testSupercupJanuaryLive() {
+    using namespace footballito_calendar;
+    Career c;
+    prepareDomesticSeason(c);
+    static bool live=false;
+    live=false;
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::MatchCenter;
+    runtime.liveMatchState=[](const string& home,const string& away,const match_engine::InteractiveMatchState& match){
+        if (match.minute==90 && home=="Huachipato FC" && away=="CD Universidad Católica") live=true;
+    };
+    runtime.liveMatchDecision=[](const match_engine::InteractiveMatchState&){return match_engine::ManagerDecision{};};
+    ScopedCareerRuntimeContext scope(runtime);
+    expect(friendlySchedule(c)==array<int,3>{10,14,17},"Se adelantan los amistosos de Primera.");
+    c.currentDate={2026,1,20};
+    const auto next=nextManagedFixture(c);
+    expect(next.superDay==20 && next.neutral && fixtureDateLabel(c,next).find("19:00")!=string::npos &&
+           string(advanceButtonLabel(c))=="Jugar Supercopa","Se puede dirigir la semifinal en enero.");
+    expect(playScheduledCareerMatchService(c).ok && live && !playScheduledCareerMatchService(c).ok &&
+           c.cups.super.played==1 && c.lastMatchCenter.competitionLabel==domestic::superName &&
+           c.worldMatchHistory.back().stadiumName=="Sausalito","Partido en vivo sin repetir la semifinal.");
+    ostringstream encoded;
+    expect(save_serialization::serializeCareer(encoded,c),"Guardar el primer finalista.");
+    Career loaded;
+    istringstream input(encoded.str());
+    const bool loadedSuper=save_serialization::deserializeCareer(input,loaded);
+    expect(loadedSuper && domestic::state(c)==domestic::state(loaded),
+           "Se conserva la semifinal al cargar. estado="+to_string(domestic::state(c).size())+
+           "/"+to_string(domestic::state(loaded).size())+
+           " carga="+to_string(loadedSuper)+" equipos="+to_string(loaded.cupRemainingTeams.size())+
+           " semanas="+to_string(c.cups.league.weeks[0])+","+to_string(c.cups.league.weeks[1])+","+
+           to_string(c.cups.league.weeks[2])+","+to_string(c.cups.league.weeks[3]));
+    loaded.currentDate.day=21;
+    domestic::playToday(loaded);
+    expect(loaded.worldMatchHistory.back().homeTeam=="Coquimbo Unido" &&
+           loaded.worldMatchHistory.back().awayTeam=="Deportes Limache","Segundo cruce de 2026.");
+    loaded.currentDate.day=25;
+    domestic::playToday(loaded);
+    domestic::playToday(loaded);
+    expect(loaded.worldMatchHistory.size()==3 && loaded.worldMatchHistory.back().groupLabel=="Final" &&
+           loaded.cups.honours.size()==1 && loaded.cups.honours.front().competition==domestic::superName &&
+           !loaded.myTeam->points && loaded.cupRound==0,"Solo tres partidos y un trofeo, sin alterar liga ni Copa Chile.");
+}
+
+void testLeagueCupSeason() {
+    using namespace footballito_calendar;
+    Career c;
+    prepareDomesticSeason(c);
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::Compact;
+    ScopedCareerRuntimeContext scope(runtime);
+    const auto& l=c.cups.league;
+    set<pair<string,string>> fixtures;
+    for (int round=1;round<=9;++round) {
+        int week=l.weeks[round-1];
+        expect(week>=8 && (round==1 || week>l.weeks[round-2]),
+               "Cada fecha tiene su miércoles libre.");
+        Date date;
+        expect(projectedLeagueMatchDate(leagueStart,1,week,date,3),"Miércoles de Copa de la Liga.");
+        c.currentDate=date;
+        c.currentWeek=week;
+        const auto games=domestic::leagueMatches(c,round);
+        expect(games.size()==(round<=6?8u:round<=8?2u:1u),"Cantidad de cruces por fase.");
+        if (round<=6) {
+            expect(domestic::opponentToday(c) && canPlayManagedMatchToday(c),"El usuario puede disputar su grupo.");
+            for (const auto& m:games) fixtures.emplace(m.home,m.away);
+        }
+        domestic::playToday(c);
+        domestic::playToday(c);
+        expect(l.played==round && c.worldMatchHistory.back().neutralVenue==(round==9),
+               "Se juega una vez y solo la final tiene sede neutral.");
+        if (round==6) {
+            expect(fixtures.size()==48,"Se juegan tres idas y tres vueltas por club.");
+            for (const auto& m:fixtures) expect(fixtures.count({m.second,m.first}),"Ida y vuelta contra cada rival.");
+            for (int g=0;g<4;++g) {
+                const auto rows=domestic::table(c,g);
+                expect(rows.size()==4 && rows[0].points>=rows[3].points,"Tabla independiente por grupo.");
+                for (const auto& row:rows) expect(row.games==6,"Seis encuentros por equipo.");
+            }
+        }
+        if (round==7) {
+            ostringstream encoded;
+            expect(save_serialization::serializeCareer(encoded,c),"Guardar las idas y las tarjetas.");
+            istringstream input(encoded.str());
+            Career loaded;
+            expect(save_serialization::deserializeCareer(input,loaded) && domestic::state(c)==domestic::state(loaded) &&
+                   domestic::leagueMatches(loaded,8).front().home==games.front().away,
+                   "Se mantienen los cruces y las localías al cargar la semifinal.");
+        }
+        if (round==8) expect(c.worldMatchHistory.back().verdict.find("Global")==0,"Se decide por el global.");
+    }
+    expect(c.worldMatchHistory.size()==53 && !l.champion.empty() && c.cups.honours.size()==1 &&
+           c.cups.honours.front().club==l.champion && !c.cupRound && c.cupRemainingTeams.size()==32,
+           "Campeón de Copa de la Liga y Copa Chile independiente.");
+    for (const auto& team:c.allTeams)
+        expect(!team.points && !team.wins && !team.goalsFor,"La Copa de la Liga no toca la tabla de Primera.");
+}
+
+void testNationalCupLiveAndSuspensions() {
+    Career c;
+    for (string club:{"A","B","C","D"})
+        c.allTeams.push_back(makeTeam(club,club<"C"?"primera division":"primera b",
+                                      70,3,3,"Balanced","Equilibrado",5000000));
+    c.setActiveDivision("primera division");
+    c.myTeam=c.findTeamByName("A");
+    c.currentWeek=1;
+    c.currentDate={2026,2,1};
+    c.currentSeason=1;
+    c.cups.national=true;
+    c.cupActive=true;
+    c.cupRemainingTeams={"A","C"};
+    auto& absent=c.findTeamByName("C")->players.back();
+    absent.matchesSuspended=2;
+    CareerService service(c);
+    service.simulateBackgroundDivisionWeek("primera b",7,false);
+    service.simulateBackgroundDivisionWeek("primera b",7,false);
+    expect(absent.matchesSuspended==1,"Un partido de fondo descuenta exactamente una sanción.");
+    static bool live;
+    live=false;
+    CareerRuntimeContext runtime=currentCareerRuntimeContext();
+    runtime.presentation=WeekSimulationPresentation::MatchCenter;
+    runtime.liveMatchState=[](const string& home,const string& away,const match_engine::InteractiveMatchState& match) {
+        if (match.minute==90 && home=="A" && away=="C") live=true;
+    };
+    runtime.liveMatchDecision=[](const match_engine::InteractiveMatchState&){return match_engine::ManagerDecision{};};
+    ScopedCareerRuntimeContext scope(runtime);
+    service.simulateSeasonCupRound();
+    expect(live && absent.matchesSuspended==0 && c.lastMatchCenter.competitionLabel=="Copa Chile" &&
+           c.worldMatchHistory.back().neutralVenue && !c.cupActive,
+           "El usuario dirige la final en sede neutral y se descuenta la segunda sanción.");
+}
+
 void testSeasonCupDoubleForfeitHasNoChampion() {
     Career career;
     career.currentSeason = 2;
@@ -16158,22 +19160,17 @@ void testActiveDivisionMatchRegressionBaseline() {
            "La IA rival debe registrar un enfrentamiento.");
 
 
+    // Con la semilla 41 solo el usuario conserva el 4-3-3 inicial.
+    const char* expectedFormations[] = {"4-3-3", "3-5-2", "5-3-2", "3-4-3"};
     for (int i = 0; i < 4; ++i) {
         const Team* team = career.findTeamByName(
             "Partido Club " + to_string(i));
-        const int expectedWins = i == 2 ? 1 : 0;
-        const int expectedDraws = i < 2 ? 1 : 0;
-        const int expectedLosses = i == 3 ? 1 : 0;
-        const int expectedPoints = i == 2 ? 3 : (i < 2 ? 1 : 0);
-        const int expectedGoalsFor = i == 2 ? 1 : 0;
-        const int expectedGoalsAgainst = i == 3 ? 1 : 0;
-
-        expect(team->wins == expectedWins &&
-                   team->draws == expectedDraws &&
-                   team->losses == expectedLosses &&
-                   team->points == expectedPoints &&
-                   team->goalsFor == expectedGoalsFor &&
-                   team->goalsAgainst == expectedGoalsAgainst,
+        expect(team->formation == expectedFormations[i],
+               "Regresion liga activa: los clubes deben disputar la fecha con sus propios esquemas.");
+        // Con el banco inicial fijo y sin reingresos tras lesión, los dos
+        // encuentros de la semilla 41 acaban sin goles.
+        expect(team->wins == 0 && team->draws == 1 && team->losses == 0 &&
+                   team->points == 1 && team->goalsFor == 0 && team->goalsAgainst == 0,
                "Regresion liga activa: deben conservarse resultados, puntos y goles.");
     }
     std::cout << "[ACTIVE_MATCH_BASELINE]";
@@ -16192,6 +19189,7 @@ void testActiveDivisionMatchRegressionBaseline() {
 }
 void testWeeklyFinanceRegressionBaseline() {
     Career career;
+    enterLeagueOpeningDay(career);
     career.allTeams.push_back(makeTeam("Finanzas Base FC", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 5000000));
     career.allTeams.push_back(makeTeam("Finanzas Rival", "primera division", 68, 3, 3, "Balanced", "Equilibrado", 5000000));
     career.setActiveDivision("primera division");
@@ -16244,6 +19242,7 @@ void testSeasonServiceForwardsRuntimeMessages() {
     g_runtimeMessagesA.clear();
 
     Career career;
+    enterLeagueOpeningDay(career);
     career.allTeams.push_back(makeTeam("Forward Club", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 700000));
     career.allTeams.push_back(makeTeam("Forward Rival", "primera division", 66, 2, 2, "Defensive", "Bloque bajo", 620000));
     career.setActiveDivision("primera division");
@@ -16275,6 +19274,7 @@ void testSeasonServiceForwardsRuntimeMessages() {
 
 void testPostWeekSimulationAddsActionableDigest() {
     Career career;
+    enterLeagueOpeningDay(career);
     career.allTeams.push_back(makeTeam("Digest FC", "primera division", 70, 3, 3, "Balanced", "Equilibrado", 700000));
     career.allTeams.push_back(makeTeam("Digest Rival", "primera division", 68, 4, 3, "Pressing", "Presion alta", 620000));
     career.setActiveDivision("primera division");
@@ -16979,6 +19979,8 @@ void testStartCareerUsesExactRequestedClubAndRebuildsLinks() {
 
     expect(result.ok,
            "Una division y club validos deben iniciar la carrera.");
+    expect(footballito_calendar::isPreseason(career) && career.currentDate.day == 1 && career.currentDay == 4,
+           "La carrera creada desde la interfaz debe abrir el jueves 1 de enero.");
     expect(career.myTeam != nullptr,
            "La nueva carrera debe reconstruir el puntero al club usuario.");
     expect(career.myTeam->name == validTeam,
@@ -17366,6 +20368,29 @@ int main() {
         {"match_engine_structure", testMatchSimulationProducesStructuredPhases},
         {"dangerous_attacks_counting", testDangerousAttacksAreCountedOncePerThreateningSequence},
         {"interactive_match_decision_points", testInteractiveMatchInvokesManagerAtDecisionPoints},
+        {"interactive_match_energy", testMatchEnergyHistory},
+        {"matchday_results", testMatchdayResults},
+        {"club_management_press", testClubPress},
+        {"club_management_cup_press", testClubCupPress},
+        {"club_management_promises", testClubPromises},
+        {"club_management_stadium", testClubStadium},
+        {"club_management_awards", testClubAwards},
+        {"club_management_history_coach", testClubHistoryAndCoach},
+        {"club_management_persistence", testClubPersistence},
+        {"live_kickoffs", testLiveKickoffs},
+        {"match_replay_lineups", testMatchReplayLineups},
+        {"match_replay_controls", testMatchReplayControls},
+        {"match_replay_keeper", testMatchReplayKeeper},
+        {"live_added_time", testLiveAllowance},
+        {"live_team_talks", testLiveTalks},
+        {"live_weather", testLiveWeather},
+        {"live_minutes", testLiveMinutes},
+        {"matchday_orders", testMatchdayOrders},
+        {"matchday_assistant", testMatchdayAssistant},
+        {"matchday_limits", testMatchdayLimits},
+        {"cpu_formation_variety", testCpuFormationVariety},
+        {"interactive_match_formation", testLiveFormationDecision},
+        {"interactive_match_shot_identity", testLiveShotIdentity},
         {"interactive_match_tactical_change", testInteractiveMatchAppliesHumanTacticalChange},
         {"interactive_match_instruction_change", testInteractiveMatchAppliesHumanInstructionChange},
         {"interactive_match_combined_adjustment", testInteractiveMatchAppliesCombinedHumanAdjustments},
@@ -17396,6 +20421,13 @@ int main() {
         {"squad_sale_candidates", testSquadPlannerFlagsUnusedSeniorSaleCandidates},
         {"transfer_negotiation", testTransferNegotiationBuildsStructuredDeal},
         {"season_transition", testSeasonTransitionAdvancesCareerWithoutUiDependencies},
+        {"lineup_preset_roundtrip", testLineupPresetRoundTrip},
+        {"lineup_preset_replacements", testLineupPresetReplacements},
+        {"player_identity_imports", testPlayerIdentityImports},
+        {"player_club_trail", testPlayerClubTrail},
+        {"match_specialists", testMatchSpecialists},
+        {"natural_flanks", testNaturalFlanksAndManualLineup},
+        {"player_history_roundtrip", testPlayerHistoryRoundTrip},
                                 {"simulated_week_save_load_roundtrip", testSimulatedLeagueWeekRoundTripPreservesResults},
 {"full_season_simulated_five_divisions", testFullSeasonSimulatedFiveDivisions},
 {"five_division_consecutive_seasons", testFiveDivisionConsecutiveSeasonsPreserveStructure},
@@ -17419,6 +20451,9 @@ int main() {
         {"world_state_promises", testWeeklyWorldStateResolvesMinutesPromise},
         {"season_promise_carryover", testSeasonTransitionResolvesCarryoverPromises},
         {"training_microcycle", testWeeklyTrainingScheduleAdaptsToCongestion},
+        {"individual_training_advice", testIndividualTrainingOptionsAndAdvice},
+        {"individual_training_selection_reload", testIndividualTrainingSelectionAndReload},
+        {"individual_training_weekly_impact", testIndividualTrainingWeeklyImpact},
         {"team_meeting", testTeamMeetingImprovesMorale},
         {"player_instruction_service", testPlayerInstructionServiceCyclesInstruction},
         {"inbox_medical_decision", testInboxDecisionPrioritizesRecovery},
@@ -17455,6 +20490,16 @@ int main() {
         {"weekly_contract_regression", testWeeklyContractRegressionBaseline},
         {"weekly_physical_regression", testWeeklyPhysicalStateRegressionBaseline},
         {"background_division_regression", testBackgroundDivisionWeekRegressionBaseline},
+        {"rest_calendar_cup", testRestCalendarLeagueAndCup},
+        {"rest_across_weeks", testRestAcrossWeeksAndRotations},
+        {"rest_daily_recovery", testGradualRestRecovery},
+        {"national_cup_draw_save", testNationalCupDrawAndSave},
+        {"national_cup_short_calendar", testNationalCupShortCalendar},
+        {"national_cup_dates_no_collision", testNationalCupDatesDoNotCollideWithLeague},
+        {"supercup_double", testSupercupAndDouble},
+        {"supercup_january_live", testSupercupJanuaryLive},
+        {"league_cup_season", testLeagueCupSeason},
+        {"national_cup_live_bans", testNationalCupLiveAndSuspensions},
         {"season_cup_double_forfeit", testSeasonCupDoubleForfeitHasNoChampion},
         {"season_cup_regression", testSeasonCupRegressionBaseline},
         {"active_match_regression", testActiveDivisionMatchRegressionBaseline},
@@ -17477,6 +20522,7 @@ int main() {
         {"opponent_personality_report", testOpponentReportIncludesCompetitivePersonality},
         {"next_opponent_plan", testNextOpponentPlanBuildsActionableLines},
         {"match_preparation_plan_service", testMatchPreparationPlanServiceAppliesOpponentInstruction},
+        {"match_preparation_preview", testMatchPreparationMatchesPreview},
         {"late_match_urgency", testLateDeficitRaisesUrgencyInMatchPhase},
         {"instruction_chance_profiles", testMatchInstructionsShapeChanceProfiles},
         {"injury_replacement", testMatchInjuryTriggersRealReplacement},
@@ -17501,6 +20547,9 @@ int main() {
         {"player_transfer_round_lifecycle", testPlayerTransferNegotiationRoundLifecycle},
         {"interactive_transfer_finalization", testInteractiveTransferFinalization},
         {"career_daily_calendar_defaults", testCareerDailyCalendarDefaults},
+        {"preseason_full_january", testPreseasonFullJanuary},
+        {"preseason_training_match_center", testPreseasonTrainingAndMatchCenter},
+        {"preseason_reload_weekly", testPreseasonReloadAndWeeklyAdvance},
         {"career_daily_save_compatibility", testCareerDailyCalendarSaveCompatibility},
         {"career_real_calendar_dates", testCareerRealCalendarDates},
         {"career_daily_advance_service", testCareerDailyAdvanceService},
@@ -17508,6 +20557,10 @@ int main() {
         {"career_preplayed_week_no_duplicates", testCareerAlreadyPlayedWeekNotRepeated},
         {"career_play_scheduled_match", testCareerScheduledMatchCanBePlayedSeparately},
         {"career_projected_fixture_dates", testCareerProjectedLeagueFixtureDates},
+        {"league_weekday_distribution", testLeagueWeekdayDistribution},
+        {"league_daily_results_and_reload", testLeagueDailyResultsAndReload},
+        {"league_week_from_midweek", testLeagueWeekFromMidweek},
+        {"league_daily_and_weekly_agree", testLeagueDailyAndWeeklySimulationAgree},
         {"interactive_renewal_signing", testInteractiveRenewalSigningService},
         {"renewal_next_season", testRenewalAvailableInNextSeason},
         {"negotiation_agent_costs", testNegotiationTracksAgentCosts},
@@ -17548,7 +20601,14 @@ int main() {
         {"fair_play_revenue_salary_cap", testFairPlaySalaryCapFollowsRevenueLimit},
 #ifdef _WIN32
         {"footballito_window_frames", testFootballitoWindowFrames},
+        {"match_card_substitution", testMatchCardSubstitution},
+        {"matchday_motion", testMatchdayMotion},
+        {"match_view_layout", testMatchViewLayout},
+        {"match_view_substitutes", testMatchViewSubstitutes},
+        {"match_view_instructions", testMatchViewInstructions},
+        {"match_view_replay", testMatchViewReplay},
         {"scroll_partial_panels", testScrollKeepsPartialPanelsVisible},
+        {"scroll_tactics_combo_sizes", testTacticsScrollKeepsComboSizes},
         {"compact_career_headers", testCompactCareerAndPinnedHeaders},
         {"new_career_form_catalog", testNewCareerFormUsesOfficialCatalog},
         {"career_tab_memory", testCareerTabMemory},
@@ -17556,10 +20616,30 @@ int main() {
         {"management_view_filters", testManagementViewFiltersChangeVisibleContent},
         {"calendar_match_preview", testCalendarModelShowsMatchPreparationPreview},
         {"calendar_unemployed_fixtures", testCalendarModelShowsUnemployedDivisionFixtures},
+        {"calendar_current_round_results", testCalendarCurrentRoundResults},
+        {"preseason_calendar_opponent", testPreseasonCalendarAndOpponent},
         {"board_pressure_panel", testBoardModelShowsInstitutionalPressurePanel},
         {"finance_fair_play", testFinancesModelShowsFairPlayPressure},
         {"player_profile_staff_report", testPlayerProfileShowsFmStyleStaffReport},
         {"transfer_feed_focus", testTransferFeedStaysMarketFocusedAcrossFilters},
+        {"transfer_search_toggle", testTransferSearchToggle},
+        {"transfer_search_terms", testTransferSearchTerms},
+        {"transfer_market_filters", testTransferMarketFilters},
+        {"transfer_column_sorting", testTransferColumnSorting},
+        {"youth_filters_and_summary", testYouthFiltersAndSummary},
+        {"youth_progress_and_advice", testYouthProgressAndAdvice},
+        {"youth_table_ordering", testYouthTableOrdering},
+        {"player_sheet_selection", testPlayerSheetSelection},
+        {"lineup_preset_draft", testLineupPresetDraft},
+        {"lineup_comparison_metrics", testLineupComparisonMetrics},
+        {"lineup_comparison_availability", testLineupComparisonAvailability},
+        {"lineup_comparison_advice", testLineupComparisonAdvice},
+        {"opponent_preview", testOpponentPreview},
+        {"opponent_preview_missing_data", testOpponentPreviewMissingData},
+        {"tactics_board_layout", testTacticsBoardLayout},
+        {"tactics_board_advice", testTacticsBoardAdvice},
+        {"tactics_board_draft", testTacticsBoardDraft},
+        {"transfer_combined_comparison", testCombinedTransferFiltersAndComparison},
         {"transfer_player_buttons", testTransferPlayerButtons},
         {"transfer_pagination", testTransferPagination},
         {"transfer_selection_source", testTransferTargetsUseSelectablePrimaryList},

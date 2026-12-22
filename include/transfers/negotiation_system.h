@@ -16,6 +16,12 @@ std::string promiseLabel(NegotiationPromise promise);
 double promiseWageFactor(NegotiationPromise promise);
 int promiseContractWeeks(NegotiationPromise promise, int currentWeeks);
 int desiredStartsForPromise(NegotiationPromise promise, const Player& player);
+int promisedRoleProgress(const Player& player);
+int promisedRoleTarget(const Player& player, int currentWeek);
+int promisedRoleMinutesProgress(const Player& player);
+int promisedRoleMinutesTarget(const Player& player, int currentWeek);
+int promisedRoleFulfillmentPercent(const Player& player, int currentWeek);
+std::string promisedRoleStatus(const Player& player, int currentWeek);
 
 std::string personalityLabel(const Player& player);
 std::vector<const Player*> dressingRoomLeaders(const Team& team);

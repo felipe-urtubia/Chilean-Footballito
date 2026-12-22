@@ -12,6 +12,11 @@
 
 namespace gui_win32 {
 
+const std::wstring& gameWindowTitle() {
+    static const std::wstring title = utf8ToWide(game_settings::gameTitle());
+    return title;
+}
+
 namespace {
 
 constexpr int kHiddenControlOrigin = -32000;
@@ -123,7 +128,6 @@ void hideControlAndInvalidate(AppState& state, HWND hwnd, int padX, int padY) {
         SendMessageW(hwnd, CB_SHOWDROPDOWN, FALSE, 0);
     }
     RECT rect = childRectOnParent(hwnd, state.window);
-    clearWindowRegion(hwnd);
     const bool wasVisible = IsWindowVisible(hwnd);
     if (wasVisible) ShowWindow(hwnd, SW_HIDE);
     RECT hiddenRect = childRectOnParent(hwnd, state.window);
@@ -136,6 +140,7 @@ void hideControlAndInvalidate(AppState& state, HWND hwnd, int padX, int padY) {
                      0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
     }
+    clearWindowRegion(hwnd, false);
     if (state.window && IsWindow(state.window)) {
         InflateRect(&rect, scaleByDpi(state, padX), scaleByDpi(state, padY));
         InvalidateRect(state.window, &rect, TRUE);
@@ -144,7 +149,8 @@ void hideControlAndInvalidate(AppState& state, HWND hwnd, int padX, int padY) {
 
 void showControlAndInvalidate(AppState& state, HWND hwnd, int padX, int padY) {
     if (!hwnd || !IsWindow(hwnd)) return;
-    clearWindowRegion(hwnd);
+    // Las vistas de club ajustan el recorte al colocar cada control. Conservarlo hasta entonces.
+    if (!usesClubPageStyle(state.currentPage)) clearWindowRegion(hwnd);
     if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOW);
     RECT rect = childRectOnParent(hwnd, state.window);
     if (state.window && IsWindow(state.window)) {
@@ -639,6 +645,22 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
     int availableWidth = std::max(0, static_cast<int>(client.right - client.left - 4));
     if (availableWidth <= 0) return;
 
+    if (list == state.squadList && state.currentPage == GuiPage::Youth) {
+        // Mantener las cifras juntas y dedicar el resto del ancho a los nombres.
+        int nameWidth = availableWidth;
+        if (ListView_GetItemCount(list) > ListView_GetCountPerPage(list) &&
+            !(GetWindowLongPtrW(list, GWL_STYLE) & WS_VSCROLL)) {
+            nameWidth -= GetSystemMetrics(SM_CXVSCROLL);
+        }
+        for (size_t i = 1; i < columns.size(); ++i) {
+            const int width = scaleByDpi(state, columns[i].second);
+            ListView_SetColumnWidth(list, static_cast<int>(i), width);
+            nameWidth -= width;
+        }
+        ListView_SetColumnWidth(list, 0, std::max(scaleByDpi(state, columns.front().second), nameWidth));
+        return;
+    }
+
     std::vector<int> widths(columns.size(), 0);
     std::vector<int> minWidths(columns.size(), 0);
     std::vector<int> floorWidths(columns.size(), 0);
@@ -659,15 +681,16 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
         const bool fixtureList =
             panelTitleForList(state, list) == "FixtureListView";
         const bool protectFixtureDate =
-            fixtureList && i == 0 && columns[i].first == L"Fecha";
+            fixtureList && i == 0;
         // Evitar recortar nombres y estados del calendario.
         // Cuando falte espacio, conservar el ancho para desplazamiento horizontal.
         const bool protectFixtureDetail =
             fixtureList &&
-            ((i == 2 && (columns[i].first == L"Partido" ||
+            ((i == 1 && (columns[i].first == L"Resultado" || columns[i].first == L"Comp")) ||
+             (i == 2 && (columns[i].first == L"Partido" ||
                           columns[i].first == L"Rival")) ||
              (i == 3 && columns[i].first == L"Estadio") ||
-              (i == 4 && columns[i].first == L"Estado"));
+             (i == 4 && (columns[i].first == L"Estado" || columns[i].first == L"Comp")));
         const bool protectFixtureColumn =
             protectFixtureDate || protectFixtureDetail;
 
@@ -937,11 +960,10 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
         columns.size() > 5 &&
         widths.size() > 5 &&
         columns[5].first == L"Rol") {
-
-        widths[5] = std::max(
-            widths[5],
-            scaleByDpi(state, 175)
-        );
+        const int minimum[] = {170, 120, 110, 55, 48, 175, 106, 68, 98};
+        for (size_t i = 0; i < widths.size() && i < std::size(minimum); ++i) {
+            widths[i] = std::max(widths[i], scaleByDpi(state, minimum[i]));
+        }
     }
 
     // Conservar nombres de clubes completos en Contexto de la tabla.
@@ -968,7 +990,7 @@ void autosizeListViewColumns(AppState& state, HWND list, const std::vector<std::
         columns[0].first == L"Jugador" &&
         columns[10].first == L"Club") {
         const int minimumWidths[11] = {
-            210, 62, 64, 72, 72, 210, 170, 130, 145, 155, 210
+            210, 68, 80, 88, 74, 210, 170, 130, 145, 155, 210
         };
         // Q14H.306EW: respetar anchos legibles en el mercado.
         // Mantener desplazamiento horizontal cuando no caben.
@@ -999,7 +1021,19 @@ void drawRoundedPanel(HDC hdc, const RECT& rect, COLORREF fill, COLORREF border,
 }
 
 void drawPitchOverlay(HDC hdc, const RECT& rect) {
-    HPEN pen = CreatePen(PS_SOLID, 1, RGB(42, 88, 68));
+    if (rect.right <= rect.left || rect.bottom <= rect.top) return;
+
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    const int stripeWidth = std::max(1, width / 10);
+    for (int x = rect.left, stripe = 0; x < rect.right; x += stripeWidth, ++stripe) {
+        RECT band{x, rect.top, std::min<LONG>(rect.right, static_cast<LONG>(x + stripeWidth)), rect.bottom};
+        HBRUSH brush = CreateSolidBrush(stripe % 2 == 0 ? RGB(12, 91, 62) : RGB(15, 101, 69));
+        FillRect(hdc, &band, brush);
+        DeleteObject(brush);
+    }
+
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(188, 231, 204));
     HGDIOBJ oldPen = SelectObject(hdc, pen);
     HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(HOLLOW_BRUSH));
     Rectangle(hdc, rect.left, rect.top, rect.right, rect.bottom);
@@ -1007,13 +1041,31 @@ void drawPitchOverlay(HDC hdc, const RECT& rect) {
     int midY = (rect.top + rect.bottom) / 2;
     MoveToEx(hdc, midX, rect.top, nullptr);
     LineTo(hdc, midX, rect.bottom);
-    int radius = std::min((rect.right - rect.left) / 8, (rect.bottom - rect.top) / 4);
+    int radius = std::min(width / 8, height / 4);
     Ellipse(hdc, midX - radius, midY - radius, midX + radius, midY + radius);
 
-    int boxWidth = (rect.right - rect.left) / 6;
-    int boxHeight = (rect.bottom - rect.top) / 3;
+    const int boxWidth = width / 6;
+    const int boxHeight = height * 11 / 20;
+    const int sixWidth = width / 15;
+    const int sixHeight = height * 23 / 100;
     Rectangle(hdc, rect.left, midY - boxHeight / 2, rect.left + boxWidth, midY + boxHeight / 2);
     Rectangle(hdc, rect.right - boxWidth, midY - boxHeight / 2, rect.right, midY + boxHeight / 2);
+    Rectangle(hdc, rect.left, midY - sixHeight / 2, rect.left + sixWidth, midY + sixHeight / 2);
+    Rectangle(hdc, rect.right - sixWidth, midY - sixHeight / 2, rect.right, midY + sixHeight / 2);
+
+    const int spotRadius = std::max(2, width / 180);
+    const int leftSpot = rect.left + boxWidth * 3 / 4;
+    const int rightSpot = rect.right - boxWidth * 3 / 4;
+    Ellipse(hdc, midX - spotRadius, midY - spotRadius, midX + spotRadius, midY + spotRadius);
+    Ellipse(hdc, leftSpot - spotRadius, midY - spotRadius, leftSpot + spotRadius, midY + spotRadius);
+    Ellipse(hdc, rightSpot - spotRadius, midY - spotRadius, rightSpot + spotRadius, midY + spotRadius);
+
+    // Arcos de las areas y pequenos semicirculos de esquina para dar profundidad al campo.
+    const int arcRadius = boxWidth * 2 / 3;
+    Arc(hdc, leftSpot - arcRadius, midY - arcRadius, leftSpot + arcRadius, midY + arcRadius,
+        leftSpot, midY - arcRadius / 2, leftSpot, midY + arcRadius / 2);
+    Arc(hdc, rightSpot - arcRadius, midY - arcRadius, rightSpot + arcRadius, midY + arcRadius,
+        rightSpot, midY + arcRadius / 2, rightSpot, midY - arcRadius / 2);
     SelectObject(hdc, oldBrush);
     SelectObject(hdc, oldPen);
     DeleteObject(pen);
@@ -1433,8 +1485,11 @@ void drawThemedButton(AppState& state, const DRAWITEMSTRUCT* drawItem) {
         border = RGB(242, 225, 164);
     }
 
-    const bool playerButton = id == IDC_TRANSFER_PREV_PLAYER || id == IDC_TRANSFER_NEXT_PLAYER;
-    if (playerButton || id == IDC_TRANSFER_PREV_PAGE || id == IDC_TRANSFER_NEXT_PAGE) {
+    const bool playerButton = id == IDC_PLAYER_SHEET || id == IDC_TRANSFER_PREV_PLAYER || id == IDC_TRANSFER_NEXT_PLAYER ||
+                              id == IDC_TRANSFER_PIN || id == IDC_TRANSFER_COMPARE;
+    const bool transferAction = state.currentPage == GuiPage::Transfers && isActionButtonId(id);
+    if (transferAction || playerButton || id == IDC_TRANSFER_FILTERS || id == IDC_TRANSFER_SEARCH_TOGGLE || id == IDC_TRANSFER_SEARCH_CLEAR ||
+        id == IDC_TRANSFER_PREV_PAGE || id == IDC_TRANSFER_NEXT_PAGE) {
         const COLORREF previous = SetDCBrushColor(hdc, playerButton ? kThemePanel : kThemeShell);
         FillRect(hdc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         SetDCBrushColor(hdc, previous);
@@ -1997,6 +2052,52 @@ void pinTableHeader(HWND list, int viewportTop, HWND parent) {
     }
 }
 
+static LRESULT drawYouthRow(const AppState& state, const NMLVCUSTOMDRAW& draw) {
+    const int row = static_cast<int>(draw.nmcd.dwItemSpec);
+    const auto& rows = state.currentModel.secondary.rows;
+    const HWND list = state.squadList;
+    const HWND heading = ListView_GetHeader(list);
+    RECT bounds{};
+    if (!heading || row < 0 || static_cast<size_t>(row) >= rows.size() ||
+        !ListView_GetItemRect(list, row, &bounds, LVIR_BOUNDS)) return CDRF_DODEFAULT;
+    const bool selected = (ListView_GetItemState(list, row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+    const HDC dc = draw.nmcd.hdc;
+    const int saved = SaveDC(dc);
+    if (!saved) return CDRF_DODEFAULT;
+    SetDCBrushColor(dc, selected ? RGB(17, 83, 74) : row % 2 ? RGB(17, 35, 47) : kThemeInput);
+    FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    if (selected) {
+        RECT marker = bounds;
+        marker.right = marker.left + scaleByDpi(state, 3);
+        SetDCBrushColor(dc, RGB(89, 224, 177));
+        FillRect(dc, &marker, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SelectObject(dc, state.font);
+    const auto& cells = rows[row];
+    for (size_t col = 0; col < cells.size(); ++col) {
+        RECT r{};
+        if (!Header_GetItemRect(heading, static_cast<int>(col), &r)) continue;
+        MapWindowPoints(heading, list, reinterpret_cast<POINT*>(&r), 2);
+        r.top = bounds.top;
+        r.bottom = bounds.bottom;
+        if (!col) r.left += scaleByDpi(state, 8);
+        const auto& value = cells[col];
+        COLORREF color = kThemeText;
+        if (col == 4) color = RGB(255, 211, 110);
+        if (col == 5 || col == 6) {
+            if (value == "—") color = kThemeMuted;
+            else if (!value.empty() && value.front() == '+') color = RGB(89, 224, 177);
+            else if (!value.empty() && value.front() == '-') color = RGB(255, 153, 143);
+        }
+        SetTextColor(dc, color);
+        DrawTextW(dc, utf8ToWide(value).c_str(), -1, &r, (col ? DT_CENTER : DT_LEFT) |
+                  DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    RestoreDC(dc, saved);
+    return CDRF_SKIPDEFAULT;
+}
+
 LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
     if (header->code != NM_CUSTOMDRAW)
 {
@@ -2078,13 +2179,15 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
 
             const bool narrow = compactPositionHeader || compactTacticsHeader ||
                                 rect.right - rect.left < scaleByDpi(state, 55);
-            textRect.left += narrow ? 2 : 10;
-            textRect.right -= narrow ? 2 : 8;
+            const bool youthStat = state.currentPage == GuiPage::Youth && header->hwndFrom == squadHeader && item > 0;
+            textRect.left += youthStat ? 0 : narrow ? 2 : 10;
+            textRect.right -= youthStat ? 0 : narrow ? 2 : 8;
 
             SetBkMode(draw->hdc, TRANSPARENT);
             SetTextColor(draw->hdc, RGB(232, 238, 242));
             HGDIOBJ oldFont = SelectObject(draw->hdc, state.font ? state.font : static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)));
-            DrawTextW(draw->hdc, buffer, -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            DrawTextW(draw->hdc, buffer, -1, &textRect, (youthStat ? DT_CENTER : DT_LEFT) |
+                      DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             SelectObject(draw->hdc, oldFont);
             RestoreDC(draw->hdc, saved);
             return CDRF_SKIPDEFAULT;
@@ -2502,6 +2605,7 @@ LRESULT handleListCustomDraw(AppState& state, LPNMHDR header) {
             text = RGB(255, 244, 208);
         }
     } else if (header->idFrom == IDC_SQUAD_LIST) {
+        if (state.currentPage == GuiPage::Youth) return drawYouthRow(state, *draw);
         if (titleMatches(
                 state.currentModel.secondary.title,
                 "LineupSelectionPanel")) {

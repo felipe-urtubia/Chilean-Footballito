@@ -5,6 +5,9 @@
 #include "utils/utils.h"
 
 #include <mmsystem.h>
+#include <array>
+#include <cmath>
+#include <algorithm>
 
 #include <sstream>
 #include <vector>
@@ -256,7 +259,94 @@ void refreshMenuMusicVolume(AppState& state) {
     fadeDeviceVolume(state, state.settings.volume);
 }
 
+namespace {
+// PCM mono de 16 bits. El búfer permanece vivo mientras WinMM lo reproduce.
+struct StadiumAudio {
+    std::vector<unsigned char> wave;
+    std::array<int,4> last{{-1,-1,-1,-1}};
+    DWORD started = 0, duration = 0;
+    bool playing = false;
+};
+StadiumAudio stadium;
+
+std::vector<unsigned char> stadiumWave(StadiumCue cue, int volume, DWORD duration) {
+    constexpr int rate = 16000;
+    const int count = rate * duration / 1000;
+    std::vector<unsigned char> wav;
+    wav.reserve(44+count*2);
+    const auto word = [&](unsigned n) {
+        wav.push_back(static_cast<unsigned char>(n));
+        wav.push_back(static_cast<unsigned char>(n>>8));
+    };
+    const auto number = [&](unsigned n) {word(n); word(n>>16);};
+    const auto tag = [&](const char* text) {wav.insert(wav.end(),text,text+4);};
+    tag("RIFF"); number(36+count*2); tag("WAVE"); tag("fmt "); number(16);
+    word(1); word(1); number(rate); number(2*rate); word(2); word(16);
+    tag("data"); number(count*2);
+    // Ruido de tribuna filtrado y pulsos de canto sin usar el azar del partido.
+    unsigned seed = 23571;
+    double low = 0., mid = 0., tone = 0.;
+    constexpr double tau = 6.283185307179586;
+    for (int i=0; i<count; ++i) {
+        const double t = double(i)/rate;
+        seed = 1664525u*seed+1013904223u;
+        const double noise = double(seed>>16)/32768.0-1;
+        low += .032*(noise-low);
+        mid += .27*(noise-mid);
+        const double beat = .5+.5*std::sin(tau*.75*t);
+        double sound = (mid-low)*(.16+.05*beat) + low*.14;
+        if (cue == StadiumCue::Goal || cue == StadiumCue::Chance) {
+            const double peak = cue == StadiumCue::Goal ? 1.0 : .53;
+            const double swell = peak*std::min(1.,t*12.)*std::exp(-t*.78);
+            sound += swell*(mid*1.1+.12*std::sin(tau*347*t+4*low)+.08*std::sin(tau*261*t+6*low));
+        } else if (cue == StadiumCue::Whistle && (t < .16 || (t > .24 && t < .55))) {
+            tone += tau*(2300+65*std::sin(tau*24*t)+50*noise)/rate;
+            const double edge = t<.16 ? .16-t : std::min(t-.24,.55-t);
+            sound += std::min(1.,edge*90.)*(.155*std::sin(tone)+.07*std::sin(1.07*tone));
+        } else {
+            sound += .018*beat*(std::sin(tau*167*t+6*low)+std::sin(tau*199*t+4*low));
+        }
+        const double fade = std::min(1.,std::min(i,count-i)/240.);
+        word(static_cast<int>(std::clamp(sound*fade*volume*280.,-32760.,32760.)));
+    }
+    return wav;
+}
+}
+
+void stopStadiumAudio() {
+    if (stadium.playing) PlaySoundW(nullptr,nullptr,0);
+    stadium = {};
+}
+
+void syncStadiumAudio(const AppState& state, StadiumCue cue, int key) {
+    const auto& match = state.matchCenter;
+    const int volume = game_settings::clampVolume(state.settings.volume);
+    const bool muted = !volume || match.controls.muted || !match.live;
+    if (muted && stadium.playing) {
+        PlaySoundW(nullptr,nullptr,0);
+        stadium.playing = false;
+        stadium.duration = 0;
+    }
+    const auto now = GetTickCount();
+    if (cue != StadiumCue::Crowd) {
+        auto& previous = stadium.last[static_cast<size_t>(cue)];
+        if (previous == key) return;
+        previous = key;
+    } else if ((stadium.playing && !stadium.duration) ||
+               (stadium.duration && now-stadium.started < stadium.duration)) return;
+    if (muted) return;
+    if (stadium.playing) PlaySoundW(nullptr,nullptr,0);
+    const bool loop = cue == StadiumCue::Crowd;
+    stadium.duration = loop ? 0 : cue == StadiumCue::Whistle ? 680 : cue == StadiumCue::Goal ? 2200 : 950;
+    stadium.wave = stadiumWave(cue,volume,loop ? 4000 : stadium.duration);
+    stadium.started = now;
+    stadium.playing = PlaySoundW(reinterpret_cast<LPCWSTR>(stadium.wave.data()),nullptr,
+        SND_MEMORY | SND_ASYNC | SND_NODEFAULT | (loop ? SND_LOOP : 0)) != FALSE;
+    if (!stadium.playing) stadium.duration = 2000;
+}
+
 void shutdownMenuMusic(AppState& state) {
+    stopStadiumAudio();
     stopMenuMusic(state);
     closeMenuMusicDevice(state);
 }

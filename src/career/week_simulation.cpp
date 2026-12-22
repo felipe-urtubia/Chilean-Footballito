@@ -1,4 +1,6 @@
 #include "career/board_objective.h"
+#include "career/club_management.h"
+#include "career/season_cup.h"
 #include "career/week_simulation.h"
 #include "career/career_service.h"
 #include "week_match_helpers.h"
@@ -8,6 +10,7 @@
 #include "career/gameplay_reports.h"
 #include "ai/team_ai.h"
 #include "career/match_analysis_store.h"
+#include "career/league_fixture_dates.h"
 #include "career/dressing_room_service.h"
 #include "career/career_reports.h"
 #include "career/career_runtime.h"
@@ -200,7 +203,7 @@ void applyClubEvent(Career& career) {
     int youthBoost = max(0, career.myTeam->youthFacilityLevel - 1);
     Player youth = makeRandomPlayer("MED", minSkill + youthBoost, maxSkill + youthBoost, 16, 18);
     youth.potential = clampInt(youth.skill + randInt(8 + youthBoost, 15 + youthBoost), youth.skill, 99);
-    career.myTeam->addPlayer(youth);
+    career.myTeam->addPlayer(youth, career.currentSeason);
     career.addNews("La cantera promociona a " + youth.name + " en " + career.myTeam->name + ".");
     emitUiMessage("[Evento] Cantera: se unio " + youth.name + " (pot " + to_string(youth.potential) + ").");
 }
@@ -401,16 +404,12 @@ void generateWeeklyNarrative(Career& career, int myTeamPointsDelta) {
 }
 
 struct WeekSimulationSnapshots {
-    vector<TeamId> activeTeamIds;
-    unordered_map<TeamId, vector<int>> suspensionsBefore;
     unordered_map<TeamId, int> pointsBefore;
 };
 
-WeekSimulationSnapshots captureWeekSnapshots(const Career& career) {
+WeekSimulationSnapshots captureWeekSnapshots(Career& career) {
     WeekSimulationSnapshots snapshots;
     const int activeTeamCount = career.getActiveTeamCount();
-    snapshots.activeTeamIds.reserve(static_cast<size_t>(activeTeamCount));
-    snapshots.suspensionsBefore.reserve(static_cast<size_t>(activeTeamCount));
     snapshots.pointsBefore.reserve(static_cast<size_t>(activeTeamCount));
 
     for (int i = 0; i < activeTeamCount; ++i) {
@@ -420,19 +419,41 @@ WeekSimulationSnapshots captureWeekSnapshots(const Career& career) {
             continue;
         }
 
-        snapshots.activeTeamIds.push_back(teamId);
-        vector<int> suspensions;
-        suspensions.reserve(team->players.size());
-        for (const auto& player : team->players) suspensions.push_back(player.matchesSuspended);
-        snapshots.suspensionsBefore.emplace(teamId, std::move(suspensions));
         snapshots.pointsBefore.emplace(teamId, team->points);
     }
 
+    // Recuperar los puntos del lunes incluso al cargar a mitad de fecha.
+    // Las sanciones previas a un encuentro ya disputado se descontaron ese día.
+    for (const auto& match : career.schedule[static_cast<size_t>(career.currentWeek-1)]) {
+        const auto fixture = career_week_matches::scheduledMatchRef(career, match);
+        if (!fixture.valid()) continue;
+        const auto* played = footballito_calendar::leagueResult(
+            career, career.currentWeek, *fixture.home.team, *fixture.away.team);
+        if (!played) continue;
+        const int margin = played->homeGoals - played->awayGoals;
+        snapshots.pointsBefore[fixture.home.id] -= margin > 0 ? 3 : margin == 0 ? 1 : 0;
+        snapshots.pointsBefore[fixture.away.id] -= margin < 0 ? 3 : margin == 0 ? 1 : 0;
+    }
     return snapshots;
 }
 
+vector<pair<int,int>> dueLeagueMatches(const Career& career, int weekday) {
+    vector<pair<int,int>> due;
+    if (career.leagueMatchesPlayedThisWeek) return due;
+    const auto& round = career.schedule[static_cast<size_t>(career.currentWeek-1)];
+    for (size_t i = 0; i < round.size(); ++i) {
+        if (footballito_calendar::pendingWeekday(career,career.currentWeek,i) > weekday) continue;
+        const auto& match = round[i];
+        const Team* home = career.getActiveTeamAt(match.first);
+        const Team* away = career.getActiveTeamAt(match.second);
+        if (home && away && !footballito_calendar::leagueResult(career,career.currentWeek,*home,*away)) {
+            due.push_back(match);
+        }
+    }
+    return due;
+}
+
 void simulateMatchesPhase(Career& career,
-                          const vector<pair<int, int>>& matches,
                           const unordered_map<TeamId, int>& pointsBefore,
                           int& myTeamPointsDelta,
                           bool& cupWeek) {
@@ -443,7 +464,7 @@ void simulateMatchesPhase(Career& career,
             career.leaguePointsDeltaThisWeek;
     } else {
         CareerService(career).simulateWeekMatches(
-            matches,
+            dueLeagueMatches(career,7),
             pointsBefore,
             myTeamPointsDelta
         );
@@ -459,20 +480,17 @@ void simulateMatchesPhase(Career& career,
         maybeInvokeIdle();
     }
 
-    cupWeek = career.cupActive &&
-              (career.currentWeek == 1 || career.currentWeek % 4 == 0 ||
-               career.currentWeek == static_cast<int>(career.schedule.size()));
-    if (cupWeek) {
+    if (season_cup::today(career)) {
+        season_cup::completeDraw(career);
         CareerService(career).simulateSeasonCupRound();
         maybeInvokeIdle();
     }
+    const auto& l=career.cups.league;
+    cupWeek = career.cups.playedWeek==career.currentWeek || (l.played && l.weeks[l.played-1]==career.currentWeek);
 }
 
-void updateFitnessPhase(Career& career,
-                        const vector<TeamId>& activeTeamIds,
-                        const unordered_map<TeamId, vector<int>>& suspensionsBefore,
-                        bool cupWeek) {
-    CareerService(career).updatePlayerPhysicalState(activeTeamIds, suspensionsBefore, cupWeek);
+void updateFitnessPhase(Career& career, bool cupWeek) {
+    CareerService(career).updatePlayerPhysicalState(cupWeek);
     maybeInvokeIdle();
 }
 
@@ -574,16 +592,50 @@ void advanceCalendarPhase(Career& career) {
 }  // anonymous namespace
 // === END SEPARATION OF CONCERNS ===
 
-// simulateCareerWeek is intentionally organized into discrete phases to keep weekly simulation
-// behavior predictable and easy to maintain. Each phase has a single responsibility:
-// 1. simulateMatchesPhase: resuelve los partidos de la jornada.
-// 2. updateFitnessPhase: actualiza forma, lesiones y suspensiones.
-// 3. processTransfersPhase: ejecuta ofertas y movimientos pendientes.
-// 4. applyFinancesPhase: aplica ingresos y gastos semanales.
-// 5. generateNewsPhase: crea noticias y eventos derivados de la semana.
-// 6. advanceCalendarPhase: avanza la semana y maneja transicion de temporada.
-//
-// Esto es una mejora de claridad; no altera la lógica de simulacion ya existente.
+void simulateScheduledMatches(Career& career) {
+    const int weekday = footballito_calendar::dayOfWeek(career.currentDate);
+    if (weekday < 1 || weekday > 7 || career.currentWeek < 1 ||
+        career.currentWeek > static_cast<int>(career.schedule.size())) return;
+    domestic::playToday(career);
+    if (footballito_calendar::isPreseason(career)) {
+        const int number = footballito_calendar::friendlyNumber(career);
+        if (!number) return;
+        vector<pair<int, int>> pending;
+        for (const auto& match : footballito_calendar::friendlyRound(career, number)) {
+            const auto* home = career.getActiveTeamAt(match.first);
+            const auto* away = career.getActiveTeamAt(match.second);
+            if (home && away && !footballito_calendar::friendlyResult(career, number, *home, *away)) {
+                pending.push_back(match);
+            }
+        }
+        int ignored = 0;
+        if (!pending.empty()) CareerService(career).simulateWeekMatches(pending, {}, ignored);
+        return;
+    }
+    if (season_cup::today(career)) {
+        season_cup::completeDraw(career);
+        CareerService(career).simulateSeasonCupRound();
+    }
+    // Registrar el estado previo al primer encuentro de cualquier división.
+    player_dev::recordWeek(career);
+    const auto due = dueLeagueMatches(career, weekday);
+    if (!due.empty()) {
+        const auto before = captureWeekSnapshots(career);
+        int pointsDelta = 0;
+        CareerService(career).simulateWeekMatches(due, before.pointsBefore, pointsDelta);
+        career.leagueTable.sortTable();
+        if (dueLeagueMatches(career, 7).empty()) {
+            career.leagueMatchesPlayedThisWeek = true;
+            career.leaguePointsDeltaThisWeek = pointsDelta;
+        }
+    }
+    for (const auto& division : career.divisions) {
+        CareerService(career).simulateBackgroundDivisionWeek(division.id, weekday, false);
+    }
+}
+
+// El cierre semanal completa los encuentros pendientes antes de procesar
+// preparación física, traspasos, finanzas, noticias y cambio de semana.
 void simulateCareerWeek(Career& career) {
     if (career.getActiveTeamCount() == 0 || career.schedule.empty()) {
         emitUiMessage("No hay calendario disponible.");
@@ -598,21 +650,62 @@ void simulateCareerWeek(Career& career) {
         return;
     }
 
+    if (footballito_calendar::isPreseason(career)) {
+        // La consola también puede avanzar una semana o los últimos días de preparación.
+        while (footballito_calendar::isPreseason(career)) {
+            simulateScheduledMatches(career);
+            const bool closing = footballito_calendar::dayOfWeek(career.currentDate) == 7;
+            if (closing) {
+                CareerService(career).updatePlayerPhysicalState(false);
+                processTransfersPhase(career);
+                progressScoutingAssignments(career);
+                applyFinancesPhase(career, captureWeekSnapshots(career).pointsBefore);
+                if (career.myTeam) {
+                    career.addNews("[Pretemporada] Entrenamiento semanal completado. Plan " +
+                                   career.myTeam->trainingFocus + ". Revisa la forma del plantel en Tácticas.");
+                }
+                emitUiMessage("Pretemporada: entrenamiento, contratos, mercado y finanzas actualizados.");
+            }
+            if (!footballito_calendar::advanceDay(career)) return;
+            if (closing) break;
+        }
+        return;
+    }
+
     emitUiMessage("");
     emitUiMessage("Simulando semana " + to_string(career.currentWeek) + "...");
     career.leagueTable.sortTable();
 
+    // La consola puede pedir toda la semana desde cualquier día. En la
+    // interfaz diaria ya estamos a domingo y solo falta el cierre.
+    career.currentDay = footballito_calendar::dayOfWeek(career.currentDate);
+    while (career.currentDay > 0 && career.currentDay < 7) {
+        simulateScheduledMatches(career);
+        if (!footballito_calendar::advanceDay(career)) return;
+    }
+
+    player_dev::recordWeek(career);
     WeekSimulationSnapshots snapshots = captureWeekSnapshots(career);
     const auto& matches = career.schedule[static_cast<size_t>(career.currentWeek - 1)];
     int myTeamPointsDelta = 0;
-    bool cupWeek = career.cupActive &&
-                   (career.currentWeek == 1 || career.currentWeek % 4 == 0 ||
-                    career.currentWeek == static_cast<int>(career.schedule.size()));
+    bool cupWeek = false;
 
-    simulateMatchesPhase(career, matches, snapshots.pointsBefore, myTeamPointsDelta, cupWeek);
-    updateFitnessPhase(career, snapshots.activeTeamIds, snapshots.suspensionsBefore, cupWeek);
+    simulateMatchesPhase(career, snapshots.pointsBefore, myTeamPointsDelta, cupWeek);
+    // Una jornada completa de descanso conserva el descuento semanal de la liga.
+    // Los pases directos de copa no cuentan como partidos disputados.
+    if (matches.empty() && !cupWeek) {
+        for (int i=0; i<career.getActiveTeamCount(); ++i) {
+            if (auto* team=career.getActiveTeamAt(i))
+                for (auto& player:team->players)
+                    if (player.matchesSuspended>0) --player.matchesSuspended;
+        }
+    }
+    updateFitnessPhase(career, cupWeek);
     processTransfersPhase(career);
     applyFinancesPhase(career, snapshots.pointsBefore);
     generateNewsPhase(career, matches, myTeamPointsDelta);
+    const int season=career.currentSeason;
     advanceCalendarPhase(career);
+    if (season==career.currentSeason || !footballito_calendar::isPreseason(career))
+        footballito_calendar::advanceDay(career);
 }

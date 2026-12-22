@@ -13,10 +13,14 @@
 #endif
 
 #include "career/league_fixture_dates.h"
+#include "gui/gui_view_builders.h"
 #include "io/save_manager.h"
 #include "gui/gui_internal.h"
+#include "gui/match_center_layout.h"
+#include "engine/formations.h"
 #include "gui/gui_dialogs.h"
 #include "gui/gui_audio.h"
+#include "club_management_window.h"
 
 #ifdef _WIN32
 
@@ -257,6 +261,7 @@ struct SimulationProgressPayload {
 struct IncomingOfferPayload {
     std::string playerName;
     std::string bidderName;
+    std::string detail;
     long long offer = 0;
     long long maxOffer = 0;
     long long bidderBudget = 0;
@@ -341,20 +346,26 @@ INT_PTR CALLBACK incomingOfferDialogProc(
                    L"Valor del jugador: $" + std::to_wstring(offer.playerValue),
                    SS_LEFT, 18, 124, width - 36, 22, 0);
 
+        if (!offer.detail.empty()) {
+            addControl(L"STATIC",
+                       utf8ToWide(offer.detail),
+                       SS_LEFT, 18, 151, width - 36, 22, 0);
+        }
+
         addControl(L"STATIC",
                    L"Contraoferta máxima: $" +
                        std::to_wstring(data->counterLimit),
-                   SS_LEFT, 18, 151, width - 36, 22, 0);
+                   SS_LEFT, 18, offer.detail.empty() ? 151 : 178, width - 36, 22, 0);
 
         addControl(L"STATIC",
                    L"Cantidad que deseas negociar:",
-                   SS_LEFT, 18, 184, width - 36, 22, 0);
+                   SS_LEFT, 18, offer.detail.empty() ? 184 : 211, width - 36, 22, 0);
 
         data->counterEdit = addControl(
             L"EDIT",
             std::to_wstring(data->counterLimit),
             WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP,
-            18, 211, width - 36, 27,
+            18, offer.detail.empty() ? 211 : 238, width - 36, 27,
             kOfferCounterEdit);
 
         const int gap = 9;
@@ -679,8 +690,68 @@ enum {
     kRenewalSubmitButton = 7501,
     kRenewalCounterButton = 7502,
     kRenewalCancelButton = 7503,
-    kRenewalEditBase = 7520
+    kRenewalEditBase = 7520,
+    kRenewalRoleCombo = 7510
 };
+
+int promiseRoleIndex(NegotiationPromise promise) {
+    switch (promise) {
+        case NegotiationPromise::Starter: return 1;
+        case NegotiationPromise::Rotation: return 2;
+        case NegotiationPromise::Prospect: return 3;
+        case NegotiationPromise::None: default: return 0;
+    }
+}
+
+NegotiationPromise promiseFromRoleIndex(int index) {
+    switch (index) {
+        case 1: return NegotiationPromise::Starter;
+        case 2: return NegotiationPromise::Rotation;
+        case 3: return NegotiationPromise::Prospect;
+        case 0: default: return NegotiationPromise::None;
+    }
+}
+
+const wchar_t* promiseRoleOptionLabel(int index) {
+    switch (index) {
+        case 1: return L"Titular";
+        case 2: return L"Cambio / rotación";
+        case 3: return L"Proyecto / cantera";
+        case 0: default: return L"Sin promesa";
+    }
+}
+
+std::wstring promiseRoleDisplay(NegotiationPromise promise) {
+    return promiseRoleOptionLabel(promiseRoleIndex(promise));
+}
+
+std::wstring negotiationScoreLabel(int score) {
+    if (score >= 90) return L"muy favorable";
+    if (score >= 72) return L"en camino";
+    if (score >= 50) return L"tensa";
+    return L"en riesgo";
+}
+
+std::wstring negotiationRoundStatus(const std::string& message,
+                                    int round,
+                                    int maxRounds,
+                                    int agreementScore) {
+    std::wstring result = L"Ronda " + std::to_wstring(round) + L" de " +
+                          std::to_wstring(maxRounds) + L"  ·  Acuerdo " +
+                          std::to_wstring(agreementScore) + L"/100 (" +
+                          negotiationScoreLabel(agreementScore) + L")\n";
+    result += utf8ToWide(message);
+    return result;
+}
+
+void populatePromiseRoleCombo(HWND combo, NegotiationPromise selected) {
+    if (!combo) return;
+    for (int i = 0; i < 4; ++i) {
+        SendMessageW(combo, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(promiseRoleOptionLabel(i)));
+    }
+    SendMessageW(combo, CB_SETCURSEL, promiseRoleIndex(selected), 0);
+}
 
 struct RenewalContractDialogState {
     Career* career = nullptr;
@@ -696,6 +767,7 @@ struct RenewalContractDialogState {
     bool hasCounter = false;
     bool signedContract = false;
     ServiceResult result;
+    HWND roleCombo = nullptr;
 };
 
 void fillRenewalContractEdits(
@@ -718,6 +790,28 @@ void fillRenewalContractEdits(
                 data.edits[i],
                 std::to_wstring(values[i]).c_str()
             );
+        }
+    }
+}
+
+void fillRenewalRequestedLabels(
+    RenewalContractDialogState& data,
+    const ContractOffer& offer) {
+
+    const long long values[7] = {
+        offer.wage,
+        offer.contractWeeks,
+        offer.signingBonus,
+        offer.agentFee,
+        offer.loyaltyBonus,
+        offer.appearanceBonus,
+        offer.releaseClause
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        if (data.requestedLabels[i]) {
+            SetWindowTextW(data.requestedLabels[i],
+                           std::to_wstring(values[i]).c_str());
         }
     }
 }
@@ -835,11 +929,18 @@ INT_PTR CALLBACK renewalContractDialogProc(
 
         addControl(
             L"STATIC",
-            L"Rol prometido: " +
-                utf8ToWide(data->session.requestedTerms.promisedRole),
+            L"Rol del contrato",
             SS_LEFT,
-            18, 71, width - 36, 24, 0
+            18, 71, 175, 24, 0
         );
+
+        data->roleCombo = addControl(
+            L"COMBOBOX",
+            L"",
+            CBS_DROPDOWNLIST | WS_TABSTOP,
+            205, 68, 220, 120, kRenewalRoleCombo
+        );
+        populatePromiseRoleCombo(data->roleCombo, data->promise);
 
         addControl(
             L"STATIC",
@@ -916,8 +1017,8 @@ INT_PTR CALLBACK renewalContractDialogProc(
 
         data->statusLabel = addControl(
             L"STATIC",
-            L"Ronda 1 de 4. Modifica las condiciones "
-            L"y presenta tu primera oferta.",
+            L"MESA DE NEGOCIACIÓN  ·  Ronda 1 de 4\n"
+            L"Revisa las condiciones del rol y presenta tu primera oferta.",
             SS_LEFT,
             18, height - 112, width - 36, 56, 0
         );
@@ -965,6 +1066,28 @@ INT_PTR CALLBACK renewalContractDialogProc(
 
     if (message == WM_COMMAND) {
         const int id = LOWORD(wParam);
+
+        if (id == kRenewalRoleCombo && HIWORD(wParam) == CBN_SELCHANGE) {
+            const int selected = static_cast<int>(SendMessageW(
+                data->roleCombo, CB_GETCURSEL, 0, 0));
+            const NegotiationPromise selectedPromise = promiseFromRoleIndex(selected);
+            if (selectedPromise != data->promise) {
+                data->promise = selectedPromise;
+                data->session = beginRenewalNegotiation(
+                    *data->team, *data->player, data->promise,
+                    data->career->currentWeek);
+                data->lastResponse = {};
+                data->hasCounter = false;
+                fillRenewalContractEdits(*data, data->session.requestedTerms);
+                fillRenewalRequestedLabels(*data, data->session.requestedTerms);
+                EnableWindow(data->counterButton, FALSE);
+                const std::wstring status =
+                    L"Rol actualizado a " + promiseRoleDisplay(data->promise) +
+                    L". Revisa las condiciones y presenta la oferta.";
+                SetWindowTextW(data->statusLabel, status.c_str());
+            }
+            return TRUE;
+        }
 
         if (id == kRenewalCancelButton || id == IDCANCEL) {
             withdrawRenewalNegotiation(data->session);
@@ -1088,17 +1211,13 @@ INT_PTR CALLBACK renewalContractDialogProc(
 
                 EnableWindow(data->counterButton, TRUE);
 
-                const std::wstring status =
-                    L"Siguiente ronda " +
-                    std::to_wstring(data->session.round + 1) +
-                    L" de " +
-                    std::to_wstring(data->session.maxRounds) +
-                    L". " +
-                    utf8ToWide(response.message) +
+                const std::wstring status = negotiationRoundStatus(
+                    response.message,
+                    data->session.round,
+                    data->session.maxRounds,
+                    response.agreementScore) +
                     L"\nSalario propuesto por el agente: $" +
-                    std::to_wstring(
-                        response.counterOffer.wage
-                    );
+                    std::to_wstring(response.counterOffer.wage);
 
                 SetWindowTextW(
                     data->statusLabel,
@@ -1348,8 +1467,8 @@ INT_PTR CALLBACK clubTransferDialogProc(
 
         data->statusLabel = addControl(
             L"STATIC",
-            L"Ronda 1 de 4. Presenta tu oferta "
-            L"para comenzar la negociacion.",
+            L"MESA DE NEGOCIACIÓN  ·  Ronda 1 de 4\n"
+            L"Presenta tu primera oferta por el traspaso.",
             SS_LEFT,
             18, height - 123,
             width - 36, 66, 0
@@ -1496,13 +1615,11 @@ INT_PTR CALLBACK clubTransferDialogProc(
                     data->counterButton, TRUE
                 );
 
-                const std::wstring status =
-                    L"Siguiente ronda " +
-                    std::to_wstring(data->session.round + 1) +
-                    L" de " +
-                    std::to_wstring(data->session.maxRounds) +
-                    L". " +
-                    utf8ToWide(response.message);
+                const std::wstring status = negotiationRoundStatus(
+                    response.message,
+                    data->session.round,
+                    data->session.maxRounds,
+                    response.agreementScore);
 
                 SetWindowTextW(
                     data->statusLabel,
@@ -1620,7 +1737,8 @@ enum {
     kPlayerTransferSubmitButton = 7801,
     kPlayerTransferCounterButton = 7802,
     kPlayerTransferCancelButton = 7803,
-    kPlayerTransferEditBase = 7820
+    kPlayerTransferEditBase = 7820,
+    kPlayerTransferRoleCombo = 7810
 };
 
 struct PlayerTransferDialogState {
@@ -1629,12 +1747,15 @@ struct PlayerTransferDialogState {
     Team* seller = nullptr;
     const Player* player = nullptr;
 
+    NegotiationProfile profile = NegotiationProfile::Balanced;
     NegotiationPromise promise = NegotiationPromise::None;
 
+    ClubTransferNegotiationSession clubSession;
     PlayerTransferNegotiationSession session;
     PlayerTransferNegotiationResponse lastResponse;
 
     HWND edits[7]{};
+    HWND roleCombo = nullptr;
     HWND statusLabel = nullptr;
     HWND counterButton = nullptr;
 
@@ -1700,7 +1821,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
 
         SetWindowTextW(
             dialog,
-            L"Footballito - Contrato del futbolista"
+            (gameWindowTitle() + L" - Contrato del futbolista").c_str()
         );
 
         RECT client{};
@@ -1770,13 +1891,18 @@ INT_PTR CALLBACK playerTransferDialogProc(
 
         addControl(
             L"STATIC",
-            L"Rol prometido: " +
-                utf8ToWide(
-                    data->session.requestedTerms.promisedRole
-                ),
+            L"Rol del contrato",
             SS_LEFT,
-            18, 71, width - 36, 25, 0
+            18, 71, 175, 25, 0
         );
+
+        data->roleCombo = addControl(
+            L"COMBOBOX",
+            L"",
+            CBS_DROPDOWNLIST | WS_TABSTOP,
+            205, 68, 220, 120, kPlayerTransferRoleCombo
+        );
+        populatePromiseRoleCombo(data->roleCombo, data->promise);
 
         addControl(
             L"STATIC",
@@ -1853,8 +1979,8 @@ INT_PTR CALLBACK playerTransferDialogProc(
 
         data->statusLabel = addControl(
             L"STATIC",
-            L"Ronda 1 de 4. Presenta tus condiciones "
-            L"al representante del jugador.",
+            L"MESA DE NEGOCIACIÓN  ·  Ronda 1 de 4\n"
+            L"Presenta tus condiciones al representante del jugador.",
             SS_LEFT,
             18, height - 112,
             width - 36, 60, 0
@@ -1902,6 +2028,27 @@ INT_PTR CALLBACK playerTransferDialogProc(
 
     if (message == WM_COMMAND) {
         const int id = LOWORD(wParam);
+
+        if (id == kPlayerTransferRoleCombo && HIWORD(wParam) == CBN_SELCHANGE) {
+            const int selected = static_cast<int>(SendMessageW(
+                data->roleCombo, CB_GETCURSEL, 0, 0));
+            const NegotiationPromise selectedPromise = promiseFromRoleIndex(selected);
+            if (selectedPromise != data->promise) {
+                data->promise = selectedPromise;
+                data->session = beginPlayerTransferNegotiation(
+                    *data->career, *data->buyer, *data->seller, *data->player,
+                    data->clubSession, data->profile, data->promise);
+                data->lastResponse = {};
+                data->hasCounter = false;
+                fillPlayerTransferContractEdits(*data, data->session.requestedTerms);
+                EnableWindow(data->counterButton, FALSE);
+                const std::wstring status =
+                    L"Rol actualizado a " + promiseRoleDisplay(data->promise) +
+                    L". Revisa las condiciones y presenta la oferta.";
+                SetWindowTextW(data->statusLabel, status.c_str());
+            }
+            return TRUE;
+        }
 
         if (id == kPlayerTransferCancelButton ||
             id == IDCANCEL) {
@@ -2004,7 +2151,9 @@ INT_PTR CALLBACK playerTransferDialogProc(
                     std::to_wstring(
                         data->session.agreedTerms.contractWeeks
                     ) +
-                    L" semanas.\nEl fichaje se formalizara "
+                    L" semanas.\nRol acordado: " +
+                    promiseRoleDisplay(data->promise) +
+                    L".\nEl fichaje se formalizara "
                     L"despues de las validaciones finales.";
 
                 dialogs::message(
@@ -2033,17 +2182,13 @@ INT_PTR CALLBACK playerTransferDialogProc(
                     TRUE
                 );
 
-                const std::wstring status =
-                    L"Siguiente ronda " +
-                    std::to_wstring(data->session.round + 1) +
-                    L" de " +
-                    std::to_wstring(data->session.maxRounds) +
-                    L". " +
-                    utf8ToWide(response.message) +
+                const std::wstring status = negotiationRoundStatus(
+                    response.message,
+                    data->session.round,
+                    data->session.maxRounds,
+                    response.agreementScore) +
                     L"\nSalario solicitado: $" +
-                    std::to_wstring(
-                        response.counterOffer.wage
-                    );
+                    std::to_wstring(response.counterOffer.wage);
 
                 SetWindowTextW(
                     data->statusLabel,
@@ -2094,6 +2239,7 @@ INT_PTR CALLBACK playerTransferDialogProc(
 
 struct PlayerTransferDialogResult {
     bool accepted = false;
+    NegotiationPromise promise = NegotiationPromise::None;
     PlayerTransferNegotiationSession session;
 };
 
@@ -2140,7 +2286,9 @@ PlayerTransferDialogResult showPlayerTransferDialog(
     data.buyer = &buyer;
     data.seller = &seller;
     data.player = &player;
+    data.profile = profile;
     data.promise = promise;
+    data.clubSession = clubSession;
     data.session = outcome.session;
 
     const INT_PTR dialogResult =
@@ -2163,6 +2311,7 @@ PlayerTransferDialogResult showPlayerTransferDialog(
         data.session.completed &&
         data.session.accepted;
 
+    outcome.promise = data.promise;
     outcome.session = data.session;
 
     return outcome;
@@ -2183,6 +2332,7 @@ struct SimulationWorkerProgressContext {
     int lastPercent = 35;
     std::string currentPhase = "Partidos";
     int liveMatchMinute = 0;
+    size_t liveEventCursor = 0;
     std::string liveHomeTeam;
     std::string liveAwayTeam;
     std::shared_ptr<LiveMatchDecisionBridge> liveMatchDecisionBridge;
@@ -2235,6 +2385,7 @@ void setSimulationProgress(AppState& state,
 }
 
 void clearSimulationProgress(AppState& state) {
+    stopStadiumAudio();
     state.simulationProgressActive = false;
     state.simulationProgressPhase.clear();
     state.simulationProgressDetail.clear();
@@ -2342,6 +2493,13 @@ NegotiationPromise guiPromiseForTarget(const Team& buyer, const Player& player) 
     if (player.age <= 21 && player.potential >= player.skill + 9) return NegotiationPromise::Prospect;
     if (player.skill >= avgSkill - 2) return NegotiationPromise::Rotation;
     return NegotiationPromise::None;
+}
+
+NegotiationPromise guiRenewalPromise(const Team& team, const Player& player) {
+    if (player.promisedRole == "Titular") return NegotiationPromise::Starter;
+    if (player.promisedRole == "Rotacion") return NegotiationPromise::Rotation;
+    if (player.promisedRole == "Proyecto") return NegotiationPromise::Prospect;
+    return guiPromiseForTarget(team, player);
 }
 
 NegotiationProfile guiTransferProfileForTarget(const Career& career, const Team& seller, const Player& player) {
@@ -2526,7 +2684,7 @@ bool shouldShowLiveMatchEvent(const MatchEvent& event) {
 
 std::string liveMatchEventText(const MatchEvent& event) {
     std::ostringstream out;
-    out << event.minute << "' ";
+    out << matchClock(event.minute,event.addedMinute) << " ";
     if (!event.teamName.empty()) out << event.teamName << ": ";
 
     if (!event.description.empty()) {
@@ -2606,10 +2764,11 @@ void postWorkerLiveMatchState(
     const bool newMatch =
         progress.liveHomeTeam != homeTeamName ||
         progress.liveAwayTeam != awayTeamName ||
-        state.minute <= progress.liveMatchMinute;
+        (state.minute <= progress.liveMatchMinute && state.addedMinute == 0);
 
     if (newMatch) {
         progress.liveMatchMinute = 0;
+        progress.liveEventCursor = 0;
         progress.liveHomeTeam = homeTeamName;
         progress.liveAwayTeam = awayTeamName;
         progress.events.clear();
@@ -2621,7 +2780,7 @@ void postWorkerLiveMatchState(
     const int delayMs =
         liveMatchMinuteDelayMs(progress.settings);
 
-    for (int minute = progress.liveMatchMinute + 1;
+    for (int minute = state.addedMinute ? targetMinute : progress.liveMatchMinute + 1;
          minute <= targetMinute;
          ++minute) {
 
@@ -2634,11 +2793,9 @@ void postWorkerLiveMatchState(
                 state.timelineEventsDetailed,
                 minute);
 
-        for (const MatchEvent& event :
-             state.timelineEventsDetailed) {
-
-            if (event.minute != minute ||
-                !shouldShowLiveMatchEvent(event)) {
+        for (size_t i = progress.liveEventCursor; i < state.timelineEventsDetailed.size(); ++i) {
+            const auto& event = state.timelineEventsDetailed[i];
+            if (event.minute > minute || !shouldShowLiveMatchEvent(event)) {
                 continue;
             }
 
@@ -2661,7 +2818,7 @@ void postWorkerLiveMatchState(
 
         std::ostringstream phase;
         phase << "EN VIVO | "
-              << minute << "' | "
+              << matchClock(minute,state.addedMinute) << " | "
               << homeTeamName << " "
               << totals.homeGoals
               << " - "
@@ -2690,9 +2847,9 @@ void postWorkerLiveMatchState(
                << totals.homeCorners << "-"
                << totals.awayCorners;
 
-        if (minute == 45) {
+        if (state.halftime()) {
             detail << " | DESCANSO";
-        } else if (minute == 90) {
+        } else if (minute == 90 && state.addedMinute == state.addedTotal) {
             detail << " | FINAL";
         }
 
@@ -2758,80 +2915,10 @@ void postWorkerLiveMatchState(
         }
     }
 
-    // FOOTBALLITO_ADDED_TIME_1454Q8
-    // Mostrar 45+N / 90+N si hubo incidencias recientes.
-    // No se generan goles ni eventos fuera del reloj del motor.
-    if (targetMinute == 45 || targetMinute == 90) {
-        int incidents = 0;
-        for (const MatchEvent& ev : state.timelineEventsDetailed) {
-            if (ev.minute < targetMinute - 14 || ev.minute > targetMinute) continue;
-            const auto& imp = ev.impact;
-            const int notable = imp.homeGoalsDelta + imp.awayGoalsDelta +
-                imp.homeYellowCardsDelta + imp.awayYellowCardsDelta +
-                imp.homeRedCardsDelta + imp.awayRedCardsDelta;
-            if (notable > 0) {
-                incidents += notable;
-            } else {
-                std::string description = ev.description;
-                for (char& ch : description)
-                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-                if (description.find("lesion") != std::string::npos ||
-                    description.find("lesión") != std::string::npos ||
-                    description.find("sustit") != std::string::npos ||
-                    description.find("cambio") != std::string::npos) {
-                    ++incidents;
-                }
-            }
-        }
-        const int extraMinutes = std::min(4, (incidents + 1) / 2);
-        if (extraMinutes > 0) {
-            const LiveMatchTotals t = liveMatchTotalsAtMinute(
-                state.timelineEventsDetailed, targetMinute);
-            for (int extraMinute = 1; extraMinute <= extraMinutes; ++extraMinute) {
-                if (!progress.window || !IsWindow(progress.window)) return;
-                std::ostringstream clock;
-                clock << "EN VIVO | " << targetMinute << "+" << extraMinute
-                      << "' | " << homeTeamName << " " << t.homeGoals
-                      << " - " << t.awayGoals << " " << awayTeamName;
-                std::ostringstream detail;
-                detail << "TIEMPO ANADIDO (PRESENTACION) " << extraMinute
-                       << "/" << extraMinutes << " | Posesion "
-                       << state.homePossession << "%-" << state.awayPossession
-                       << "% | Tiros " << t.homeShots << "-" << t.awayShots
-                       << " | Al arco " << t.homeShotsOnTarget << "-"
-                       << t.awayShotsOnTarget << " | xG "
-                       << std::fixed << std::setprecision(2)
-                       << t.homeExpectedGoals << "-" << t.awayExpectedGoals
-                       << " | Corners " << t.homeCorners << "-" << t.awayCorners;
-                postSimulationProgress(progress.window, clock.str(), detail.str(),
-                    progress.lastPercent, progress.events);
-                // FOOTBALLITO_LATEPAUSE_1454Q12E: pausa real durante descuento visual.
-                int addedRemainingMs = delayMs;
-                while (addedRemainingMs > 0) {
-                    if (!progress.window || !IsWindow(progress.window)) return;
-                    bool paused = false;
-                    bool cancelled = false;
-                    int playbackSpeed = 1;
-                    if (progress.liveMatchDecisionBridge) {
-                        std::lock_guard<std::mutex> lock(progress.liveMatchDecisionBridge->mutex);
-                        paused = progress.liveMatchDecisionBridge->paused;
-                        cancelled = progress.liveMatchDecisionBridge->cancelled;
-                        playbackSpeed = clampValue(progress.liveMatchDecisionBridge->playbackSpeed, 1, 4);
-                    }
-                    if (cancelled) return;
-                    if (paused) { Sleep(40); continue; }
-                    const int step = std::min(40, std::max(1,
-                        (addedRemainingMs + playbackSpeed - 1) / playbackSpeed));
-                    Sleep(static_cast<DWORD>(step));
-                    addedRemainingMs -= step * playbackSpeed;
-                }
-            }
-        }
-    }
-
+    progress.liveEventCursor = state.timelineEventsDetailed.size();
     progress.liveMatchMinute = targetMinute;
 
-    if (targetMinute >= 90) {
+    if (targetMinute >= 90 && state.addedMinute == state.addedTotal) {
         progress.liveMatchMinute = 0;
         progress.liveHomeTeam.clear();
         progress.liveAwayTeam.clear();
@@ -2840,7 +2927,7 @@ void postWorkerLiveMatchState(
 }
 
 IncomingOfferDecision waitForWorkerIncomingOfferDecision(
-    const Career&,
+    const Career& career,
     const Player& player,
     const Team& bidder,
     long long offer,
@@ -2870,9 +2957,18 @@ IncomingOfferDecision waitForWorkerIncomingOfferDecision(
     bridge->decision = rejected;
     bridge->decisionReady = false;
 
+    std::string detail;
+    if (!player.promisedRole.empty() && player.promisedRole != "Sin promesa") {
+        detail = "Rol contractual: " + promisedRoleStatus(player, career.currentWeek);
+        if (promiseAtRisk(player, career.currentWeek)) {
+            detail += " Â· en riesgo";
+        }
+    }
+
     auto* payload = new IncomingOfferPayload{
         player.name,
         bidder.name,
+        detail,
         offer,
         maxOffer,
         bidder.budget,
@@ -2998,15 +3094,13 @@ match_engine::ManagerDecision waitForWorkerLiveMatchDecision(
         return match_engine::ManagerDecision{};
     }
 
-    // FOOTBALLITO_TIMEFLOW_1454Q8
-    // Evitar detenciones obligatorias cada 15 minutos sin alterar el motor.
-    // El descanso del 45 se conserva; la pausa manual tiene prioridad.
-    // FOOTBALLITO_QUEUED_TACTICS_1454Q9
-    // Aplicar al llegar a un corte una orden configurada en pausa manual.
-    if (state.minute != 45) {
+    // Las solicitudes siguen en cola hasta la primera interrupción real o saque de banda.
+    if (!state.halftime()) {
+        if (!state.stoppage) return {};
         std::lock_guard<std::mutex> guard(bridge->mutex);
         if (!bridge->paused) {
-            const bool staged = bridge->decision.changeTactics ||
+            const bool staged = !bridge->decision.playerOrders.empty() || !bridge->decision.formation.empty() ||
+                bridge->decision.changeTactics ||
                 bridge->decision.changeInstruction ||
                 bridge->decision.type == match_engine::ManagerDecisionType::Substitute;
             if (staged) {
@@ -3021,7 +3115,8 @@ match_engine::ManagerDecision waitForWorkerLiveMatchDecision(
 
     std::unique_lock<std::mutex> lock(bridge->mutex);
     // No descartar un ajuste realizado mientras el partido estaba pausado.
-    if (!bridge->decision.changeTactics &&
+    if (bridge->decision.playerOrders.empty() && bridge->decision.formation.empty() &&
+        !bridge->decision.changeTactics &&
         !bridge->decision.changeInstruction &&
         bridge->decision.type != match_engine::ManagerDecisionType::Substitute) {
         bridge->decision = match_engine::ManagerDecision{};
@@ -3051,6 +3146,7 @@ match_engine::ManagerDecision waitForWorkerLiveMatchDecision(
     }
 
     match_engine::ManagerDecision decision = bridge->decision;
+    bridge->decision = {};
     bridge->decisionReady = false;
     return decision;
 }
@@ -3107,7 +3203,7 @@ DWORD WINAPI simulationThreadProc(LPVOID rawArgs) {
     progress.managerJobDecisionBridge = args->managerJobDecisionBridge;
     g_workerProgressContext = &progress;
     const bool playingMatch =
-        footballito_calendar::canPlayManagedLeagueMatchToday(
+        footballito_calendar::canPlayManagedMatchToday(
             args->career
         );
 
@@ -3287,7 +3383,7 @@ void loadCareer(AppState& state) {
                 L"Se encontro un respaldo valido.\n\n"
                 L"Quieres recuperarlo en una partida nueva?\n\n"
                 L"La partida original y su .bak no se modificaran.",
-                L"Footballito - Recuperacion de partida",
+                (gameWindowTitle() + L" - Recuperacion de partida").c_str(),
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
             );
 
@@ -3312,7 +3408,7 @@ void loadCareer(AppState& state) {
                             L"Se creo una copia independiente, pero "
                             L"no se pudo cargar. Los archivos originales "
                             L"siguen intactos.",
-                            L"Footballito - Recuperacion",
+                            (gameWindowTitle() + L" - Recuperacion").c_str(),
                             MB_OK | MB_ICONWARNING
                         );
                     }
@@ -3322,7 +3418,7 @@ void loadCareer(AppState& state) {
                         L"No se pudo crear la copia recuperada.\n"
                         L"El archivo original y su respaldo no "
                         L"se modificaron.",
-                        L"Footballito - Recuperacion",
+                        (gameWindowTitle() + L" - Recuperacion").c_str(),
                         MB_OK | MB_ICONWARNING
                     );
                 }
@@ -3391,7 +3487,7 @@ void loadCareer(AppState& state) {
         dialogs::message(
             state.window,
             utf8ToWide(notice).c_str(),
-            L"Footballito - Recuperacion completada",
+            (gameWindowTitle() + L" - Recuperacion completada").c_str(),
             MB_OK | MB_ICONINFORMATION
         );
     }
@@ -3616,6 +3712,8 @@ void simulateWeek(AppState& state) {
     if (state.actionInProgress) return;
     syncManagerNameFromUi(state);
 
+    if (club_management::pressAvailable(state.career,false))
+        club_window::show(state,club_window::Press,-1,true,false);
     setSimulationProgress(state, "Autosave", "Guardando carrera antes de simular.", 8);
     UpdateWindow(state.window);
     ServiceResult autosave = saveCareerService(state.career);
@@ -3689,7 +3787,7 @@ void simulateWeek(AppState& state) {
     }
     CloseHandle(thread);
     const bool playingMatch =
-        footballito_calendar::canPlayManagedLeagueMatchToday(
+        footballito_calendar::canPlayManagedMatchToday(
             state.career
         );
 
@@ -3788,12 +3886,18 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
     state.matchCenter.live = state.simulationProgressActive;
     state.matchCenter.awaitingDecision = live->awaitingDecision;
     // FOOTBALLITO_HALFTIME_1454Q9: se retiran del campo al terminar el 45.
-    if (live->state.minute == 45 && live->awaitingDecision) {
+    if (live->state.halftime() && live->awaitingDecision) {
         if (state.matchCenter.halftimeStartFrame < 0)
             state.matchCenter.halftimeStartFrame = state.matchCenter.animationFrame;
     } else {
         state.matchCenter.halftimeStartFrame = -1;
     }
+    auto& controls = state.matchCenter.controls;
+    controls.addedMinute = live->state.addedMinute;
+    controls.addedTotal = live->state.addedTotal;
+    controls.weather = live->state.weather;
+    state.matchCenter.neutralVenue = live->state.neutralVenue;
+    if (!live->state.halftime()) controls.talks = {};
     state.matchCenter.minute = live->state.minute;
     state.matchCenter.userIsHome = live->state.userIsHome;
     state.matchCenter.substitutionsUsed = live->state.substitutionsUsed;
@@ -3802,34 +3906,20 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
     state.matchCenter.currentTactics = live->state.currentTactics;
     state.matchCenter.currentInstruction = live->state.currentInstruction;
     state.matchCenter.activeXi = live->state.activeXi;
+    state.matchCenter.homeLineup = live->state.homeLineup;
+    state.matchCenter.awayLineup = live->state.awayLineup;
+    state.matchCenter.currentFormation = live->state.currentFormation;
+    state.matchCenter.energy = std::move(live->state.energy);
+    state.matchCenter.controls.round = std::move(live->state.round);
+    state.matchCenter.controls.choosingOrder = false;
+    state.matchCenter.controls.marking = -1;
     state.matchCenter.availableBench = live->state.availableBench;
     // FOOTBALLITO_EVENT2D_1454Q10B
     // No interpretar texto de comentarios: son eventos del motor con tipo y zona.
     state.matchCenter.visualActions.clear();
-    for (const MatchEvent& event : live->state.timelineEventsDetailed) {
-        if (!shouldShowLiveMatchEvent(event)) continue;
-        VisualMatchAction2D action;
-        action.minute = event.minute;
-        action.zone = static_cast<int>(event.zone);
-        action.away = !live->awayTeam.empty() && event.teamName == live->awayTeam;
-        switch (event.type) {
-            case MatchEventType::Shot: action.type=1; break;
-            case MatchEventType::BigChance: action.type=2; break;
-            case MatchEventType::Goal: action.type=3; break;
-            case MatchEventType::Miss: action.type=4; break;
-            case MatchEventType::Save: action.type=5; break;
-            case MatchEventType::Foul: action.type=6; break;
-            case MatchEventType::Corner: action.type=7; break;
-            case MatchEventType::Offside: action.type=8; break;
-            case MatchEventType::Counterattack: action.type=9; break;
-            case MatchEventType::Substitution: action.type=10; break;
-            case MatchEventType::RedCard: action.type=11; break;
-            case MatchEventType::YellowCard: action.type=12; break;
-            case MatchEventType::Injury: action.type=13; break;
-            default: action.type=14; break;
-        }
-        state.matchCenter.visualActions.push_back(action);
-    }
+    for (const MatchEvent& event : live->state.timelineEventsDetailed)
+        footballito_match_playback_1454q14d4::appendEvent(state.matchCenter.visualActions,event,live->awayTeam);
+    state.matchCenter.liveRating.update(std::move(live->state.timelineEventsDetailed));
 
     if (state.liveMatchDecisionBridge) {
         std::lock_guard<std::mutex> lock(
@@ -3837,6 +3927,8 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
 
         state.matchCenter.paused =
             state.liveMatchDecisionBridge->paused;
+        state.matchCenter.changeQueued =
+            state.liveMatchDecisionBridge->decision.type == match_engine::ManagerDecisionType::Substitute;
 
         state.matchCenter.playbackSpeed =
             clampValue(
@@ -3850,7 +3942,9 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
         if (state.simulationProgressActive) {
             const int interval = footballito_match_playback_1454q14d4::frameIntervalMs(
                 liveMatchMinuteDelayMs(state.settings));
-            SetTimer(state.window, 0x4D32, interval, nullptr);
+            state.matchCenter.animationIntervalMs = interval;
+            if (!state.matchCenter.lastAnimationTick) state.matchCenter.lastAnimationTick = GetTickCount();
+            SetTimer(state.window, 0x4D32, std::min(interval, 20), nullptr);
         } else {
             KillTimer(state.window, 0x4D32);
         }
@@ -3863,9 +3957,11 @@ void handleLiveMatchState(AppState& state, LPARAM payload) {
 void matchCenterReadPendingTactics(
     const AppState& state,
     std::string& tactic,
-    std::string& instruction) {
+    std::string& instruction,
+    std::string& formation) {
     tactic.clear();
     instruction.clear();
+    formation.clear();
     const auto bridge = state.liveMatchDecisionBridge;
     if (!bridge) return;
     std::lock_guard<std::mutex> guard(bridge->mutex);
@@ -3873,15 +3969,166 @@ void matchCenterReadPendingTactics(
     const auto& decision = bridge->decision;
     if (decision.changeTactics) tactic = decision.tactics;
     if (decision.changeInstruction) instruction = decision.instruction;
+    formation = decision.formation;
 }
-bool handleMatchCenterClick(AppState& state, POINT point) {
-    if (!state.simulationProgressActive ||
-        !state.matchCenter.live ||
-        !state.liveMatchDecisionBridge) {
-        return false;
+bool canChangeSelectedPlayer(const MatchCenterUiState& match) {
+    const auto& selected = match.pitchPicker;
+    return selected.team == (match.userIsHome ? 0 : 1) && selected.player >= 0 &&
+           !match.controls.finalWhistle(match.minute) && !match.changeQueued && match.substitutionsUsed < 5 &&
+           !match.substitutionPanelOpen && !match.availableBench.empty() &&
+           std::find(match.activeXi.begin(),match.activeXi.end(),selected.player) != match.activeXi.end();
+}
+
+void finishMatchReplay(AppState& state) {
+    auto& match = state.matchCenter;
+    auto& controls = match.controls;
+    if (!controls.replaying) return;
+    controls.replaying = false;
+    match.lastAnimationTick = GetTickCount();
+    if (auto bridge = state.liveMatchDecisionBridge) {
+        std::lock_guard<std::mutex> lock(bridge->mutex);
+        if (controls.resumeAfterReplay) bridge->paused = match.paused = false;
+        bridge->condition.notify_all();
     }
+    controls.resumeAfterReplay = false;
+    if (state.window) InvalidateRect(state.window,nullptr,FALSE);
+}
+
+bool handleMatchCenterClick(AppState& state, POINT point) {
+    auto& match = state.matchCenter;
+    if (!state.simulationProgressActive || !match.live) return false;
+    auto& c = match.controls;
+    const auto redraw = [&]() {
+        c.clearButtons();
+        if (state.window && IsWindow(state.window)) InvalidateRect(state.window,nullptr,FALSE);
+        return true;
+    };
+    if (!match.substitutionPanelOpen) {
+        if (PtInRect(&c.audioButton,point)) {
+            c.muted = !c.muted;
+            syncStadiumAudio(state);
+            return redraw();
+        }
+        if (PtInRect(&c.replayButton,point) && c.replayClip.type && state.liveMatchDecisionBridge) {
+            if (c.replaying) {
+                finishMatchReplay(state);
+                return true;
+            }
+            auto bridge = state.liveMatchDecisionBridge;
+            std::lock_guard<std::mutex> lock(bridge->mutex);
+            if (bridge->cancelled || bridge->decisionReady) return true;
+            c.resumeAfterReplay = !bridge->paused;
+            bridge->paused = match.paused = true;
+            c.replaying = true;
+            c.replayFrame = 0;
+            match.lastAnimationTick = GetTickCount();
+            return redraw();
+        }
+        if (c.replaying) return true;
+        if (match.awaitingDecision && match.minute == 45 && state.liveMatchDecisionBridge) {
+            for (int i=0; i<3; ++i) if (PtInRect(&c.talks[i],point)) {
+                auto bridge = state.liveMatchDecisionBridge;
+                std::lock_guard<std::mutex> lock(bridge->mutex);
+                if (bridge->decisionReady || bridge->cancelled) return true;
+                c.talk = c.talk == i+1 ? 0 : i+1;
+                bridge->decision.teamTalk = static_cast<match_engine::TeamTalk>(c.talk);
+                return redraw();
+            }
+        }
+        for (int i=0;i<3;++i) if (PtInRect(&c.tabs[i],point)) {
+            c.tab=i;
+            c.page=i==2 ? -1 : 0;
+            return redraw();
+        }
+        if (PtInRect(&c.prev,point) || PtInRect(&c.next,point)) {
+            c.page=std::clamp(c.page+(PtInRect(&c.next,point) ? 1 : -1),0,c.pages-1);
+            return redraw();
+        }
+        if (PtInRect(&c.ignoreButton,point)) {
+            if (c.suggestedOut>=0) c.ignored.push_back(c.suggestedOut);
+            return redraw();
+        }
+        auto& picker=match.pitchPicker;
+        const int us=match.userIsHome ? 0 : 1;
+        const auto stage = [&](match_orders::Duty duty, int target) {
+            auto bridge=state.liveMatchDecisionBridge;
+            if (!bridge || c.finalWhistle(match.minute) || picker.team!=us || !match_orders::contains(match.activeXi,picker.player))
+                return true;
+            const match_orders::Order next{picker.player,duty,target};
+            {
+                std::lock_guard<std::mutex> lock(bridge->mutex);
+                if (bridge->cancelled || bridge->decisionReady) return true;
+                match_orders::set(bridge->decision.playerOrders,next);
+                match_orders::set(c.orders,next);
+            }
+            c.choosingOrder=false;
+            c.marking=-1;
+            return redraw();
+        };
+        if (PtInRect(&c.orderButton,point)) {
+            auto bridge=state.liveMatchDecisionBridge;
+            if (!bridge || picker.team!=us || c.finalWhistle(match.minute)) return true;
+            {
+                std::lock_guard<std::mutex> lock(bridge->mutex);
+                if (bridge->cancelled || bridge->decisionReady) return true;
+                bridge->paused=true;
+            }
+            match.paused=true;
+            match.lastAnimationTick=GetTickCount();
+            c.choosingOrder=!c.choosingOrder;
+            c.marking=-1;
+            return redraw();
+        }
+        if (c.choosingOrder) {
+            for (int i=0;i<4;++i) if (PtInRect(&c.choices[i],point)) {
+                if (i==3) { c.marking=picker.player; return redraw(); }
+                return stage(i==0 ? match_orders::Duty::Normal :
+                             i==1 ? match_orders::Duty::Attack : match_orders::Duty::Hold,-1);
+            }
+            if (PtInRect(&match.visualPitchRect,point) && c.marking>=0) {
+                const int slot=picker.at(point.x,point.y);
+                if (slot>=0 && slot/11!=us && c.marking==picker.player)
+                    return stage(match_orders::Duty::Mark,picker.markers[slot].roster);
+                return true;
+            }
+            c.marking=-1;
+            c.choosingOrder=false;
+        }
+    }
+    const bool suggestion = !match.substitutionPanelOpen && PtInRect(&c.suggestButton,point);
+    if (suggestion || PtInRect(&match.playerChangeRect, point)) {
+        auto bridge = state.liveMatchDecisionBridge;
+        if (!bridge) return true;
+        if (suggestion) {
+            if (!match_orders::contains(match.availableBench,c.suggestedIn) ||
+                !match_orders::contains(match.activeXi,c.suggestedOut) || c.finalWhistle(match.minute) ||
+                match.substitutionsUsed>=5 || match.changeQueued) return true;
+        } else if (!canChangeSelectedPlayer(match)) return true;
+        {
+            std::lock_guard<std::mutex> lock(bridge->mutex);
+            if (bridge->cancelled || bridge->decisionReady ||
+                bridge->decision.type == match_engine::ManagerDecisionType::Substitute) return true;
+            bridge->paused = true;
+        }
+        match.paused = true;
+        match.lastAnimationTick = GetTickCount();
+        match.pendingPlayerOutIndex = suggestion ? c.suggestedOut : match.pitchPicker.player;
+        match.pendingPlayerInIndex = suggestion ? c.suggestedIn : -1;
+        match.substitutionPanelOpen = true;
+        match.playerChangeRect = {};
+        bridge->condition.notify_all();
+        if (state.window && IsWindow(state.window)) InvalidateRect(state.window,nullptr,FALSE);
+        return true;
+    }
+    if (!match.substitutionPanelOpen && PtInRect(&match.visualPitchRect, point)) {
+        match.playerChangeRect = {};
+        match.pitchPicker.click(point.x,point.y);
+        return redraw();
+    }
+    if (!state.liveMatchDecisionBridge) return false;
 
     if (PtInRect(&state.matchCenter.pauseRect, point)) {
+        if (state.matchCenter.substitutionPanelOpen || state.matchCenter.awaitingDecision) return true;
         auto bridge = state.liveMatchDecisionBridge;
         bool paused = false;
 
@@ -3897,6 +4144,7 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
         }
 
         state.matchCenter.paused = paused;
+        state.matchCenter.lastAnimationTick = GetTickCount();
         bridge->condition.notify_all();
 
         if (state.window && IsWindow(state.window)) {
@@ -3907,6 +4155,20 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
     }
 
     if (PtInRect(&state.matchCenter.speedRect, point)) {
+        if (match.substitutionPanelOpen) {
+            if (match.pendingPlayerOutIndex >= 0 && match.pendingPlayerInIndex >= 0) {
+                if (c.batch.size() < 2 && match.substitutionsUsed + c.batch.size() + 1 < 5 &&
+                    match.availableBench.size() > c.batch.size() + 1) {
+                    c.batch.emplace_back(match.pendingPlayerOutIndex,match.pendingPlayerInIndex);
+                    match.pendingPlayerOutIndex = match.pendingPlayerInIndex = -1;
+                }
+            } else if (!c.batch.empty()) {
+                match.pendingPlayerOutIndex = c.batch.back().first;
+                match.pendingPlayerInIndex = c.batch.back().second;
+                c.batch.pop_back();
+            }
+            return redraw();
+        }
         auto bridge = state.liveMatchDecisionBridge;
         int playbackSpeed = 1;
 
@@ -3943,47 +4205,13 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
     if (!state.matchCenter.awaitingDecision && !state.matchCenter.paused) {
         return false;
     }
-    const auto instructionAllowedForTactics =
-        [](const std::string& tactics,
-           const std::string& instruction) {
-            if (tactics == "Defensive") {
-                return instruction == "Equilibrado" ||
-                       instruction == "Bloque bajo" ||
-                       instruction == "Balon parado" ||
-                       instruction == "Juego directo" ||
-                       instruction == "Pausar juego";
-            }
-            if (tactics == "Balanced") {
-                return instruction == "Equilibrado" ||
-                       instruction == "Laterales altos" ||
-                       instruction == "Balon parado" ||
-                       instruction == "Por bandas" ||
-                       instruction == "Juego directo";
-            }
-            if (tactics == "Offensive") {
-                return instruction == "Laterales altos" ||
-                       instruction == "Balon parado" ||
-                       instruction == "Presion final" ||
-                       instruction == "Por bandas" ||
-                       instruction == "Juego directo";
-            }
-            if (tactics == "Pressing") {
-                return instruction == "Laterales altos" ||
-                       instruction == "Presion final" ||
-                       instruction == "Por bandas" ||
-                       instruction == "Juego directo" ||
-                       instruction == "Contra-presion";
-            }
-            if (tactics == "Counter") {
-                return instruction == "Bloque bajo" ||
-                       instruction == "Balon parado" ||
-                       instruction == "Juego directo" ||
-                       instruction == "Contra-presion" ||
-                       instruction == "Pausar juego";
-            }
-            return true;
-        };
-
+    if (c.finalWhistle(match.minute) && !PtInRect(&match.continueRect,point)) return true;
+    const auto instructionAllowedForTactics = [](const std::string& tactics, const std::string& instruction) {
+        const auto slots = match_ui::instructionSlots(tactics);
+        return std::any_of(slots.begin(), slots.end(), [&](size_t i) {
+            return instruction == match_ui::instructions[i];
+        });
+    };
     const auto defaultInstructionForTactics =
         [](const std::string& tactics) -> std::string {
             if (tactics == "Defensive") return "Bloque bajo";
@@ -4007,8 +4235,8 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
                 continue;
             }
 
-            state.matchCenter.pendingPlayerOutIndex =
-                state.matchCenter.activeXi[i];
+            for (const auto& pair : c.batch) if (pair.first == match.activeXi[i]) return true;
+            state.matchCenter.pendingPlayerOutIndex = state.matchCenter.activeXi[i];
 
             if (state.window && IsWindow(state.window)) {
                 InvalidateRect(state.window, nullptr, FALSE);
@@ -4027,6 +4255,7 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
                 continue;
             }
 
+            for (const auto& pair : c.batch) if (pair.second == match.availableBench[i]) return true;
             state.matchCenter.pendingPlayerInIndex =
                 state.matchCenter.availableBench[i];
 
@@ -4038,33 +4267,32 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
 
         return true;
     }
+    const bool ready = match.pendingPlayerOutIndex >= 0 && match.pendingPlayerInIndex >= 0;
+    const bool confirmBatch = !c.batch.empty() && match.pendingPlayerOutIndex < 0 && match.pendingPlayerInIndex < 0;
+    if (match.substitutionPanelOpen && !PtInRect(&match.substituteRect,point) &&
+        (!PtInRect(&state.matchCenter.continueRect, point) ||
+         (!ready && !confirmBatch))) {
+        return true;
+    }
+    if (PtInRect(&state.matchCenter.formationRect, point)) {
+        if (c.finalWhistle(match.minute)) return true;
+        auto bridge = state.liveMatchDecisionBridge;
+        for (int i = 0; i < static_cast<int>(std::size(formations::schemes)); ++i) {
+            const RECT option = match_ui::slot(state.matchCenter.formationRect, i);
+            if (!PtInRect(&option, point)) continue;
+            std::lock_guard<std::mutex> lock(bridge->mutex);
+            if (bridge->cancelled || bridge->decisionReady) return true;
+            const auto name = formations::schemes[i].name;
+            bridge->decision.formation = state.matchCenter.currentFormation == name ? "" : name;
+            break;
+        }
+        if (state.window && IsWindow(state.window)) InvalidateRect(state.window, nullptr, FALSE);
+        return true;
+    }
     if (PtInRect(&state.matchCenter.tacticsRect, point)) {
-        static const std::array<const char*, 5> tactics = {{
-            "Defensive",
-            "Balanced",
-            "Offensive",
-            "Pressing",
-            "Counter"
-        }};
-
-        const int gap = scaleByDpi(state, 6);
-        const int totalWidth =
-            state.matchCenter.tacticsRect.right -
-            state.matchCenter.tacticsRect.left;
-        const int buttonWidth =
-            (totalWidth - gap * 4) / 5;
-
+        const auto& tactics = match_ui::tactics;
         for (size_t i = 0; i < tactics.size(); ++i) {
-            RECT option{
-                state.matchCenter.tacticsRect.left +
-                    static_cast<int>(i) * (buttonWidth + gap),
-                state.matchCenter.tacticsRect.top,
-                state.matchCenter.tacticsRect.left +
-                    static_cast<int>(i) * (buttonWidth + gap) +
-                    buttonWidth,
-                state.matchCenter.tacticsRect.bottom
-            };
-
+            const RECT option = match_ui::slot(state.matchCenter.tacticsRect, static_cast<int>(i));
             if (!PtInRect(&option, point)) continue;
 
             auto bridge = state.liveMatchDecisionBridge;
@@ -4073,7 +4301,8 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
                 if (bridge->cancelled || bridge->decisionReady) {
                     return true;
                 }
-                if (!bridge->decision.changeInstruction &&
+                if (bridge->decision.type != match_engine::ManagerDecisionType::Substitute &&
+                    !bridge->decision.changeInstruction &&
                     bridge->decision.type !=
                         match_engine::ManagerDecisionType::ChangeInstruction) {
                     bridge->decision.type =
@@ -4108,42 +4337,11 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
     }
 
     if (PtInRect(&state.matchCenter.instructionRect, point)) {
-        static const std::array<const char*, 9> instructions = {{
-            "Equilibrado",
-            "Laterales altos",
-            "Bloque bajo",
-            "Balon parado",
-            "Presion final",
-            "Por bandas",
-            "Juego directo",
-            "Contra-presion",
-            "Pausar juego"
-        }};
-
-                // FOOTBALLITO_INSTRUCTION_CLICK_1454Q13F
-        // Posiciones identicas a las cinco opciones dibujadas en gui_layout.
-        std::array<size_t, 5> available = {{0, 1, 3, 5, 6}}; // Balanced
-        const std::string& mentality = state.matchCenter.currentTactics;
-        if (mentality == "Defensive") available = {{0, 2, 3, 6, 8}};
-        else if (mentality == "Offensive") available = {{1, 3, 4, 5, 6}};
-        else if (mentality == "Pressing") available = {{1, 4, 5, 6, 7}};
-        else if (mentality == "Counter") available = {{2, 3, 6, 7, 8}};
-        const int gap = scaleByDpi(state, 6);
-        const int totalWidth =
-            state.matchCenter.instructionRect.right - state.matchCenter.instructionRect.left;
-        const int totalHeight =
-            state.matchCenter.instructionRect.bottom - state.matchCenter.instructionRect.top;
-        const int buttonWidth = (totalWidth - gap * 4) / 5;
-        const int buttonHeight = std::min(totalHeight, scaleByDpi(state, 54));
-        const int top = state.matchCenter.instructionRect.top +
-            (totalHeight - buttonHeight) / 2;
-        if (buttonWidth <= scaleByDpi(state, 16) ||
-            buttonHeight <= scaleByDpi(state, 14)) return true;
+        const auto& instructions = match_ui::instructions;
+        const auto available = match_ui::instructionSlots(state.matchCenter.currentTactics);
         for (size_t slot = 0; slot < available.size(); ++slot) {
             const size_t i = available[slot];
-            const int left = state.matchCenter.instructionRect.left +
-                static_cast<int>(slot) * (buttonWidth + gap);
-            RECT option{left, top, left + buttonWidth, top + buttonHeight};
+            const RECT option = match_ui::slot(state.matchCenter.instructionRect, static_cast<int>(slot));
             if (!PtInRect(&option, point)) continue;
 
             if (!instructionAllowedForTactics(
@@ -4158,7 +4356,8 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
                 if (bridge->cancelled || bridge->decisionReady) {
                     return true;
                 }
-                if (!bridge->decision.changeTactics &&
+                if (bridge->decision.type != match_engine::ManagerDecisionType::Substitute &&
+                    !bridge->decision.changeTactics &&
                     bridge->decision.type !=
                         match_engine::ManagerDecisionType::ChangeTactics) {
                     bridge->decision.type =
@@ -4179,7 +4378,7 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
     }
 
     if (PtInRect(&state.matchCenter.substituteRect, point)) {
-        const bool substitutionsAvailable =
+        const bool substitutionsAvailable = !match.changeQueued && !c.finalWhistle(match.minute) &&
             state.matchCenter.substitutionsUsed < 5 &&
             !state.matchCenter.activeXi.empty() &&
             !state.matchCenter.availableBench.empty();
@@ -4188,6 +4387,7 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
             return true;
         }
 
+        c.batch.clear();
         state.matchCenter.substitutionPanelOpen =
             !state.matchCenter.substitutionPanelOpen;
 
@@ -4206,6 +4406,17 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
         return false;
     }
 
+    const auto commitChanges = [&](match_engine::ManagerDecision& decision) {
+        if (!match.substitutionPanelOpen || (!ready && !confirmBatch)) return;
+        if (ready) c.batch.emplace_back(match.pendingPlayerOutIndex,match.pendingPlayerInIndex);
+        decision.type = match_engine::ManagerDecisionType::Substitute;
+        decision.playerOutIndex = c.batch.front().first;
+        decision.playerInIndex = c.batch.front().second;
+        decision.additionalChanges.assign(c.batch.begin()+1,c.batch.end());
+        match.changeQueued = true;
+        c.batch.clear();
+    };
+
     // FOOTBALLITO_MANUAL_RESUME_1454Q9C
     // Si se pulsa CONTINUAR durante una pausa normal, solo reanudar.
     // No enviar decisionReady al motor: aun no esta en un corte tactico.
@@ -4214,12 +4425,7 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
         {
             std::lock_guard<std::mutex> lock(bridge->mutex);
             if (bridge->cancelled) return true;
-            if (state.matchCenter.pendingPlayerOutIndex >= 0 &&
-                state.matchCenter.pendingPlayerInIndex >= 0) {
-                bridge->decision.type = match_engine::ManagerDecisionType::Substitute;
-                bridge->decision.playerOutIndex = state.matchCenter.pendingPlayerOutIndex;
-                bridge->decision.playerInIndex = state.matchCenter.pendingPlayerInIndex;
-            }
+            commitChanges(bridge->decision);
             bridge->paused = false;
         }
         state.matchCenter.paused = false;
@@ -4239,32 +4445,7 @@ bool handleMatchCenterClick(AppState& state, POINT point) {
             return true;
         }
 
-        const bool hasPendingSubstitution =
-            state.matchCenter.pendingPlayerOutIndex >= 0 &&
-            state.matchCenter.pendingPlayerInIndex >= 0;
-
-        if (hasPendingSubstitution) {
-            bridge->decision.type =
-                match_engine::ManagerDecisionType::Substitute;
-            bridge->decision.playerOutIndex =
-                state.matchCenter.pendingPlayerOutIndex;
-            bridge->decision.playerInIndex =
-                state.matchCenter.pendingPlayerInIndex;
-        }
-
-        const bool hasPendingDecision =
-            hasPendingSubstitution ||
-            bridge->decision.changeTactics ||
-            bridge->decision.changeInstruction ||
-            bridge->decision.type ==
-                match_engine::ManagerDecisionType::ChangeTactics ||
-            bridge->decision.type ==
-                match_engine::ManagerDecisionType::ChangeInstruction;
-
-        if (!hasPendingDecision) {
-            bridge->decision = match_engine::ManagerDecision{};
-        }
-
+        commitChanges(bridge->decision);
         bridge->decisionReady = true;
     }
 
@@ -5071,8 +5252,8 @@ static std::wstring footballitoWorldReportText1437(
     if (!match.hasDetailedReport) {
         text +=
             L"\r\nINFORME HISTORICO BASICO\r\n"
-            L"Este partido fue guardado antes de que Footballito "
-            L"archivara las estadisticas globales.\r\n"
+            L"Este partido fue guardado antes de que " + gameWindowTitle() +
+            L" archivara las estadisticas globales.\r\n"
             L"Se conservan el marcador y los datos originales, "
             L"pero no existe una cronologia completa almacenada.\r\n";
         return text;
@@ -5423,7 +5604,7 @@ static void footballitoOpenWorldReport1437(
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         dialogs::message(
             parent, L"No se pudo abrir el visor del informe.",
-            L"Footballito", MB_OK | MB_ICONWARNING
+            nullptr, MB_OK | MB_ICONWARNING
         );
         return;
     }
@@ -5438,7 +5619,7 @@ static void footballitoOpenWorldReport1437(
     HWND reportWindow = CreateWindowExW(
         0,
         className,
-        L"Footballito - Informe del partido",
+        (gameWindowTitle() + L" - Informe del partido").c_str(),
         WS_POPUP | WS_CLIPCHILDREN,
         (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
         (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
@@ -5450,7 +5631,7 @@ static void footballitoOpenWorldReport1437(
     if (!reportWindow) {
         dialogs::message(
             parent, L"No se pudo crear el visor del informe.",
-            L"Footballito", MB_OK | MB_ICONWARNING
+            nullptr, MB_OK | MB_ICONWARNING
         );
         return;
     }
@@ -5881,7 +6062,7 @@ static void footballitoOpenWorld1425(
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         dialogs::message(
             parent, L"No se pudo abrir el historial global.",
-            L"Footballito", MB_OK | MB_ICONWARNING
+            nullptr, MB_OK | MB_ICONWARNING
         );
         return;
     }
@@ -5895,7 +6076,7 @@ static void footballitoOpenWorld1425(
     HWND hwnd = CreateWindowExW(
         0,
         className,
-        L"Footballito - Historial global de resultados",
+        (gameWindowTitle() + L" - Historial global de resultados").c_str(),
         WS_POPUP | WS_CLIPCHILDREN,
         (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
         (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
@@ -5906,7 +6087,7 @@ static void footballitoOpenWorld1425(
     if (!hwnd) {
         dialogs::message(
             parent, L"No se pudo crear la ventana.",
-            L"Footballito", MB_OK | MB_ICONWARNING
+            nullptr, MB_OK | MB_ICONWARNING
         );
         return;
     }
@@ -6159,7 +6340,7 @@ void openMatchArchive(AppState& state) {
     if (!RegisterClassW(&wc) &&
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         dialogs::message(state.window, L"No se pudo iniciar el historial.",
-                    L"Footballito", MB_OK | MB_ICONWARNING);
+                    nullptr, MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -6171,7 +6352,7 @@ void openMatchArchive(AppState& state) {
 
     HWND hwnd = CreateWindowExW(
         0, className,
-        L"Footballito - Historial de partidos",
+        (gameWindowTitle() + L" - Historial de partidos").c_str(),
         WS_POPUP | WS_CLIPCHILDREN,
         (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
         (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
@@ -6181,7 +6362,7 @@ void openMatchArchive(AppState& state) {
 
     if (!hwnd) {
         dialogs::message(state.window, L"No se pudo abrir el historial.",
-                    L"Footballito", MB_OK | MB_ICONWARNING);
+                    nullptr, MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -6222,7 +6403,7 @@ void openLastSavedMatchSummary(AppState& state) {
         dialogs::message(
             state.window,
             L"No existe un ultimo partido guardado para consultar.",
-            L"Footballito",
+            nullptr,
             MB_OK | MB_ICONINFORMATION
         );
         return;
@@ -6301,7 +6482,7 @@ void openLastSavedMatchSummary(AppState& state) {
         dialogs::message(
             state.window,
             L"No fue posible abrir el resumen guardado.",
-            L"Footballito",
+            nullptr,
             MB_OK | MB_ICONWARNING
         );
     }
@@ -6310,6 +6491,8 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
     std::unique_ptr<SimulationJobResult> job(reinterpret_cast<SimulationJobResult*>(payload));
     if (!job) return;
 
+    const auto previousAwards=state.career.cups.honours;
+    const bool playedToday=footballito_calendar::canPlayManagedMatchToday(state.career);
     state.career = std::move(job->career);
     relinkCareerPointers(state.career, job->managedTeamName);
     syncCombosFromCareer(state);
@@ -6336,6 +6519,13 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
     const bool finalDashboardUserIsHome = state.matchCenter.userIsHome;
     const std::string finalDashboardHomeName = state.matchCenter.homeTeam;
     const std::string finalDashboardAwayName = state.matchCenter.awayTeam;
+    match_replays::Album replays;
+    if (showFinalMatchSummary) {
+        const auto& match = state.matchCenter;
+        replays = match_replays::collect(match.homeTeam,match.awayTeam,match.homeLineup,
+                                         match.awayLineup,match.visualActions);
+    }
+    stopStadiumAudio();
     state.matchCenter = MatchCenterUiState{};
     state.liveMatchDecisionBridge.reset();
     state.incomingOfferDecisionBridge.reset();
@@ -6402,6 +6592,7 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
         report += L"\r\n\r\nPresiona Aceptar para volver al club.";
 
         footballito_final_dashboard::Summary screen{};
+        screen.replays = std::move(replays);
         screen.managedTeam = club;
         screen.homeName = toWide(finalDashboardHomeName);
         screen.awayName = toWide(finalDashboardAwayName);
@@ -6445,16 +6636,30 @@ void completeSimulationWeek(AppState& state, LPARAM payload) {
         }
         if (!footballito_final_dashboard::show(state.window, screen)) {
             dialogs::message(state.window, report.c_str(),
-                        L"Footballito - Resumen final", MB_OK | MB_ICONINFORMATION);
+                        (gameWindowTitle() + L" - Resumen final").c_str(), MB_OK | MB_ICONINFORMATION);
         }
     }
+    if (job->result.ok && playedToday && club_management::pressAvailable(state.career,true) &&
+        club_window::show(state,club_window::Press,-1,true,true))
+        postSimulationSaveFailed=!saveCareerService(state.career).ok;
     clearSimulationProgress(state);
+    if (job->result.ok && state.career.myTeam) {
+        const auto& awards=state.career.cups.honours;
+        for (size_t i=0;i<awards.size();++i) {
+            const auto& title=awards[i];
+            if (title.club!=state.career.myTeam->name) continue;
+            const bool newTitle=std::none_of(previousAwards.begin(),previousAwards.end(),[&](const auto& old) {
+                return old.season==title.season && old.competition==title.competition;
+            });
+            if (newTitle) dialogs::showCeremony(state,static_cast<int>(i));
+        }
+    }
     if (postSimulationSaveFailed) {
         setStatus(state, "La simulacion termino, pero no se pudo guardar el progreso.");
         dialogs::message(
             state.window,
-            L"La simulacion termino, pero no se pudo guardar automaticamente.\n"
-            L"Usa Guardar antes de cerrar Footballito.",
+            (L"La simulacion termino, pero no se pudo guardar automaticamente.\n"
+             L"Usa Guardar antes de cerrar " + gameWindowTitle() + L".").c_str(),
             L"Error de guardado",
             MB_OK | MB_ICONWARNING
         );
@@ -6509,7 +6714,7 @@ void runBuyAction(AppState& state) {
         return;
     }
     const NegotiationProfile profile = guiTransferProfileForTarget(state.career, *seller, *player);
-    const NegotiationPromise promise = guiPromiseForTarget(*state.career.myTeam, *player);
+    NegotiationPromise promise = guiPromiseForTarget(*state.career.myTeam, *player);
     // Etapa 1: negociar el precio con el club vendedor.
     ClubTransferDialogResult clubDialog =
         showClubTransferDialog(
@@ -6547,6 +6752,10 @@ void runBuyAction(AppState& state) {
         return;
     }
 
+    // El usuario puede cambiar el rol durante la negociacion contractual.
+    // Formalizar siempre con la ultima seleccion, no con la sugerencia inicial.
+    promise = playerDialog.promise;
+
     // Confirmacion final antes de completar la compra.
     // No modificar presupuestos ni plantillas si se elige No.
     const TransferOffer& finalTransfer =
@@ -6581,8 +6790,8 @@ void runBuyAction(AppState& state) {
     confirmation += std::to_wstring(finalContract.appearanceBonus);
     confirmation += L"\nClausula de rescision: $";
     confirmation += std::to_wstring(finalContract.releaseClause);
-    confirmation += L"\nRol prometido: ";
-    confirmation += utf8ToWide(finalContract.promisedRole);
+    confirmation += L"\nRol acordado: ";
+    confirmation += promiseRoleDisplay(promise);
 
     confirmation +=
         L"\n\nSe verificaran nuevamente los acuerdos, "
@@ -6632,7 +6841,8 @@ void runBuyAction(AppState& state) {
             setStatus(state, "Fichaje completado y guardado correctamente.");
             dialogs::message(
                 state.window,
-                L"El fichaje se completo y la carrera se guardo correctamente.",
+                (L"El fichaje se completo y la carrera se guardo correctamente.\n\nRol acordado: " +
+                 promiseRoleDisplay(promise)).c_str(),
                 L"Fichaje guardado",
                 MB_OK | MB_ICONINFORMATION
             );
@@ -6731,22 +6941,37 @@ void runRenewAction(AppState& state) {
     }
     if (player->lastRenewedSeason ==
         state.career.currentSeason) {
-
-        dialogs::message(
+        const int rolePrompt = dialogs::message(
             state.window,
-            L"Este jugador ya ha renovado su contrato "
-            L"esta temporada.\n\n"
-            L"Podras negociar nuevamente en la "
-            L"proxima temporada.",
-            L"Jugador ya renovado",
-            MB_OK | MB_ICONINFORMATION
-        );
-
+            L"El contrato ya fue renovado esta temporada.\n\n"
+            L"¿Quieres renegociar solo el rol?\n"
+            L"Sí = quitar la promesa actual; No = elegir un nuevo rol.",
+            L"Renegociar rol",
+            MB_YESNO | MB_ICONQUESTION);
+        if (rolePrompt == IDYES) {
+            finalizeAction(state, renegotiatePlayerRoleService(state.career, playerName, NegotiationPromise::None), "Rol contractual");
+            return;
+        }
+        const int starterPrompt = dialogs::message(
+            state.window,
+            L"¿Prometer rol de titular?\n\nSí = Titular; No = continuar con Rotación o Proyecto.",
+            L"Nuevo rol contractual",
+            MB_YESNO | MB_ICONQUESTION);
+        NegotiationPromise role = NegotiationPromise::Starter;
+        if (starterPrompt != IDYES) {
+            const int rotationPrompt = dialogs::message(
+                state.window,
+                L"¿Prometer rol de rotación?\n\nSí = Rotación; No = Proyecto / cantera.",
+                L"Nuevo rol contractual",
+                MB_YESNO | MB_ICONQUESTION);
+            role = rotationPrompt == IDYES ? NegotiationPromise::Rotation : NegotiationPromise::Prospect;
+        }
+        finalizeAction(state, renegotiatePlayerRoleService(state.career, playerName, role), "Rol contractual");
         return;
     }
 
     const NegotiationPromise promise =
-        guiPromiseForTarget(*team, *player);
+        guiRenewalPromise(*team, *player);
 
     const RenewalContractDialogResult dialog =
         showRenewalContractDialog(
@@ -6794,16 +7019,56 @@ void runSellAction(AppState& state) {
     finalizeAction(state, result, "Venta");
 }
 
+void runIndividualTrainingAction(AppState& state) {
+    if ((state.currentPage != GuiPage::Squad && state.currentPage != GuiPage::Youth) ||
+        state.actionInProgress || state.simulationProgressActive || state.matchCenter.live ||
+        state.pageRefreshInProgress || !state.career.myTeam || !state.window) return;
+    const auto name = state.selectedPlayerName;
+    const auto* player = findPlayerByName(*state.career.myTeam, name);
+    if (!player) return;
+    const auto choice = dialogs::chooseIndividualTraining(state.window, *player);
+    if (choice.empty()) return;
+    finalizeAction(state, setPlayerDevelopmentPlanService(state.career, name, choice), "Entrenamiento individual");
+}
+
 void runPlanAction(AppState& state) {
-    int row = selectedListViewRow(state.squadList);
-    if (row < 0 || (state.currentPage != GuiPage::Squad && state.currentPage != GuiPage::Youth)) {
-        dialogs::message(state.window, L"Selecciona un jugador.", L"Plan individual", MB_OK | MB_ICONINFORMATION);
+    if (state.currentPage == GuiPage::Youth) {
+        runIndividualTrainingAction(state);
         return;
     }
-    ServiceResult result = state.currentPage == GuiPage::Squad
-        ? cyclePlayerInstructionService(state.career, listViewText(state.squadList, row, 0))
-        : cyclePlayerDevelopmentPlanService(state.career, listViewText(state.squadList, row, 0));
-    finalizeAction(state, result, state.currentPage == GuiPage::Squad ? "Instruccion individual" : "Plan individual");
+    if (state.currentPage == GuiPage::Calendar) {
+        if (!footballito_calendar::isPreseason(state.career) || !state.career.myTeam ||
+            state.actionInProgress || state.simulationProgressActive || state.matchCenter.live) return;
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        const auto& options = trainingFocusOptions();
+        for (size_t i = 0; i < options.size(); ++i) {
+            const auto& focus = options[i];
+            const auto label = focus == "Resistencia" ? L"Físico (resistencia)" :
+                               focus == "Tactico" ? L"Táctico" :
+                               focus == "Tecnico" ? L"Técnico" :
+                               focus == "Recuperacion" ? L"Recuperación" :
+                               focus == "Preparacion partido" ? L"Preparación del partido" : utf8ToWide(focus);
+            const UINT flags = MF_STRING | (focus == state.career.myTeam->trainingFocus ? MF_CHECKED : MF_UNCHECKED);
+            AppendMenuW(menu, flags, i + 1, label.c_str());
+        }
+        RECT bounds{};
+        GetWindowRect(state.planButton, &bounds);
+        const UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN,
+                                           bounds.left, bounds.bottom, 0, state.window, nullptr);
+        DestroyMenu(menu);
+        if (!choice || choice > options.size() || !state.career.myTeam ||
+            options[choice - 1] == state.career.myTeam->trainingFocus) return;
+        finalizeAction(state, setTrainingFocusService(state.career, options[choice - 1]), "Entrenamiento");
+        return;
+    }
+    int row = selectedListViewRow(state.squadList);
+    if (row < 0 || state.currentPage != GuiPage::Squad) {
+        dialogs::message(state.window, L"Selecciona un jugador.", L"Instrucción individual", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    ServiceResult result = cyclePlayerInstructionService(state.career, listViewText(state.squadList, row, 0));
+    finalizeAction(state, result, "Instrucción individual");
 }
 
 void runInstructionAction(AppState& state) {
@@ -6824,7 +7089,7 @@ void runInstructionAction(AppState& state) {
         return;
     }
     if (state.currentPage == GuiPage::Board) {
-        finalizeAction(state, reviewStaffStructureService(state.career), "Staff", true);
+        if (club_window::show(state)) refreshAll(state);
         return;
     }
     if (state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth) {
@@ -6833,11 +7098,23 @@ void runInstructionAction(AppState& state) {
             dialogs::message(state.window, L"Selecciona un jugador.", L"Charla", MB_OK | MB_ICONINFORMATION);
             return;
         }
-        finalizeAction(state, talkToPlayerService(state.career, listViewText(state.squadList, row, 0)), "Charla");
+        if (!state.career.myTeam) return;
+        const auto& players=state.career.myTeam->players;
+        const auto name=listViewText(state.squadList,row,0);
+        const auto player=std::find_if(players.begin(),players.end(),[&](const Player& p){return p.name==name;});
+        if (player!=players.end() && club_window::show(state,club_window::Squad,static_cast<int>(player-players.begin())))
+            refreshAll(state);
         return;
     }
     if (state.currentPage == GuiPage::Tactics || state.currentPage == GuiPage::Calendar) {
-        finalizeAction(state, applyMatchPreparationPlanService(state.career), "Plan de partido", true);
+        if (state.actionInProgress || state.simulationProgressActive || state.matchCenter.live ||
+            !dialogs::confirmOpponentPlan(state.window,state.career)) return;
+        auto result = applyMatchPreparationPlanService(state.career);
+        if (result.ok) {
+            result.messages = {"Plan aplicado. " + state.career.myTeam->matchInstruction +
+                               " · " + state.career.myTeam->trainingFocus};
+        }
+        finalizeAction(state, result, "Plan de partido");
         return;
     }
     finalizeAction(state, cycleMatchInstructionService(state.career), "Instruccion");
@@ -6860,6 +7137,10 @@ void runFollowShortlistAction(AppState& state) {
 }
 
 void runUpgradeAction(AppState& state, ClubUpgrade upgrade, const std::string& title) {
+    if (upgrade==ClubUpgrade::Stadium) {
+        if (club_window::show(state,club_window::Stadium)) refreshAll(state);
+        return;
+    }
     ServiceResult result = upgradeClubService(state.career, upgrade);
     finalizeAction(state, result, title);
 }

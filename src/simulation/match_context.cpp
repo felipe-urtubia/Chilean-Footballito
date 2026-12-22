@@ -184,8 +184,9 @@ TeamMatchSnapshot buildSnapshot(const Team& team,
         }
     }
 
-    snapshot.averageSkill = skill / max(1, static_cast<int>(snapshot.xi.size()));
-    snapshot.averageStamina = stamina / max(1, static_cast<int>(snapshot.xi.size()));
+    const int xiCount = max(1, static_cast<int>(snapshot.xi.size()));
+    snapshot.averageSkill = (skill + xiCount / 2) / xiCount;
+    snapshot.averageStamina = (stamina + xiCount / 2) / xiCount;
     snapshot.collectiveForm = form / max(1, static_cast<int>(snapshot.xi.size()));
     snapshot.collectiveMorale = morale / max(1, static_cast<int>(snapshot.xi.size()) + 1);
     snapshot.collectiveFatigue = fatigue / max(1, static_cast<int>(snapshot.xi.size()));

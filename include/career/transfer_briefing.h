@@ -37,6 +37,13 @@ struct TransferOptionBrief {
     double totalScore = 0.0;
 };
 
+struct AttributeRange {
+    int low;
+    int high;
+    std::string label() const;
+};
+
+AttributeRange scoutingAttributeRange(int value, int scoutingConfidence);
 std::string scoutingAttributeLabel(int value, int scoutingConfidence);
 std::string scoutingMoneyLabel(long long value, int scoutingConfidence);
 

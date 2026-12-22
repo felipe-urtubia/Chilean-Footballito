@@ -2,11 +2,14 @@
 #include "ai/team_ai.h"
 
 #include "engine/team_personality.h"
+#include "engine/formations.h"
 #include "simulation/match_engine_internal.h"
 #include "utils/utils.h"
 #include "core/football_constants.h"
 
 #include <algorithm>
+#include <array>
+#include <map>
 
 using namespace std;
 
@@ -442,11 +445,92 @@ bool evaluateMomentumSituation(
 
 namespace team_ai {
 
+string chooseFormation(const Team& team, const Team* opponent) {
+    // Un once guardado tiene un orden de puestos que hay que respetar.
+    if (!team.preferredXI.empty() && formations::findScheme(team.formation)) return team.formation;
+    array<vector<int>,3> lines;
+    for (const auto& p : team.players) {
+        if (p.injured || p.matchesSuspended > 0) continue;
+        const auto position = normalizePosition(p.position);
+        const int line = position == "DEF" ? 0 : position == "MED" ? 1 : position == "DEL" ? 2 : -1;
+        if (line >= 0) lines[line].push_back(p.skill + p.fitness/6 + p.currentForm/10);
+    }
+    for (auto& line : lines) sort(line.begin(),line.end(),greater<int>());
+
+    // La preferencia estable del club permite distinguir a planteles parecidos
+    // sin consumir números aleatorios ni cambiar la elección al recargar.
+    unsigned club = 0;
+    for (unsigned char c : team.name) club = club*31u+c;
+    const auto& favorite = formations::schemes[club % size(formations::schemes)];
+    const auto profile = buildTeamPersonalityProfile(team);
+    const auto quality = [](const Team& side) {
+        int total = 0, count = 0;
+        for (const auto& p : side.players) {
+            if (p.injured || p.matchesSuspended > 0) continue;
+            total += p.skill;
+            ++count;
+        }
+        return count ? total/count : 0;
+    };
+    // Una diferencia pequeña apenas inclina la elección. Limitar el peso del
+    // rival para que no se imponga a las bajas ni al estilo del entrenador.
+    const int edge = opponent ? quality(team) - quality(*opponent) : 0;
+    int best = -10000;
+    const formations::Scheme* selected = &formations::schemes[0];
+    for (const auto& scheme : formations::schemes) {
+        const int count[] = {scheme.defenders,scheme.midfielders,scheme.forwards};
+        int score = &scheme == &favorite ? 12 : 0;
+        for (int line=0; line<3; ++line) {
+            for (int i=0; i<count[line]; ++i)
+                score += i < static_cast<int>(lines[line].size()) ? lines[line][i] : -50;
+        }
+        if (scheme.defenders == 5) {
+            if (profile.coachLabel == "Orden" || profile.blockBias >= 70) score += 10;
+            if (edge < 0) score += min(17, -3 * edge);
+        }
+        if (scheme.midfielders == 5) {
+            if (profile.coachLabel == "Control" || profile.controlBias >= 70) score += 10;
+            if (opponent && opponent->pressingIntensity >= 4) score += 8;
+        }
+        if (scheme.forwards == 3) {
+            if (profile.coachLabel == "Ofensivo" || profile.widthBias >= 70) score += 8;
+            if (edge > 0) score += min(15, 3 * edge);
+        }
+        if (scheme.midfielders == 4 && profile.coachLabel == "Intensidad") score += 5;
+        if (scheme.forwards == 2 && profile.coachLabel == "Transicion") score += 5;
+        if (score > best) { best = score; selected = &scheme; }
+    }
+    return selected->name;
+}
+
+void initializeFormations(Career& career) {
+    // Las ligas de partidas anteriores arrancaban con todos los clubes en 4-4-2.
+    // No rehacer un torneo que ya tenga planes propios al cargar la partida.
+    map<string,bool> varied;
+    for (const auto& team : career.allTeams) {
+        if (!career.isHumanControlledTeam(team) && team.formation != "4-4-2" &&
+            formations::findScheme(team.formation)) varied[team.division] = true;
+    }
+    for (auto& team : career.allTeams) {
+        if (&team == career.myTeam || career.isHumanControlledTeam(team)) continue;
+        if (!varied[team.division] || !formations::findScheme(team.formation))
+            team.formation = chooseFormation(team);
+    }
+}
+
+void prepareFormations(const Career& career, Team& home, Team& away) {
+    if (&home != career.myTeam && !career.isHumanControlledTeam(home))
+        home.formation = chooseFormation(home,&away);
+    if (&away != career.myTeam && !career.isHumanControlledTeam(away))
+        away.formation = chooseFormation(away,&home);
+}
+
 void adjustCpuTactics(Team& team, const Team& opponent, const Team* myTeam) {
     if (&team == myTeam) return;
 
     team.lastTacticalChangeMinute = -100;
     ensureTeamIdentity(team);
+    team.formation = chooseFormation(team,&opponent);
     const TeamPersonalityProfile profile =
     buildTeamPersonalityProfile(team);
 

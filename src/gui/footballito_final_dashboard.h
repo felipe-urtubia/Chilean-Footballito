@@ -4,6 +4,7 @@
 #endif
 #include <windows.h>
 #include "gui/gui_dialogs.h"
+#include "footballito_replay_gallery.h"
 #include <algorithm>
 #include <cstdlib>
 #include <string>
@@ -53,6 +54,7 @@ struct Summary {
     int oppXgTenths = 0;
     int mySubs = 0;
     int oppSubs = 0;
+    match_replays::Album replays;
 };
 
 inline std::wstring asWide(const std::string& utf8) {
@@ -71,10 +73,16 @@ struct ViewState {
     HWND hwnd = nullptr;
     int scroll = 0;
     int firstEvent = 0;
+    bool awayRatings = false, keyOnly = false;
+    int firstRating = 0, ratingCount = 0;
+    RECT localTab{}, awayTab{}, keyTab{}, allTab{}, priorRatings{}, nextRatings{};
+    std::vector<size_t> eventIndices;
     RECT priorEvents{};
     RECT nextEvents{};
     RECT finish{};
     std::vector<RECT> visibleEvents;
+    RECT replayButton{};
+    footballito_replay_gallery::Gallery gallery;
 };
 
 inline COLORREF background() { return RGB(6, 20, 31); }
@@ -133,10 +141,20 @@ inline void updateScroll(ViewState& view) {
     si.cbSize = sizeof(si);
     si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
     si.nMin = 0;
-    si.nMax = totalHeight() - 1;
+    si.nMax = view.gallery.open ? 0 : totalHeight() - 1;
     si.nPage = static_cast<UINT>(page);
-    si.nPos = view.scroll;
+    si.nPos = view.gallery.open ? 0 : view.scroll;
     SetScrollInfo(view.hwnd, SB_VERT, &si, TRUE);
+}
+
+inline void refreshGallery(ViewState& view) {
+    auto& gallery=view.gallery;
+    if (gallery.open && !gallery.player.paused) {
+        gallery.lastTick = GetTickCount();
+        SetTimer(view.hwnd,gallery.timer,20,nullptr);
+    } else KillTimer(view.hwnd,gallery.timer);
+    updateScroll(view);
+    InvalidateRect(view.hwnd,nullptr,FALSE);
 }
 
 inline void drawStat(HDC dc, HFONT mainFont, HFONT smallFont,
@@ -171,13 +189,17 @@ inline void drawStat(HDC dc, HFONT mainFont, HFONT smallFont,
 }
 
 inline void draw(ViewState& view, HDC dc, int w, int h) {
+    if (view.gallery.open) {
+        footballito_replay_gallery::draw(view.gallery,view.summary.replays,dc,w,h);
+        return;
+    }
     fillClient(dc, RECT{0, 0, w, std::max(h + view.scroll, totalHeight())});
     SetBkMode(dc, TRANSPARENT);
     SetViewportOrgEx(dc, 0, -view.scroll, nullptr);
 
     HFONT big = createFont(31, FW_BOLD);
     HFONT scoreboard = createFont(55, FW_BOLD);
-    HFONT team = createFont(23, FW_BOLD);
+    HFONT team = createFont(w<1000 ? 17 : 23, FW_BOLD);
     HFONT section = createFont(17, FW_BOLD);
     HFONT body = createFont(15, FW_NORMAL);
     HFONT small = createFont(13, FW_NORMAL);
@@ -189,26 +211,35 @@ inline void draw(ViewState& view, HDC dc, int w, int h) {
     const int c1 = pad, c2 = c1 + colW + gap, c3 = c2 + colW + gap;
     const int lastW = w - pad - c3;
 
-    text(dc, big, L"RESUMEN FINAL DEL PARTIDO",
-         RECT{pad, 18, w - pad, 57}, white());
+    view.replayButton = {};
+    int headingEnd = w-pad;
+    if (!view.summary.replays.plays.empty()) {
+        view.replayButton={w-pad-208,24,w-pad,70};
+        headingEnd=view.replayButton.left-12;
+        drawBox(dc,view.replayButton,RGB(11,78,68),RGB(59,186,143),10);
+        text(dc,section,L"Repeticiones 2D  ›",view.replayButton,white(),DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    }
+    text(dc, big, w<750 ? L"RESUMEN FINAL" : L"RESUMEN FINAL DEL PARTIDO",
+         RECT{pad, 18, headingEnd, 57}, white());
     text(dc, body, view.summary.competition,
-         RECT{pad, 57, w - pad, 84}, muted());
+         RECT{pad, 57, headingEnd, 84}, muted());
 
     drawBox(dc, RECT{pad, 98, w - pad, 224}, RGB(11, 37, 53), borderColor());
     text(dc, small, L"FINAL DEL PARTIDO", RECT{w / 2 - 120, 106, w / 2 + 120, 128},
          gold(), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    const int scoreHalf=w<1000 ? 94 : 150;
     text(dc, team, view.summary.homeName,
-         RECT{pad + 22, 132, w / 2 - 150, 191}, white(),
+         RECT{pad + 12, 132, w / 2 - scoreHalf, 191}, white(),
          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     text(dc, scoreboard, number(view.summary.homeGoals) + L" - " + number(view.summary.awayGoals),
          RECT{w / 2 - 135, 127, w / 2 + 135, 205}, white(),
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     text(dc, team, view.summary.awayName,
-         RECT{w / 2 + 150, 132, w - pad - 22, 191}, white(),
+         RECT{w / 2 + scoreHalf, 132, w - pad - 12, 191}, white(),
          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    text(dc, small, L"LOCAL", RECT{pad + 22, 189, w / 2 - 150, 210}, muted(),
+    text(dc, small, L"LOCAL", RECT{pad + 12, 189, w / 2 - scoreHalf, 210}, muted(),
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    text(dc, small, L"VISITANTE", RECT{w / 2 + 150, 189, w - pad - 22, 210}, muted(),
+    text(dc, small, L"VISITANTE", RECT{w / 2 + scoreHalf, 189, w - pad - 12, 210}, muted(),
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     const int top = 242;
@@ -217,7 +248,7 @@ inline void draw(ViewState& view, HDC dc, int w, int h) {
     drawBox(dc, RECT{c2, top, c2 + colW, middleBottom}, panelColor(), borderColor());
     drawBox(dc, RECT{c3, top, c3 + lastW, middleBottom}, panelColor(), borderColor());
 
-    text(dc, section, L"ESTADISTICAS DEL PARTIDO", RECT{c1 + 17, top + 10, c1 + colW - 17, top + 42}, gold());
+    text(dc, section, w<1000 ? L"ESTADÍSTICAS" : L"ESTADÍSTICAS DEL PARTIDO", RECT{c1 + 17, top + 10, c1 + colW - 17, top + 42}, gold());
     text(dc, small,
          view.summary.fromWorldHistory
              ? L"LOCAL / VISITANTE"
@@ -269,65 +300,69 @@ inline void draw(ViewState& view, HDC dc, int w, int h) {
                  number(s.mySubs), number(s.oppSubs), s.mySubs, s.oppSubs);
     }
 
-    text(dc, section, L"FIGURA DEL PARTIDO", RECT{c2 + 17, top + 10, c2 + colW - 17, top + 42}, gold());
-    text(dc, team, s.figure.empty() ? L"Sin figura registrada" : s.figure,
-         RECT{c2 + 18, top + 54, c2 + colW - 18, top + 92}, white());
-    // FOOTBALLITO_FIGURE_TEAM_1454Q12C
-    // Extraer el club del registro del jugador elegido como figura.
-    std::wstring figureTeam = L"Equipo no identificado";
-    if (!s.figure.empty()) {
-        const std::wstring prefix = s.figure + L" | ";
-        for (const std::wstring& rating : s.ratings) {
-            if (rating.compare(0, prefix.size(), prefix) != 0) continue;
-            const size_t end = rating.find(L" | ", prefix.size());
-            if (end == std::wstring::npos) continue;
-            const std::wstring candidate = rating.substr(prefix.size(), end - prefix.size());
-            if (candidate == s.homeName || candidate == s.awayName) {
-                figureTeam = candidate;
-                break;
-            }
-        }
+    const auto tab = [&](RECT box, const std::wstring& caption, bool active) {
+        drawBox(dc,box,active ? RGB(15,81,71) : RGB(19,49,65),active ? RGB(75,213,168) : borderColor(),8);
+        text(dc,small,caption,box,active ? white() : muted(),DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    };
+    text(dc,section,L"FIGURA DEL PARTIDO",{c2+17,top+8,c2+colW-17,top+39},gold());
+    text(dc,team,s.figure.empty() ? L"Sin figura registrada" : s.figure,
+         {c2+17,top+39,c2+colW-17,top+76},white());
+    std::wstring figureTeam;
+    std::vector<std::pair<std::wstring,std::wstring>> players;
+    for (const auto& line : s.ratings) {
+        const auto left = line.find(L" | "), right = line.rfind(L" | ");
+        if (left == std::wstring::npos || left == right) continue;
+        const auto name = line.substr(0,left), club = line.substr(left+3,right-left-3);
+        auto grade = line.substr(right+3);
+        std::replace(grade.begin(),grade.end(),L'.',L',');
+        if (figureTeam.empty() && name == s.figure) figureTeam = club + L"  ·  " + grade;
+        if (club == (view.awayRatings ? s.awayName : s.homeName)) players.emplace_back(name,grade);
     }
-    text(dc, small, figureTeam, RECT{c2 + 18, top + 94, c2 + colW - 18, top + 119}, muted());
-    text(dc, section, L"JUGADORES DESTACADOS", RECT{c2 + 17, top + 138, c2 + colW - 17, top + 173}, gold());
-    if (s.ratings.empty()) {
-        text(dc, body, L"Sin valoraciones disponibles", RECT{c2 + 18, top + 184, c2 + colW - 18, top + 211}, muted());
-    } else {
-        const int n = std::min(static_cast<int>(s.ratings.size()), 6);
-        for (int i = 0; i < n; ++i) {
-            int yy = top + 180 + i * 28;
-            text(dc, body, s.ratings[static_cast<size_t>(i)],
-                 RECT{c2 + 19, yy, c2 + colW - 19, yy + 26},
-                 i == 0 ? white() : muted());
-        }
+    text(dc,small,figureTeam,{c2+17,top+74,c2+colW-17,top+100},muted());
+    view.localTab={c2+13,top+108,c2+colW/2-3,top+140};
+    view.awayTab={c2+colW/2+3,top+108,c2+colW-13,top+140};
+    tab(view.localTab,L"Notas local",!view.awayRatings);
+    tab(view.awayTab,L"Notas visita",view.awayRatings);
+    view.ratingCount=static_cast<int>(players.size());
+    if (players.empty())
+        text(dc,body,L"Sin notas disponibles",{c2+18,top+161,c2+colW-15,top+195},muted());
+    for (int i=0; i<6 && view.firstRating+i<view.ratingCount; ++i) {
+        const int y=top+146+i*29;
+        const auto& player=players[view.firstRating+i];
+        text(dc,body,player.first,{c2+17,y,c2+colW-60,y+28},white());
+        text(dc,body,player.second,{c2+colW-58,y,c2+colW-17,y+28},RGB(100,230,188),DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
     }
+    view.priorRatings={c2+13,middleBottom-49,c2+colW/2-3,middleBottom-13};
+    view.nextRatings={c2+colW/2+3,middleBottom-49,c2+colW-13,middleBottom-13};
+    tab(view.priorRatings,L"‹ Anteriores",view.firstRating>0);
+    tab(view.nextRatings,L"Siguientes ›",view.firstRating+6<view.ratingCount);
 
-    text(dc, section, L"CRONOLOGIA DEL PARTIDO", RECT{c3 + 17, top + 10, c3 + lastW - 17, top + 42}, gold());
+    view.allTab={c3+13,top+12,c3+lastW/2-3,top+47};
+    view.keyTab={c3+lastW/2+3,top+12,c3+lastW-13,top+47};
+    tab(view.allTab,L"Cronología",!view.keyOnly);
+    tab(view.keyTab,L"Jugadas clave",view.keyOnly);
+    view.eventIndices.clear();
+    for (size_t i=0; i<s.timeline.size(); ++i)
+        if (!view.keyOnly || s.timeline[i].find(L"★ ") == 0) view.eventIndices.push_back(i);
     view.visibleEvents.clear();
-    if (s.timeline.empty()) {
-        text(dc, body, L"No se registraron eventos para este partido.",
-             RECT{c3 + 17, top + 65, c3 + lastW - 17, top + 115}, muted(),
-             DT_LEFT | DT_WORDBREAK);
+    if (view.eventIndices.empty()) {
+        text(dc,body,view.keyOnly ? L"Sin jugadas destacadas registradas." : L"Sin eventos registrados.",
+             {c3+17,top+65,c3+lastW-17,top+115},muted(),DT_LEFT|DT_WORDBREAK);
     } else {
-        const int visible = 7;
-        const int end = std::min(static_cast<int>(s.timeline.size()), view.firstEvent + visible);
-        for (int i = view.firstEvent; i < end; ++i) {
-            int yy = top + 55 + (i - view.firstEvent) * 37;
-            RECT eventRect{c3 + 18, yy, c3 + lastW - 15, yy + 34};
+        const int end = std::min(static_cast<int>(view.eventIndices.size()),view.firstEvent+7);
+        for (int i=view.firstEvent; i<end; ++i) {
+            const int yy=top+55+(i-view.firstEvent)*37;
+            RECT eventRect{c3+18,yy,c3+lastW-15,yy+34};
             view.visibleEvents.push_back(eventRect);
-            text(dc, small, s.timeline[static_cast<size_t>(i)],
-                 eventRect, white(), DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
+            const auto& event = s.timeline[view.eventIndices[i]];
+            text(dc,small,event,eventRect,event.find(L"★ ")==0 ? gold() : white(),
+                 DT_LEFT|DT_TOP|DT_WORDBREAK|DT_EDITCONTROL|DT_END_ELLIPSIS);
         }
     }
-    view.priorEvents = RECT{c3 + 15, middleBottom - 49, c3 + lastW / 2 - 6, middleBottom - 13};
-    view.nextEvents = RECT{c3 + lastW / 2 + 6, middleBottom - 49, c3 + lastW - 15, middleBottom - 13};
-    drawBox(dc, view.priorEvents, RGB(19, 49, 65), borderColor(), 8);
-    drawBox(dc, view.nextEvents, RGB(19, 49, 65), borderColor(), 8);
-    text(dc, small, L"ANTERIORES", view.priorEvents, view.firstEvent > 0 ? white() : muted(),
-         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    text(dc, small, L"SIGUIENTES", view.nextEvents,
-         view.firstEvent + 7 < static_cast<int>(s.timeline.size()) ? white() : muted(),
-         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    view.priorEvents={c3+13,middleBottom-49,c3+lastW/2-3,middleBottom-13};
+    view.nextEvents={c3+lastW/2+3,middleBottom-49,c3+lastW-13,middleBottom-13};
+    tab(view.priorEvents,L"‹ Anteriores",view.firstEvent>0);
+    tab(view.nextEvents,L"Siguientes ›",view.firstEvent+7<static_cast<int>(view.eventIndices.size()));
 
     const int lowerTop = 636, lowerBottom = 846;
     drawBox(dc, RECT{c1, lowerTop, c1 + colW, lowerBottom}, panelColor(), borderColor());
@@ -375,6 +410,33 @@ inline LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(view));
         return TRUE;
     }
+    if (view && view->gallery.open) {
+        auto& gallery = view->gallery;
+        switch (msg) {
+            case WM_TIMER:
+                if (wp==gallery.timer && gallery.tick()) {
+                    if (gallery.player.paused) KillTimer(hwnd,gallery.timer);
+                    InvalidateRect(hwnd,nullptr,FALSE);
+                }
+                return 0;
+            case WM_LBUTTONUP:
+                gallery.click({static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))},view->summary.replays);
+                refreshGallery(*view);
+                return 0;
+            case WM_MOUSEWHEEL: {
+                const int delta=static_cast<short>(HIWORD(wp))/WHEEL_DELTA;
+                if (delta) gallery.select(gallery.player.selected-(delta>0 ? 1 : -1));
+                refreshGallery(*view);
+                return 0;
+            }
+            case WM_VSCROLL: return 0;
+            case WM_KEYDOWN:
+                if ((wp==VK_SPACE || wp==VK_ESCAPE) && (lp & (1L<<30))) return 0;
+                gallery.key(wp);
+                refreshGallery(*view);
+                return 0;
+        }
+    }
     switch (msg) {
         case WM_ERASEBKGND:
             return 1;
@@ -410,13 +472,40 @@ inline LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (view) {
                 POINT p{static_cast<short>(LOWORD(lp)),
                         static_cast<short>(HIWORD(lp)) + view->scroll};
+                if (PtInRect(&view->replayButton,p)) {
+                    auto& gallery=view->gallery;
+                    gallery.open=gallery.player.show(view->summary.replays,match_replays::Filter::All);
+                    gallery.resetScene();
+                    refreshGallery(*view);
+                    return 0;
+                }
                 if (PtInRect(&view->finish, p)) { DestroyWindow(hwnd); return 0; }
+                if (PtInRect(&view->localTab,p) || PtInRect(&view->awayTab,p)) {
+                    view->awayRatings = PtInRect(&view->awayTab,p);
+                    view->firstRating = 0;
+                    InvalidateRect(hwnd,nullptr,FALSE);
+                    return 0;
+                }
+                if (PtInRect(&view->priorRatings,p) || PtInRect(&view->nextRatings,p)) {
+                    if (PtInRect(&view->priorRatings,p)) view->firstRating = std::max(0,view->firstRating-6);
+                    else if (view->firstRating+6<view->ratingCount) view->firstRating += 6;
+                    InvalidateRect(hwnd,nullptr,FALSE);
+                    return 0;
+                }
+                if (PtInRect(&view->keyTab,p) || PtInRect(&view->allTab,p)) {
+                    view->keyOnly = PtInRect(&view->keyTab,p);
+                    view->firstEvent = 0;
+                    InvalidateRect(hwnd,nullptr,FALSE);
+                    return 0;
+                }
                 for (size_t i = 0; i < view->visibleEvents.size(); ++i) {
                     if (PtInRect(&view->visibleEvents[i], p)) {
-                        const size_t index = static_cast<size_t>(view->firstEvent) + i;
+                        const size_t row = static_cast<size_t>(view->firstEvent) + i;
+                        if (row >= view->eventIndices.size()) return 0;
+                        const size_t index = view->eventIndices[row];
                         if (index < view->summary.timeline.size()) {
                             gui_win32::dialogs::message(hwnd, view->summary.timeline[index].c_str(),
-                                        L"Footballito - Detalle del acontecimiento",
+                                        (gui_win32::gameWindowTitle() + L" - Detalle del acontecimiento").c_str(),
                                         MB_OK | MB_ICONINFORMATION);
                         }
                         return 0;
@@ -428,15 +517,14 @@ inline LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 }
                 if (PtInRect(&view->nextEvents, p)) {
-                    const int limit = std::max(0, static_cast<int>(view->summary.timeline.size()) - 7);
-                    view->firstEvent = std::min(limit, view->firstEvent + 7);
+                    if (view->firstEvent+7 < static_cast<int>(view->eventIndices.size())) view->firstEvent += 7;
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 }
             }
             return 0;
         case WM_KEYDOWN:
-            if (wp == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
+            if (wp == VK_ESCAPE && !(lp & (1L<<30))) { DestroyWindow(hwnd); return 0; }
             break;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
@@ -466,6 +554,7 @@ inline LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(hwnd);
             return 0;
         case WM_NCDESTROY:
+            if (view) KillTimer(hwnd,view->gallery.timer);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             break;
     }
@@ -492,12 +581,12 @@ inline bool show(HWND parent, const Summary& summary) {
     view.summary = summary;
     const int sw = GetSystemMetrics(SM_CXSCREEN);
     const int sh = GetSystemMetrics(SM_CYSCREEN);
-    const int width = std::max(1040, sw - 80);
-    const int height = std::max(660, sh - 90);
+    const int width = std::min(sw,std::max(1040, sw - 80));
+    const int height = std::min(sh,std::max(660, sh - 90));
     const int x = std::max(0, (sw - width) / 2);
     const int y = std::max(0, (sh - height) / 2);
     HWND hwnd = CreateWindowExW(
-        0, name, L"Footballito - Resumen final del partido",
+        0, name, (gui_win32::gameWindowTitle() + L" - Resumen final del partido").c_str(),
         WS_POPUP | WS_VSCROLL, x, y, width, height,
         parent, nullptr, instance, &view);
     if (!hwnd) return false;

@@ -144,6 +144,9 @@ ServiceResult renewPlayerContractService(Career& career,
                                          const std::string& playerName,
                                          NegotiationProfile profile = NegotiationProfile::Balanced,
                                          NegotiationPromise promise = NegotiationPromise::None);
+ServiceResult renegotiatePlayerRoleService(Career& career,
+                                           const std::string& playerName,
+                                           NegotiationPromise promise);
 ServiceResult finalizeRenewalNegotiationService(
     Career& career,
     RenewalNegotiationSession& session,
@@ -159,9 +162,13 @@ ServiceResult loanOutPlayerService(Career& career,
                                    const std::string& destinationTeamName,
                                    int loanWeeks);
 ServiceResult cyclePlayerDevelopmentPlanService(Career& career, const std::string& playerName);
+ServiceResult setPlayerDevelopmentPlanService(Career& career, const std::string& playerName,
+                                              const std::string& plan);
 ServiceResult cyclePlayerInstructionService(Career& career, const std::string& playerName);
 ServiceResult holdTeamMeetingService(Career& career);
 ServiceResult talkToPlayerService(Career& career, const std::string& playerName);
+const std::vector<std::string>& trainingFocusOptions();
+ServiceResult setTrainingFocusService(Career& career, const std::string& focus);
 ServiceResult cycleTrainingFocusService(Career& career);
 ServiceResult cycleMatchInstructionService(Career& career);
 ServiceResult applyMatchPreparationPlanService(Career& career);

@@ -2,12 +2,15 @@
 
 #include "engine/models.h"
 #include "simulation/player_rating_system.h"
+#include "simulation/match_orders.h"
+#include <memory>
 
 #include <array>
 #include <functional>
 #include <string>
 #include <vector>
 
+namespace match_day { struct Round; }
 namespace match_engine {
 
 struct MatchSimulationData {
@@ -31,6 +34,8 @@ enum class ManagerDecisionType {
     Substitute
 };
 
+enum class TeamTalk { None, Encourage, Praise, Demand };
+
 struct ManagerDecision {
     ManagerDecisionType type = ManagerDecisionType::Continue;
     bool changeTactics = false;
@@ -39,6 +44,10 @@ struct ManagerDecision {
     std::string instruction;
     int playerOutIndex = -1;
     int playerInIndex = -1;
+    std::string formation;
+    std::vector<match_orders::Order> playerOrders{};
+    std::vector<std::pair<int,int>> additionalChanges{};
+    TeamTalk teamTalk = TeamTalk::None;
 };
 
 struct InteractiveMatchState {
@@ -68,6 +77,15 @@ struct InteractiveMatchState {
     std::vector<std::string> timelineEvents;
     std::vector<MatchEvent> timelineEventsDetailed;
     std::vector<player_rating_system::PlayerLiveRating> playerStats;
+    MatchStartingLineup homeLineup, awayLineup;
+    std::string currentFormation;
+    std::vector<MatchEnergyFrame> energy{};
+    std::shared_ptr<const match_day::Round> round{};
+    int addedMinute = 0, addedTotal = 0;
+    bool stoppage = true;
+    bool neutralVenue = false;
+    std::string weather{};
+    bool halftime() const { return minute == 45 && addedMinute == addedTotal; }
 };
 
 using ManagerDecisionCallback =

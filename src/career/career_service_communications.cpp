@@ -156,12 +156,7 @@ void CareerService::generateWeeklyNarratives(int myTeamPointsDelta) {
     int promiseAlerts = 0;
     int leaders = 0;
     for (const auto& player : career.myTeam->players) {
-        if (player.promisedRole == "Titular" && player.startsThisSeason + 2 < max(2, career.currentWeek * 2 / 3)) {
-            promiseAlerts++;
-        }
-        if (player.promisedRole == "Rotacion" && player.startsThisSeason + 1 < max(1, career.currentWeek / 3)) {
-            promiseAlerts++;
-        }
+        if (promiseAtRisk(player, career.currentWeek)) promiseAlerts++;
         if ((player.leadership >= 72 || playerHasTrait(player, "Lider")) && player.happiness >= 55) {
             leaders++;
         }

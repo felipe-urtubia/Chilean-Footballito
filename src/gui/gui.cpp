@@ -1,4 +1,5 @@
 #include "gui/gui.h"
+#include "footballito_match_playback_1454q14d4.h"
 #include "gui/gui_audio.h"
 #include "gui/gui_internal.h"
 #include "gui/gui_dialogs.h"
@@ -168,13 +169,20 @@ void syncDisplayModeButton(AppState& state) {
 bool applyScrollPosition(AppState& state, int target) {
     const int clamped = std::clamp(target, 0, std::max(0, state.maxPageScrollY));
     if (clamped == state.pageScrollY) return false;
+    if (state.tacticsPointer.pressed >= 0) cancelTacticsSelection(state);
+    state.tacticsPointer.target = -1;
     state.pageScrollY = clamped;
     const bool viewportOnly = isCareerPage(state.currentPage) &&
         !state.simulationProgressActive && !IsRectEmpty(&state.layout.scrollViewport);
     layoutWindow(state, viewportOnly);
-    // Una sola invalidacion por paso. Windows agrupa los eventos consecutivos.
-    RedrawWindow(state.window, viewportOnly ? &state.layout.scrollViewport : nullptr,
-                 nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
+    if (viewportOnly) {
+        // Los controles se movieron con SWP_NOREDRAW. Completar el paso con sus
+        // recortes definitivos antes de procesar la siguiente entrada de la rueda.
+        RedrawWindow(state.window, &state.layout.scrollViewport, nullptr,
+                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
+    } else {
+        RedrawWindow(state.window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
+    }
     return true;
 }
 
@@ -613,6 +621,10 @@ bool handleCareerShortcut(AppState& state, const MSG& msg) {
     const WPARAM key = msg.wParam;
     const bool repeated = (msg.lParam & (1u << 30)) != 0;
     const bool hasCareer = state.career.myTeam != nullptr;
+    if (key == VK_ESCAPE && (state.tacticsPointer.selected >= 0 || state.tacticsPointer.pressed >= 0)) {
+        cancelTacticsSelection(state);
+        return true;
+    }
 
     if (key == VK_F5) {
         if (repeated) return true;
@@ -626,12 +638,7 @@ bool handleCareerShortcut(AppState& state, const MSG& msg) {
 
     if (key == VK_ESCAPE && state.currentPage == GuiPage::Transfers && state.globalSearchActive) {
         if (repeated) return true;
-        state.globalSearchActive = false;
-        state.globalSearchQuery.clear();
-        setWindowTextUtf8(state.globalSearchEdit, "");
-        refreshCurrentPage(state);
-        SetFocus(state.window);
-        setStatus(state, "Busqueda global cerrada. Filtros de mercado restaurados.");
+        setTransferSearchActive(state, false);
         return true;
     }
 
@@ -670,14 +677,7 @@ bool handleCareerShortcut(AppState& state, const MSG& msg) {
     if (key == 'F') {
         if (repeated) return true;
         if (hasCareer) {
-            setCurrentPage(state, GuiPage::Transfers);
-            state.globalSearchActive = true;
-            state.transferSearchPage = 0;
-            state.globalSearchQuery.clear();
-            setWindowTextUtf8(state.globalSearchEdit, "");
-            refreshCurrentPage(state);
-            SetFocus(state.globalSearchEdit);
-            setStatus(state, "Busqueda global activa. Escribe un jugador o club.");
+            setTransferSearchActive(state, true);
         } else {
             setCurrentPage(state, GuiPage::Dashboard);
             setStatus(state, "Inicia o carga una carrera para usar la busqueda global.");
@@ -797,6 +797,31 @@ LRESULT CALLBACK saveBrowserListSubclass(
 
     return DefSubclassProc(list, message, wParam, lParam);
 }
+POINT clientMousePoint(LPARAM value) {
+    return {static_cast<short>(LOWORD(value)), static_cast<short>(HIWORD(value))};
+}
+
+void finishTacticsMove(AppState& state, POINT point) {
+    const auto pointer = state.tacticsPointer;
+    const int target = tacticsSlotAt(state, point);
+    cancelTacticsSelection(state);
+    if (target < 0) return;
+    const bool drag = pointer.dragging || target != pointer.pressed;
+    const int source = drag ? pointer.pressed : pointer.selected;
+    if (source == target) return;
+    if (source >= 0) {
+        const auto name = tacticsPlayerAt(state, source);
+        if (name.empty()) return;
+        state.selectedPlayerName = name;
+        assignTacticLineupSlot(state, target);
+        return;
+    }
+    state.selectedPlayerName = tacticsPlayerAt(state, target);
+    refreshCurrentPage(state);
+    state.tacticsPointer.selected = target;
+    InvalidateRect(state.window, &state.layout.primaryPanel.body, FALSE);
+}
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     AppState* state = reinterpret_cast<AppState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
@@ -826,6 +851,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             return 1;
         case WM_SIZE:
             if (state) {
+                cancelTacticsSelection(*state);
                 layoutWindow(*state);
                 autosizeCurrentLists(*state);
                 syncDisplayModeButton(*state);
@@ -856,6 +882,17 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 POINT cursor{};
                 GetCursorPos(&cursor);
                 ScreenToClient(hwnd, &cursor);
+                if (state->simulationProgressActive && state->matchCenter.live) {
+                    const auto& match = state->matchCenter;
+                    const bool player = match.controls.hit(cursor) || PtInRect(&match.playerChangeRect,cursor) ||
+                        (PtInRect(&match.visualPitchRect,cursor) && match.pitchPicker.at(cursor.x,cursor.y) >= 0);
+                    SetCursor(LoadCursor(nullptr, player ? IDC_HAND : IDC_ARROW));
+                    return TRUE;
+                }
+                if (tacticsSlotAt(*state, cursor) >= 0) {
+                    SetCursor(LoadCursor(nullptr, IDC_HAND));
+                    return TRUE;
+                }
                 const InsightHotspot* hotspot = hitInsightHotspot(*state, cursor);
                 if (hotspot && (!state->actionInProgress || insightActionAllowedDuringAction(hotspot->action))) {
                     SetCursor(LoadCursor(nullptr, IDC_HAND));
@@ -863,10 +900,86 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 }
             }
             break;
+        case WM_LBUTTONDOWN:
+            if (state && state->simulationProgressActive && state->matchCenter.live) {
+                const POINT point = clientMousePoint(lParam);
+                // Registrar el dorsal al pulsar, antes de que el jugador se desplace.
+                if (PtInRect(&state->matchCenter.visualPitchRect, point) &&
+                    handleMatchCenterClick(*state, point)) {
+                    SetCapture(hwnd);
+                    state->matchCenter.pitchPressed = true;
+                }
+                return 0;
+            }
+            if (state && state->currentPage == GuiPage::Tactics) {
+                const POINT point = clientMousePoint(lParam);
+                const int slot = tacticsSlotAt(*state, point);
+                if (slot < 0) {
+                    cancelTacticsSelection(*state);
+                    break;
+                }
+                stopWheelScroll(*state);
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+                state->tacticsPointer.pressed = slot;
+                state->tacticsPointer.target = state->tacticsPointer.selected >= 0 ? slot : -1;
+                state->tacticsPointer.origin = point;
+                InvalidateRect(hwnd, &state->layout.primaryPanel.body, FALSE);
+                return 0;
+            }
+            break;
+        case WM_MOUSEMOVE:
+            if (state && state->tacticsPointer.pressed >= 0) {
+                auto& pointer = state->tacticsPointer;
+                const POINT point = clientMousePoint(lParam);
+                if (!pointer.dragging && std::abs(point.x - pointer.origin.x) < GetSystemMetrics(SM_CXDRAG) &&
+                    std::abs(point.y - pointer.origin.y) < GetSystemMetrics(SM_CYDRAG)) return 0;
+                const int target = tacticsSlotAt(*state, point);
+                if (!pointer.dragging || pointer.target != target) {
+                    pointer.dragging = true;
+                    pointer.target = target;
+                    InvalidateRect(hwnd, &state->layout.primaryPanel.body, FALSE);
+                }
+                SetCursor(LoadCursor(nullptr, target >= 0 ? IDC_HAND : IDC_SIZEALL));
+                return 0;
+            }
+            if (state && state->tacticsPointer.selected >= 0) {
+                auto& pointer = state->tacticsPointer;
+                const int slot = tacticsSlotAt(*state, clientMousePoint(lParam));
+                const int target = slot == pointer.selected ? -1 : slot;
+                if (pointer.target != target) {
+                    pointer.target = target;
+                    if (target >= 0) {
+                        TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+                        TrackMouseEvent(&track);
+                    }
+                    InvalidateRect(hwnd, &state->layout.primaryPanel.body, FALSE);
+                }
+            }
+            break;
+        case WM_MOUSELEAVE:
+            if (state && state->tacticsPointer.pressed < 0 && state->tacticsPointer.target >= 0) {
+                state->tacticsPointer.target = -1;
+                InvalidateRect(hwnd, &state->layout.primaryPanel.body, FALSE);
+            }
+            break;
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            if (state) state->matchCenter.pitchPressed = false;
+            if (state && state->tacticsPointer.pressed >= 0) cancelTacticsSelection(*state);
+            break;
         case WM_LBUTTONUP:
             if (state) {
-                POINT point{static_cast<LONG>(static_cast<short>(LOWORD(lParam))),
-                            static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+                if (state->matchCenter.pitchPressed) {
+                    state->matchCenter.pitchPressed = false;
+                    if (GetCapture() == hwnd) ReleaseCapture();
+                    return 0;
+                }
+                const POINT point = clientMousePoint(lParam);
+                if (state->tacticsPointer.pressed >= 0) {
+                    finishTacticsMove(*state, point);
+                    return 0;
+                }
                 if (handleMatchCenterClick(*state, point)) {
                     return 0;
                 }
@@ -1273,6 +1386,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                         button == state->loanButton ||
                         button == state->renewButton ||
                         button == state->sellButton ||
+                        button == state->individualTrainingButton ||
                         button == state->planButton ||
                         button == state->instructionButton;
 
@@ -2060,6 +2174,46 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                         set_manager(*state, getWindowTextUtf8(state->managerEdit));
                     }
                     return 0;
+                case IDC_TRANSFER_FILTERS:
+                    if (HIWORD(wParam) == BN_CLICKED) editTransferFilters(*state);
+                    return 0;
+                case IDC_TEAM_DUTIES:
+                    if (HIWORD(wParam)==BN_CLICKED) dialogs::showTeamDuties(*state);
+                    return 0;
+                case IDC_LINEUP_PRESETS:
+                    if (HIWORD(wParam) == BN_CLICKED) openLineupPresets(*state);
+                    return 0;
+                case IDC_PITCH_APPLY:
+                case IDC_PITCH_DISCARD:
+                    if (state->currentPage == GuiPage::Tactics && state->tacticLineupDraftDirty &&
+                        !state->simulationProgressActive && !state->matchCenter.live && HIWORD(wParam) == BN_CLICKED) {
+                        if (LOWORD(wParam) == IDC_PITCH_APPLY) applyTacticsLineup(*state);
+                        else discardTacticsLineup(*state);
+                    }
+                    return 0;
+                case IDC_PLAYER_SHEET:
+                    if (HIWORD(wParam) == BN_CLICKED) openPlayerSheet(*state);
+                    return 0;
+                case IDC_INDIVIDUAL_TRAINING:
+                    if (HIWORD(wParam) == BN_CLICKED) runIndividualTrainingAction(*state);
+                    return 0;
+                case IDC_TRANSFER_PIN:
+                    if (HIWORD(wParam) == BN_CLICKED) toggleTransferReference(*state);
+                    return 0;
+                case IDC_TRANSFER_COMPARE:
+                    if (HIWORD(wParam) == BN_CLICKED) compareTransferPlayers(*state);
+                    return 0;
+                case IDC_TRANSFER_SEARCH_TOGGLE:
+                    if (HIWORD(wParam) == BN_CLICKED && state->currentPage == GuiPage::Transfers) {
+                        setTransferSearchActive(*state, !state->globalSearchActive);
+                    }
+                    return 0;
+                case IDC_TRANSFER_SEARCH_CLEAR:
+                    if (HIWORD(wParam) == BN_CLICKED && state->currentPage == GuiPage::Transfers &&
+                        state->globalSearchActive) {
+                        setTransferSearchActive(*state, true);
+                    }
+                    return 0;
                 case IDC_TRANSFER_PREV_PLAYER:
                 case IDC_TRANSFER_NEXT_PLAYER:
                     if (HIWORD(wParam) == BN_CLICKED) {
@@ -2129,7 +2283,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
                             if (controlId == IDC_TACTIC_FORMATION_COMBO &&
                                 selected < static_cast<int>(formations.size())) {
-                                team.formation = formations[static_cast<size_t>(selected)];
+                                auto& formation = state->lineupDraftFormation.empty() ?
+                                    team.formation : state->lineupDraftFormation;
+                                formation = formations[static_cast<size_t>(selected)];
 
                             } else if (controlId == IDC_TACTIC_MENTALITY_COMBO &&
                                        selected < static_cast<int>(mentalities.size())) {
@@ -2254,7 +2410,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                         dialogs::message(
                             state->window,
                             L"Las ligas de 2026 no coinciden con los equipos esperados. Revisa los archivos de datos.",
-                            L"Footballito",
+                            gameWindowTitle().c_str(),
                             MB_OK | MB_ICONWARNING
                         );
                         return 0;
@@ -2368,7 +2524,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                     }
                     return 0;
                 case IDC_RENEW_BUTTON:
-                    if (state->currentPage == GuiPage::Tactics) {
+                    if (state->currentPage==GuiPage::League || state->currentPage==GuiPage::Calendar) {
+                        dialogs::showCups(*state);
+                    } else if (state->currentPage == GuiPage::Tactics) {
                         setSelectedTacticPlayerRole(*state, "Suplente");
                     } else {
                         runRenewAction(*state);
@@ -2488,14 +2646,26 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             }
             if (wParam == 0x4D32) {
                 if (state && state->simulationProgressActive) {
+                    auto& match = state->matchCenter;
+                    const DWORD now = GetTickCount();
+                    const int elapsedMs = static_cast<int>(now - match.lastAnimationTick);
+                    match.lastAnimationTick = now;
+                    if (match.live) syncStadiumAudio(*state);
+                    if (match.controls.replaying) {
+                        match.controls.replayFrame += elapsedMs;
+                        if (match.controls.replayFrame >= 3500)
+                            finishMatchReplay(*state);
+                        else InvalidateRect(hwnd,&match.visualPitchRect,FALSE);
+                        return 0;
+                    }
                     if (!state->matchCenter.paused &&
                         state->simulationProgressPhase.rfind("EN VIVO |", 0) == 0) {
-                        const int delta = state->matchCenter.playbackSpeed > 0
-                            ? state->matchCenter.playbackSpeed : 1;
                         // Detener renderizado tras la llegada al vestuario.
                         const int start = state->matchCenter.halftimeStartFrame;
                         if (start < 0 || state->matchCenter.animationFrame - start < 16) {
-                            state->matchCenter.animationFrame += delta;
+                            footballito_match_playback_1454q14d4::tick(
+                                match.animationFrame, match.animationFraction, elapsedMs,
+                                match.animationIntervalMs, match.playbackSpeed);
                             // FOOTBALLITO_PARTIAL_PAINT_1454Q10B
                             const RECT& field = state->matchCenter.visualPitchRect;
                             // Al cerrar la escena tambien cambian reloj, marcador y cronologia.
@@ -2626,7 +2796,7 @@ int runGuiApp(GameSettings& settings) {
     RECT workArea = gui_win32::primaryMonitorWorkArea();
     HWND window = CreateWindowExW(0,
                                   windowClass.lpszClassName,
-                                  L"Chilean Footballito",
+                                  gui_win32::gameWindowTitle().c_str(),
                                   WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
                                   WS_VSCROLL | WS_CLIPCHILDREN,
                                   workArea.left,

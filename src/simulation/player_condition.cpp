@@ -1,4 +1,6 @@
 #include "simulation/simulation.h"
+#include "career/fixture_rest.h"
+#include "career/club_management.h"
 
 #include "simulation/player_condition.h"
 #include "utils/utils.h"
@@ -187,8 +189,13 @@ void healInjuries(Team& team, bool verbose) {
     }
 }
 
-void recoverFitness(Team& team, int days) {
+static void recoverFitnessPortion(Team& team, int days, int step) {
     if (days <= 0) return;
+    // Las fracciones se distribuyen entre los siete días sin sumar otro bono el domingo.
+    const auto portion=[step](int total) {
+        if (!step) return total;
+        return (step*total+3)/7 - ((step-1)*total+3)/7;
+    };
     for (auto& player : team.players) {
         int base = 4 + days / 2;
         base += max(0, team.trainingFacilityLevel - 1);
@@ -201,7 +208,7 @@ void recoverFitness(Team& team, int days) {
         base = max(1, base);
 
         if (player.fitness < player.stamina) {
-            player.fitness = clampInt(player.fitness + base, 15, player.stamina);
+            player.fitness = clampInt(player.fitness + portion(base), 15, player.stamina);
         } else if (player.fitness > player.stamina) {
             player.fitness = player.stamina;
         }
@@ -209,6 +216,18 @@ void recoverFitness(Team& team, int days) {
         int fatigueRecovery = max(2, days / 2 + max(0, team.fitnessCoach - 60) / 10);
         if (player.injured) fatigueRecovery += 2;
         if (team.trainingFocus == "Recuperacion") fatigueRecovery += 2;
-        player.fatigueLoad = max(0, player.fatigueLoad - fatigueRecovery);
+        player.fatigueLoad = max(0, player.fatigueLoad - portion(fatigueRecovery));
+    }
+}
+
+void recoverFitness(Team& team,int days) {
+    recoverFitnessPortion(team,days,0);
+}
+
+void footballito_calendar::recoverDay(Career& c) {
+    const int step=(dayOfWeek(c.currentDate)+5)%7+1;
+    for (auto& team:c.allTeams) {
+        const int bonus=c.myTeam==&team ? club_management::coach(c).skills[2] : 0;
+        recoverFitnessPortion(team,7+bonus,step);
     }
 }

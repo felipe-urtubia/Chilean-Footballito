@@ -1,197 +1,89 @@
 #!/usr/bin/env python3
-"""
-Liga Chilena (target: 2026) – Carpetas por división + equipos + planteles (con edad) + posiciones normalizadas
-
-Estructura generada:
-  LigaChilena/
-    primera division/
-    primera b/
-    segunda division/
-    tercera division a/
-    tercera division b/
-
-Fuentes:
-- Primera / Primera B / Segunda: Transfermarkt (planteles)
-- Tercera División A / B: EnElCamarin (JoomSport) (planteles)
-
-Mejoras (pedido):
-- Normaliza posiciones a: ARQ / DEF / MED / DEL
-- Agrega edad (age) en TODAS las divisiones:
-    - Transfermarkt: usa edad de la tabla del plantel
-    - EnElCamarin: intenta obtener fecha de nacimiento/edad desde la página del jugador (joomsport_player)
-      y calcula la edad (si se encuentra la fecha). Si no, deja N/A.
-
-Uso:
-  python scrape_transfermarkt.py --outdir LigaChilena
-
-Opcional (si cambian temporadas):
-  python scrape_transfermarkt.py --tercera-a-url "<URL>" --tercera-b-url "<URL>"
-
-Opcional (formatos extra):
-  python scrape_transfermarkt.py --outdir LigaChilena --write-json --write-txt
-
-Requisitos:
-  pip install requests beautifulsoup4
-"""
+"""Descarga una vista previa de planteles de Chilean Footballito y compara antes de instalar."""
 from __future__ import annotations
 import argparse
 import csv
-import json
-import os
+import math
 import random
 import re
+import sys
 import time
 from dataclasses import dataclass
 from datetime import date, datetime
-import sys
-from typing import Dict, List, Optional, Tuple
-from urllib.parse import urljoin, urlparse
+from pathlib import Path
+from typing import Optional
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
-import requests
-from bs4 import BeautifulSoup
+from tools.roster_files import (NA, GAME_DIR, PREVIEW_DIR, club_index, key, safe_folder,
+                                validate_local, save_preview, apply_preview, read_index, read_players)
+try:
+    import requests
+    from bs4 import BeautifulSoup
+except ImportError:
+    requests = None
 
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/121.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "es,en;q=0.9",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Connection": "keep-alive",
-}
+BASE_TM = "https://www.transfermarkt.com"
+LEAGUES_TM = [
+    ("primera division", "CLPD", "liga-de-primera"),
+    ("primera b", "CL2B", "liga-de-ascenso"),
+    ("segunda division", "CHI3", "segunda-division-profesional"),
+]
+DIVISIONS = [d for d, _, _ in LEAGUES_TM] + ["tercera division a", "tercera division b"]
 
-# -----------------
-# Utilidades
-# -----------------
-def slugify(name: str) -> str:
-    name = re.sub(r"[\\/:*?\"<>|]+", "-", name.strip())  # inválidos Windows
-    return re.sub(r"\s+", " ", name).strip()
 
-def ensure_dir(path: str) -> None:
-    os.makedirs(path, exist_ok=True)
+def season_url(letter, year):
+    prefix = "3ra-" if year >= 2026 else ""
+    return f"https://enelcamarin.cl/joomsport_season/tercera-division-{letter}-{prefix}tercera-{letter}-{year}/"
 
-def decode_response(r: requests.Response) -> str:
-    """
-    Decodifica HTML con la codificación correcta para evitar mojibake (Ã/â).
-    Requests suele caer en ISO-8859-1 cuando no hay header de charset.
-    """
-    enc = (r.encoding or "").lower()
-    if not enc or enc in {"iso-8859-1", "latin1", "cp1252", "windows-1252"}:
-        enc = (r.apparent_encoding or "utf-8").lower()
-    try:
-        return r.content.decode(enc, errors="replace")
-    except Exception:
-        return r.text
 
-def get(url: str, session: requests.Session, retries: int = 4, timeout: int = 35) -> Optional[str]:
-    last_err = None
-    for i in range(retries):
+def get(url, session, retries=3, timeout=30):
+    for attempt in range(retries):
         try:
-            r = session.get(url, headers=HEADERS, timeout=timeout)
-            if r.status_code == 200:
-                return decode_response(r)
-            last_err = f"HTTP {r.status_code}"
-        except Exception as e:
-            last_err = str(e)
-        time.sleep(1.1 + i * 1.4 + random.random())
-    print(f"[WARN] No se pudo obtener: {url} ({last_err})")
+            response = session.get(url, timeout=timeout)
+            if response.status_code == 200:
+                try:
+                    return response.content.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    return response.text
+            reason = f"HTTP {response.status_code}"
+            if response.status_code < 500 or response.status_code == 520:
+                break
+        except requests.RequestException as exc:
+            reason = str(exc)
+        if attempt+1 < retries:
+            time.sleep(1.5 * (attempt+1) + random.random())
+    print(f"[AVISO] {url} · {reason}", file=sys.stderr)
     return None
 
-def normalize_position(raw: str) -> str:
-    """
-    Normaliza a 4 categorías: ARQ/DEF/MED/DEL.
-    """
-    if not raw:
-        return "N/A"
-    s = raw.strip().lower()
 
-    # Portero
-    if any(k in s for k in ["goalkeeper", "keeper", "gk", "portero", "arquero", "guardameta", "arq", "por"]):
-        return "ARQ"
+# Palabras completas y prioridad al sustantivo en "Central/Defensive Midfield".
+POSITIONS = [
+    ("ARQ", r"goalkeeper|keeper|portero|arquero|guardameta|arq|gk|por"),
+    ("MED", r"midfield(?:er)?|mediocampista|mediocentro|centrocampista|volante|pivote|enganche|interior|medio|holding|cm|dm|am|lm|rm|med"),
+    ("DEF", r"defender|defensa|defensor|zaguero|central|(?:centre|center|right|left|full|wing) ?back|lateral|carrilero|cb|rb|lb|rwb|lwb|wb|def"),
+    ("DEL", r"forward|striker|delantero|atacante|extremo|punta|mediapunta|nueve|winger|fw|st|cf|ss|rw|lw|del"),
+]
 
-    # Defensa
-    if any(k in s for k in [
-        "defender", "defensa", "defensor", "centre-back", "center-back",
-        "full-back", "fullback", "wing-back", "lateral", "carrilero", "central",
-        "cb", "rb", "lb", "rwb", "lwb", "wb", "def"
-    ]):
-        return "DEF"
 
-    # Mediocampo
-    if any(k in s for k in [
-        "midfield", "midfielder", "medioc", "mediocentro", "centrocampista",
-        "volante", "pivote", "enganche", "interior", "medio", "cm", "dm", "am", "lm", "rm", "med"
-    ]):
-        return "MED"
+def normalize_position(raw):
+    text = key(raw)
+    for position, pattern in POSITIONS:
+        if re.search(r"\b(?:"+pattern+r")\b", text):
+            return position
+    return NA
 
-    # Delantero
-    if any(k in s for k in [
-        "forward", "striker", "delantero", "atacante", "extremo", "punta", "nueve",
-        "winger", "centre-forward", "center-forward", "second striker",
-        "fw", "st", "cf", "ss", "rw", "lw", "del"
-    ]):
-        return "DEL"
 
-    return "N/A"
+def finalize_position(name, pos_raw):
+    raw = (pos_raw or "").strip()
+    if name and raw.casefold().startswith(name.casefold()):
+        raw = raw[len(name):].strip()
+    pos = normalize_position(raw)
+    # El lector del juego interpreta "def" antes de "mid". Usar el mismo
+    # rótulo que sanitize_ligachilena_data.ps1 para el mediocentro defensivo.
+    if pos == "MED" and "def" in key(raw):
+        raw = "Holding Midfield"
+    return pos, raw or NA
 
-def _strip_leading_number(text: str) -> str:
-    if not text:
-        return ""
-    return re.sub(r"^\s*\d{1,3}\s*[\.\-)\]]\s*", "", text)
-
-def infer_position_from_text(text: str) -> Tuple[str, str]:
-    """
-    Intenta inferir la posicion desde texto libre (ej: nombre con 'Portero').
-    Retorna (pos_normalizada, token_encontrado).
-    """
-    if not text:
-        return "N/A", ""
-    s = _strip_leading_number(text)
-    patterns = [
-        ("ARQ", [
-            r"\b(portero|arquero|guardameta|goalkeeper|keeper)\b",
-            r"\b(gk|arq|por)\b",
-        ]),
-        ("DEF", [
-            r"\b(defensa|defensor|zaguero|central|lateral|carrilero)\b",
-            r"\b(full-?back|wing-?back|centre-?back|center-?back)\b",
-            r"\b(cb|rb|lb|rwb|lwb|wb|def)\b",
-        ]),
-        ("MED", [
-            r"\b(mediocampista|mediocentro|centrocampista|volante|pivote|enganche|interior|medio)\b",
-            r"\b(midfield(?:er)?)\b",
-            r"\b(cm|dm|am|lm|rm|med)\b",
-        ]),
-        ("DEL", [
-            r"\b(delantero|atacante|extremo|punta|nueve)\b",
-            r"\b(winger|striker|forward|centre-?forward|center-?forward|second striker)\b",
-            r"\b(cf|ss|rw|lw|fw|st|del)\b",
-        ]),
-    ]
-    for pos, pats in patterns:
-        for pat in pats:
-            m = re.search(pat, s, re.IGNORECASE)
-            if m:
-                return pos, m.group(0)
-    return "N/A", ""
-
-def finalize_position(name: str, pos_raw: str) -> Tuple[str, str]:
-    pos_raw = pos_raw or ""
-    pos = normalize_position(pos_raw)
-    if pos == "N/A":
-        inferred_pos, inferred_raw = infer_position_from_text(name or "")
-        if inferred_pos != "N/A":
-            pos = inferred_pos
-            if not pos_raw or pos_raw == "N/A":
-                pos_raw = inferred_raw or inferred_pos
-    return pos, pos_raw
-
-def safe_int_from_text(t: str) -> Optional[int]:
-    if not t:
-        return None
-    m = re.search(r"\b(\d{1,2})\b", t)
-    return int(m.group(1)) if m else None
 
 def calc_age_from_birthdate(birth: date, today: Optional[date] = None) -> int:
     today = today or date.today()
@@ -245,10 +137,51 @@ def parse_date_any(s: str) -> Optional[date]:
                 return None
     return None
 
-# -----------------
-# Transfermarkt
-# -----------------
-BASE_TM = "https://www.transfermarkt.com"
+
+def clean_age(text, season):
+    text = text.strip()
+    age = re.search(r"\((\d{1,2})\)", text) or re.fullmatch(r"(\d{1,2})(?: años)?", text)
+    if age:
+        return age[1]
+    born = parse_date_any(text)
+    if not born:
+        return NA
+    today = date.today()
+    reference = today if season == today.year else date(season, 12, 31)
+    return str(calc_age_from_birthdate(born, reference))
+
+
+def text(node):
+    return node.get_text(" ", strip=True) if node else ""
+
+
+def number(value):
+    match = re.fullmatch(r"#?0*([1-9]\d?)", value.strip())
+    return match[1] if match else NA
+
+
+def flags(node):
+    values = [img.get("title") or img.get("alt") for img in
+              node.select("img.flaggenrahmen, img[src*='/flagge/'], img.flag, img[src*='/flags/']")]
+    return " / ".join(dict.fromkeys(v.strip() for v in values if v and v.strip())) or NA
+
+
+def unique(players):
+    seen = {}
+    for p in players:
+        token = p["player_id"] if p["player_id"] != NA else key(p["name"])
+        if token not in seen or list(p.values()).count(NA) < list(seen[token].values()).count(NA):
+            seen[token] = p
+    return list(seen.values())
+
+
+def linked(base, href):
+    # Conservar ?sid=... para que JoomSport no cambie la temporada del club.
+    p = urlsplit(urljoin(base, href))
+    if p.scheme not in ("http", "https") or p.hostname != urlsplit(base).hostname:
+        raise ValueError("El enlace apunta fuera de la fuente elegida.")
+    return urlunsplit((p.scheme, p.netloc, p.path, p.query, ""))
+
 
 @dataclass
 class TeamTM:
@@ -257,356 +190,310 @@ class TeamTM:
     verein_id: str
     saison_id: str
 
-def discover_tm(code: str, path: str, session: requests.Session) -> List[TeamTM]:
-    html = get(f"{BASE_TM}/{path}/startseite/wettbewerb/{code}", session, timeout=25)
-    if not html:
-        return []
-    soup = BeautifulSoup(html, "html.parser")
-    teams: Dict[str, TeamTM] = {}
 
-    for a in soup.select('a[href*="/startseite/verein/"][href*="/saison_id/"]'):
-        href = a.get("href", "")
-        m = re.search(r"/verein/(\d+)/saison_id/(\d+)", href)
-        if not m:
+def selected_season(soup, season):
+    options = soup.select("select[name=saison_id] option")
+    for option in options:
+        if text(option) == str(season) and option.get("value", "").isdigit():
+            return option["value"]
+    if options:
+        raise ValueError(f"No existe la temporada {season} en el selector de Transfermarkt.")
+    return None
+
+
+def require_season(soup, season, sid):
+    expected = selected_season(soup, season)
+    active = soup.select_one("select[name=saison_id] option[selected]")
+    title = re.search(r"\b(20\d{2})\b", text(soup.title))
+    if ((expected and expected != sid) or (active and text(active) != str(season)) or
+            (title and int(title[1]) != season) or not (title or active)):
+        raise ValueError(f"No se pudo confirmar la temporada {season} en Transfermarkt.")
+
+
+def discover_tm(code, path, session, season=2026):
+    base = f"{BASE_TM}/{path}/startseite/wettbewerb/{code}"
+    sid = str(season-1)
+    for attempt in range(2):
+        html = get(f"{base}/saison_id/{sid}", session)
+        if not html:
+            return []
+        soup = BeautifulSoup(html, "html.parser")
+        actual = selected_season(soup, season)
+        if actual and actual != sid and not attempt:
+            sid = actual
             continue
-        vid, sid = m.groups()
-        name = a.get("title") or a.get_text(" ", strip=True)
-        if not name:
-            continue
-        teams.setdefault(vid, TeamTM(name=name, startseite_url=urljoin(BASE_TM, href), verein_id=vid, saison_id=sid))
+        break
+    require_season(soup, season, sid)
+    teams = {}
+    table = soup.select_one("table.items")
+    if not table:
+        return []
+    for a in table.select('a[href*="/startseite/verein/"][href*="/saison_id/"]'):
+        match = re.search(r"/verein/(\d+)/saison_id/(\d+)", a["href"])
+        name = (a.get("title") or text(a)).strip()
+        if match and match[2] == sid and name:
+            teams.setdefault(match[1], TeamTM(name, linked(BASE_TM, a["href"]), match[1], sid))
     return list(teams.values())
 
-def squad_url_tm(t: TeamTM) -> str:
-    return t.startseite_url.replace("/startseite/", "/kader/")
 
-def scrape_tm_players(team_squad_url: str, session: requests.Session) -> List[dict]:
-    html = get(team_squad_url, session, timeout=25)
+def squad_url_tm(team):
+    return team.startseite_url.replace("/startseite/", "/kader/")
+
+
+def scrape_tm_players(team_squad_url, session, season=2026):
+    html = get(team_squad_url, session)
     if not html:
         return []
     soup = BeautifulSoup(html, "html.parser")
-    players: List[dict] = []
-
-    for r in soup.select("table.items tbody tr"):
-        a = r.select_one("td.hauptlink a") or r.select_one('td.posrela a.spielprofil_tooltip')
-        if not a:
+    match = re.search(r"/saison_id/(\d+)", team_squad_url)
+    require_season(soup, season, match[1] if match else "")
+    table = soup.select_one("table.items")
+    if not table:
+        return []
+    headers = [key(text(cell)) for cell in table.select("thead th")]
+    age_col = next((i for i, h in enumerate(headers) if h in {"age", "edad", "date of birth age"}), 2)
+    players = []
+    for row in table.select(":scope > tbody > tr"):
+        a = row.select_one('td.hauptlink a[href*="/profil/spieler/"], a.spielprofil_tooltip')
+        if not a or not text(a):
             continue
-        name = a.get_text(" ", strip=True)
+        cells = row.find_all("td", recursive=False)
+        shirt = row.select_one(".rueckennummer, .rn_nummer")
+        role = text(row.select_one("td.posrela tr:last-child td")) or (shirt.get("title", "") if shirt else "")
+        pos, raw = finalize_position(text(a), role or text(row.select_one("td.posrela")))
+        age = clean_age(text(cells[age_col]), season) if len(cells)>age_col else NA
+        value = text(row.select_one("td.rechts.hauptlink, td.rechts"))
+        pid = re.search(r"/spieler/(\d+)", a.get("href", ""))
+        players.append(dict(name=text(a), position=pos, position_raw=raw, age=age,
+                            number=number(text(shirt)), nationality=flags(row),
+                            market_value=value if value not in ("", "-", "–") else NA,
+                            source=team_squad_url, player_id="tm:"+pid[1] if pid else NA))
+    return unique(players)
 
-        pos_td = r.select_one("td.posrela")
-        pos_raw = pos_td.get_text(" ", strip=True) if pos_td else ""
 
-        # Edad: en muchas tablas es una columna 'zentriert' (heurística)
-        age_td = r.select_one("td.zentriert:nth-of-type(3)") or r.select_one("td.zentriert:nth-of-type(6)")
-        age = age_td.get_text(" ", strip=True) if age_td else "N/A"
-
-        # Market value: suele estar a la derecha
-        val_td = r.select_one("td.rechts") or r.select_one("td.rechts.hauptlink")
-        market_value = val_td.get_text(" ", strip=True) if val_td else "N/A"
-
-        pos, pos_raw = finalize_position(name, pos_raw)
-        players.append({
-            "name": name,
-            "position_raw": pos_raw if pos_raw else "N/A",
-            "position": pos,
-            "age": age if age else "N/A",
-            "number": "N/A",
-            "market_value": market_value if market_value else "N/A",
-            "source": team_squad_url,
-        })
-
-    # dedup: prefer rows with more data
-    def score(p: dict) -> int:
-        return int(p.get("position") != "N/A") + int(p.get("age") != "N/A") + int(p.get("market_value") != "N/A")
-
-    by_name: Dict[str, dict] = {}
-    for p in players:
-        name = (p.get("name") or "").strip()
-        if not name:
-            continue
-        if score(p) == 0:
-            continue
-        key = name.lower()
-        if key not in by_name or score(p) > score(by_name[key]):
-            by_name[key] = p
-
-    return list(by_name.values())
-
-# -----------------
-# EnElCamarin / JoomSport
-# -----------------
-def norm_url(url: str) -> str:
-    p = urlparse(url)
-    b = f"{p.scheme}://{p.netloc}{p.path}"
-    return b if b.endswith("/") else b + "/"
-
-def discover_eec(season_url: str, session: requests.Session) -> List[Tuple[str, str]]:
-    html = get(norm_url(season_url), session, retries=6, timeout=55)
+def discover_eec(season_url, session, season=2026):
+    html = get(season_url, session)
     if not html:
         return []
     soup = BeautifulSoup(html, "html.parser")
-    teams: Dict[str, str] = {}
-
-    for a in soup.select('a[href*="/joomsport_team/"]'):
-        href = (a.get("href") or "").strip()
-        if not href:
-            continue
-        name = (a.get_text(" ", strip=True) or a.get("title") or "").strip()
-        if not name or len(name) < 3:
-            continue
-        full = urljoin(season_url, href)
-        teams.setdefault(full, name)
-
+    years = re.findall(r"\b20\d{2}\b", text(soup.find("h1")) + " " + text(soup.title))
+    if str(season) not in years:
+        raise ValueError(f"No se pudo confirmar la temporada {season} en En El Camarín.")
+    teams = {}
+    for a in soup.select('table a[href*="/joomsport_team/"]'):
+        name = (text(a) or a.get("title", "")).strip()
+        if name:
+            teams.setdefault(linked(season_url, a["href"]), name)
     return [(name, url) for url, name in teams.items()]
 
-def extract_player_links_and_rows(soup: BeautifulSoup, base_url: str) -> List[Tuple[str, str, List[str]]]:
-    """
-    Devuelve lista de (player_name, player_url, row_cols) encontradas en tablas.
-    """
-    found = []
-    for tr in soup.select("table tr"):
-        a = tr.select_one('a[href*="/joomsport_player/"]')
-        if not a:
-            continue
-        href = (a.get("href") or "").strip()
-        if not href:
-            continue
-        name = a.get_text(" ", strip=True)
-        if not name:
-            continue
-        cols = [td.get_text(" ", strip=True) for td in tr.select("td")]
-        found.append((name, urljoin(base_url, href), cols))
-    return found
 
-def scrape_eec_player_age(player_url: str, session: requests.Session, cache: Dict[str, str]) -> str:
-    """
-    Busca fecha de nacimiento/edad en página del jugador.
-    Devuelve edad como string o "N/A".
-    """
-    if player_url in cache:
-        return cache[player_url]
-
-    html = get(norm_url(player_url), session, retries=4, timeout=45)
+def eec_profile(url, session, cache, season):
+    if url in cache:
+        return cache[url]
+    html = get(url, session)
     if not html:
-        cache[player_url] = "N/A"
-        return "N/A"
+        cache[url] = (NA, NA)
+        return cache[url]
     soup = BeautifulSoup(html, "html.parser")
+    content = text(soup)
+    born = re.search(r"(?:Fecha de nacimiento|Nacimiento|Born|Nacido)\s*[:\-]?\s*"
+                     r"(\d{4}-\d\d-\d\d|\d{1,2}[./-]\d{1,2}[./-]\d{4}|"
+                     r"\d{1,2} de \w+ de \d{4}|\w+ \d{1,2}, \d{4})", content, re.I)
+    age_label = re.search(r"\b(?:Edad|Age)\s*[:\-]?\s*(\d{1,2})\b", content, re.I)
+    age = clean_age(born[1], season) if born else NA
+    if age == NA and age_label and season == date.today().year:
+        age = age_label[1]
+    country = NA
+    label = soup.find(string=re.compile(r"^\s*(?:Nacionalidad|Nationality|País)\s*:?\s*$", re.I))
+    if label:
+        cell = label.find_parent(["td", "th", "dt", "strong", "span", "b"])
+        value = cell.find_next_sibling() if cell else None
+        if value:
+            country = text(value) or flags(value)
+        elif cell and cell.next_sibling:
+            country = str(cell.next_sibling).strip(" :\n") or NA
+    cache[url] = (age, country)
+    return cache[url]
 
-    text = soup.get_text(" ", strip=True)
 
-    # 1) Si aparece "Edad" o "Age"
-    m = re.search(r"\b(Edad|Age)\s*[:\-]?\s*(\d{1,2})\b", text, re.IGNORECASE)
-    if m:
-        cache[player_url] = m.group(2)
-        return m.group(2)
-
-    # 2) Busca "Fecha de nacimiento" / "Born" con una fecha cerca
-    patterns = [
-        r"(Fecha\s+de\s+nacimiento|Nacim(?:iento)?|Born)\s*[:\-]?\s*([0-9]{1,2}[^0-9]{1,3}[0-9]{1,2}[^0-9]{1,3}[0-9]{2,4}|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\s+de\s+[A-Za-záéíóúñ]+\s+de\s+[0-9]{4}|[A-Za-z]{3,9}\s+[0-9]{1,2},\s+[0-9]{4})"
-    ]
-    birth_date: Optional[date] = None
-    for pat in patterns:
-        mm = re.search(pat, text, re.IGNORECASE)
-        if mm:
-            cand = mm.group(2).strip()
-            birth_date = parse_date_any(cand)
-            if birth_date:
-                break
-
-    # 3) Si no, intenta capturar cualquier fecha que parezca nacimiento con etiqueta "born" en HTML
-    if not birth_date:
-        for lab in ["Fecha de nacimiento", "Born", "Nacimiento", "Nacido"]:
-            node = soup.find(string=re.compile(lab, re.IGNORECASE))
-            if node:
-                seg = node.parent.get_text(" ", strip=True)
-                # intenta extraer fecha del segmento
-                cand_date = parse_date_any(seg)
-                if cand_date:
-                    birth_date = cand_date
-                    break
-
-    if birth_date:
-        age_int = calc_age_from_birthdate(birth_date)
-        cache[player_url] = str(age_int)
-        return str(age_int)
-
-    cache[player_url] = "N/A"
-    return "N/A"
-
-def scrape_eec_players(team_url: str, session: requests.Session, player_age_cache: Dict[str, str]) -> List[dict]:
-    html = get(norm_url(team_url), session, retries=6, timeout=55)
+def scrape_eec_players(team_url, session, cache, season=2026):
+    html = get(team_url, session)
     if not html:
         return []
     soup = BeautifulSoup(html, "html.parser")
+    players = []
+    for row in soup.select("table tr"):
+        a = row.select_one('a[href*="/joomsport_player/"]')
+        if not a or not text(a):
+            continue
+        url = linked(team_url, a["href"])
+        cells = row.find_all("td", recursive=False)
+        cols = [text(cell) for cell in cells]
+        role = next((v for v in reversed(cols) if v != text(a) and normalize_position(v) != NA), "")
+        pos, raw = finalize_position(text(a), role)
+        headings = [key(text(h)) for h in row.find_parent("table").select("thead th")]
 
-    rows = extract_player_links_and_rows(soup, base_url=team_url)
-    if not rows:
-        # fallback: solo nombres (sin urls)
-        out = []
-        for a in soup.select('a[href*="/joomsport_player/"]'):
-            name = a.get_text(" ", strip=True)
-            if name:
-                pos, pos_raw = finalize_position(name, "")
-                out.append({
-                    "name": name,
-                    "position_raw": pos_raw if pos_raw else "N/A",
-                    "position": pos,
-                    "age": "N/A",
-                    "number": "N/A",
-                    "market_value": "N/A",
-                    "source": team_url,
-                })
-        # dedup
-        seen=set()
-        ded=[]
-        for p in out:
-            k=p["name"].lower()
-            if k in seen: continue
-            seen.add(k); ded.append(p)
-        return ded
+        def column(*labels):
+            return next((v for h, v in zip(headings, cols) if h in labels and v), "")
 
-    players: List[dict] = []
-    for name, purl, cols in rows:
-        # Número: primera columna si es dígito
-        number = cols[0] if cols and re.fullmatch(r"\d{1,2}", cols[0]) else "N/A"
+        shirt = column("n", "no", "dorsal", "numero", "number", "camiseta")
+        if not shirt and cols and (not headings or not headings[0]):
+            shirt = cols[0]
+        age = clean_age(column("edad", "age", "fecha de nacimiento"), season)
+        country = column("nacionalidad", "nationality", "pais") or flags(row)
+        if age == NA or country == NA:
+            if url not in cache:
+                time.sleep(0.4)
+            profile_age, profile_country = eec_profile(url, session, cache, season)
+            if age == NA:
+                age = profile_age
+            if country == NA:
+                country = profile_country
+        players.append(dict(name=text(a), position=pos, position_raw=raw, age=age,
+                            number=number(shirt), nationality=country, market_value=NA,
+                            source=url, player_id="eec:"+urlsplit(url).path.strip("/").split("/")[-1]))
+    return unique(players)
 
-        # Posición: busca tokens conocidos en columnas
-        pos_raw = ""
-        for c in cols:
-            cu = c.upper()
-            if cu in ("ARQ", "POR", "GK", "DEF", "MED", "DEL"):
-                pos_raw = c
-                break
-            if any(k in cu for k in ["PORTER", "ARQUER", "DEFEN", "VOLAN", "MEDIO", "DELANT", "EXTREMO", "WINGER", "FORWARD", "STRIKER"]):
-                pos_raw = c
-                break
 
-        age = scrape_eec_player_age(purl, session=session, cache=player_age_cache)
-        pos, pos_raw = finalize_position(name, pos_raw)
+def collect(args, divisions, session):
+    result, errors, cache = {}, [], {}
+    selected = key(args.team)
+    sources = {d:(code, path) for d, code, path in LEAGUES_TM}
+    for division in divisions:
+        print(f"\n{division.upper()} · {args.season}")
+        aliases = club_index(GAME_DIR, division)
+        try:
+            if division in sources:
+                code, path = sources[division]
+                teams = [(t.name, squad_url_tm(t), "tm:"+t.verein_id)
+                         for t in discover_tm(code, path, session, args.season)]
+            else:
+                letter = division[-1]
+                page = getattr(args, "tercera_"+letter+"_url") or season_url(letter, args.season)
+                teams = [(name, url, "") for name, url in discover_eec(page, session, args.season)]
+            if not teams:
+                raise ValueError("No se detectaron clubes. Comprueba la fuente y la temporada.")
+            print(f"Clubes detectados: {len(teams)}")
+            result[division] = {}
+            for name, url, identifier in teams:
+                short = re.sub(r"^(?:cd|csd|club deportivo) ", "", key(name))
+                display, folder = (aliases.get(identifier) or aliases.get(key(name)) or
+                                   aliases.get(short) or (name, safe_folder(name)))
+                if selected and selected not in (key(display), key(folder), key(name), short):
+                    continue
+                if folder in result[division]:
+                    raise ValueError(f"Club duplicado: {folder}")
+                if division in sources:
+                    players = scrape_tm_players(url, session, args.season)
+                else:
+                    players = scrape_eec_players(url, session, cache, args.season)
+                print(f"  {display} · {len(players)} jugadores")
+                if not players:
+                    errors.append(f"{display} sin jugadores. No se calcularán bajas.")
+                result[division][folder] = (display, players)
+                time.sleep(args.sleep)
+            if selected and len(result[division]) != 1:
+                raise ValueError(f"No se encontró un único club para {args.team}.")
+        except ValueError as exc:
+            errors.append(f"{division}: {exc}")
+    return result, errors
 
-        players.append({
-            "name": name,
-            "position_raw": pos_raw if pos_raw else "N/A",
-            "position": pos,
-            "age": age,
-            "number": number,
-            "market_value": "N/A",
-            "source": purl,
-        })
 
-        # pausa corta por jugador para no sobrecargar
-        time.sleep(0.35 + random.random() * 0.25)
+def read_import(source, divisions, team):
+    """Revisar planteles corregidos sin volver a pedir las páginas."""
+    result, errors = {}, []
+    for division in divisions:
+        directory = source / division
+        if not directory.is_dir():
+            errors.append(f"No se encontró {division} en {source}.")
+            continue
+        if (directory / "teams.txt").is_file():
+            clubs = read_index(source, division)
+        else:
+            clubs = {p.parent.name: p.parent.name for p in sorted(directory.glob("*/players.csv"))}
+        aliases = club_index(GAME_DIR, division)
+        result[division] = {}
+        for folder, name in clubs.items():
+            display, target = aliases.get(key(folder)) or aliases.get(key(name)) or (name, folder)
+            if team and key(team) not in (key(display), key(folder), key(name), key(target)):
+                continue
+            if target in result[division]:
+                raise ValueError(f"Se repite el equipo {target}.")
+            rows = read_players(source, division, folder)
+            for player in rows:
+                pos, raw = finalize_position(player["name"], player["position_raw"])
+                if pos != NA:
+                    player["position"], player["position_raw"] = pos, raw
+            result[division][target] = display, rows
+    return result, errors
 
-    # dedup por nombre
-    seen=set()
-    out=[]
-    for p in players:
-        k=p["name"].lower()
-        if k in seen: continue
-        seen.add(k); out.append(p)
-    return out
 
-# -----------------
-# Salidas
-# -----------------
-OUT_FIELDS = ["name", "position", "position_raw", "age", "number", "market_value", "source"]
-
-def write_outputs(team_dir: str, players: List[dict], write_json: bool, write_txt: bool) -> None:
-    ensure_dir(team_dir)
-    # JSON (opcional)
-    if write_json:
-        with open(os.path.join(team_dir, "players.json"), "w", encoding="utf-8") as f:
-            json.dump(players, f, ensure_ascii=False, indent=2)
-
-    # CSV
-    with open(os.path.join(team_dir, "players.csv"), "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=OUT_FIELDS)
-        w.writeheader()
-        for p in players:
-            w.writerow({k: p.get(k, "N/A") for k in OUT_FIELDS})
-
-    # TXT (opcional)
-    if write_txt:
-        with open(os.path.join(team_dir, "players.txt"), "w", encoding="utf-8") as f:
-            for p in players:
-                f.write(
-                    f"- {p.get('name')} | {p.get('position')} ({p.get('position_raw')}) | "
-                    f"Edad: {p.get('age')} | Nº: {p.get('number')} | Valor: {p.get('market_value')}\n"
-                )
-
-# -----------------
-# Main
-# -----------------
-LEAGUES_TM = [
-    ("primera division", "CLPD", "liga-de-primera"),
-    ("primera b", "CL2B", "liga-de-ascenso"),
-    ("segunda division", "CHI3", "segunda-division-profesional"),
-]
-
-DEFAULT_TERCERA_A_URL = "https://enelcamarin.cl/joomsport_season/tercera-division-a-tercera-a-2025/"
-DEFAULT_TERCERA_B_URL = "https://enelcamarin.cl/joomsport_season/tercera-division-b-tercera-b-2025/"
-
-def main() -> None:
+def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    if hasattr(sys.stderr, "reconfigure"):
-        sys.stderr.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--season", "--temporada", type=int, help="Año visible en la liga. Por defecto 2026.")
+    parser.add_argument("--outdir", type=Path, default=PREVIEW_DIR, help="Directorio de vista previa.")
+    parser.add_argument("--division", choices=DIVISIONS, action="append", help="Repetible. Por defecto las cinco.")
+    parser.add_argument("--team", "--equipo", help="Solo un equipo de la división seleccionada.")
+    parser.add_argument("--sleep", type=float, default=1.2, help="Segundos de pausa entre equipos.")
+    parser.add_argument("--tercera-a-url")
+    parser.add_argument("--tercera-b-url")
+    parser.add_argument("--write-json", action="store_true")
+    parser.add_argument("--write-txt", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--contrastar", action="store_true",
+                      help="Consultar el plantel oficial de Cobreloa y los clubes de Tercera A y B de 2026. Solo informes.")
+    mode.add_argument("--check-local", action="store_true", help="Validar las plantillas activas sin conexión.")
+    mode.add_argument("--apply", action="store_true", help="Instalar la vista previa con respaldo y sin descargar.")
+    mode.add_argument("--from-dir", type=Path, help="Comparar CSV locales de una carpeta de liga sin descargar.")
+    args = parser.parse_args(argv)
+    if args.season is not None and not 1900 <= args.season <= 2099:
+        parser.error("Temporada fuera de rango.")
+    if not math.isfinite(args.sleep) or args.sleep < 0:
+        parser.error("La pausa debe ser positiva o cero.")
+    divisions = list(dict.fromkeys(args.division or DIVISIONS))
+    if args.team and (len(divisions) != 1 or not key(args.team) or args.check_local):
+        parser.error("--team necesita una sola --division y se usa al descargar.")
+    try:
+        if args.check_local:
+            return validate_local(GAME_DIR, divisions)
+        out = args.outdir.resolve()
+        for base in (GAME_DIR.resolve(), (GAME_DIR.parents[1]/"saves").resolve()):
+            if out == base or base in out.parents or out in base.parents:
+                parser.error("Usa una carpeta separada de data/LigaChilena y saves para --outdir.")
+        if args.contrastar:
+            if args.team or args.division or args.season not in (None, 2026):
+                parser.error("--contrastar comprueba conjuntamente Cobreloa y las dos Terceras de 2026.")
+            if requests is None:
+                parser.error("Faltan requests o beautifulsoup4. En Windows usa actualizar_planteles.bat.")
+            from tools.roster_crosscheck import run
+            with requests.Session() as session:
+                def fetch(url):
+                    time.sleep(args.sleep)
+                    return get(url, session)
+                return run(GAME_DIR, out / "contraste-2026", fetch)
+        if args.apply:
+            if args.team or args.division:
+                parser.error("--apply instala exactamente los clubes del informe previo.")
+            return apply_preview(GAME_DIR, out, DIVISIONS, args.season)
+        args.season = args.season or 2026
+        if args.from_dir:
+            source = args.from_dir.resolve()
+            if source == out or source in out.parents or out in source.parents:
+                parser.error("Usa carpetas separadas para --from-dir y --outdir.")
+            result, errors = read_import(source, divisions, args.team)
+        else:
+            if requests is None:
+                parser.error("Faltan requests o beautifulsoup4. En Windows usa actualizar_planteles.bat.")
+            with requests.Session() as session:
+                result, errors = collect(args, divisions, session)
+        return save_preview(GAME_DIR, out, result, errors, args.season,
+                            bool(args.team), args.write_json, args.write_txt)
+    except (OSError, ValueError, csv.Error, KeyError, TypeError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
 
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--outdir", default="LigaChilena")
-    ap.add_argument("--sleep", type=float, default=1.2, help="Pausa entre requests de equipos.")
-    ap.add_argument("--tercera-a-url", default=DEFAULT_TERCERA_A_URL)
-    ap.add_argument("--tercera-b-url", default=DEFAULT_TERCERA_B_URL)
-    ap.add_argument("--write-json", action="store_true", help="Generar players.json (opcional).")
-    ap.add_argument("--write-txt", action="store_true", help="Generar players.txt (opcional).")
-    args = ap.parse_args()
-
-    ensure_dir(args.outdir)
-
-    with requests.Session() as s:
-        # Transfermarkt (profesionales)
-        for folder, code, path in LEAGUES_TM:
-            league_root = os.path.join(args.outdir, folder)
-            ensure_dir(league_root)
-            print(f"\n=== {folder.upper()} (Transfermarkt) ===")
-
-            teams = discover_tm(code, path, s)
-            print(f"[INFO] Equipos detectados: {len(teams)}")
-            for t in sorted(teams, key=lambda x: x.name.lower()):
-                team_dir = os.path.join(league_root, slugify(t.name))
-                url = squad_url_tm(t)
-                print(f"-> {t.name}: {url}")
-                players = scrape_tm_players(url, s)
-                if players:
-                    write_outputs(team_dir, players, args.write_json, args.write_txt)
-                else:
-                    print("   [WARN] Sin jugadores (o cambió el HTML).")
-                time.sleep(args.sleep + random.random() * 0.6)
-
-        # EnElCamarin (Tercera A/B)
-        age_cache: Dict[str, str] = {}
-
-        for div_name, season_url in [
-            ("tercera division a", args.tercera_a_url),
-            ("tercera division b", args.tercera_b_url),
-        ]:
-            league_root = os.path.join(args.outdir, div_name)
-            ensure_dir(league_root)
-            print(f"\n=== {div_name.upper()} (EnElCamarin) ===")
-            print(f"Fuente: {season_url}")
-
-            teams = discover_eec(season_url, s)
-            print(f"[INFO] Equipos detectados: {len(teams)}")
-            for name, url in sorted(teams, key=lambda x: x[0].lower()):
-                team_dir = os.path.join(league_root, slugify(name))
-                print(f"-> {name}: {url}")
-                players = scrape_eec_players(url, s, player_age_cache=age_cache)
-                if players:
-                    write_outputs(team_dir, players, args.write_json, args.write_txt)
-                else:
-                    print("   [WARN] Sin jugadores (o cambió el HTML).")
-                time.sleep(args.sleep + random.random() * 0.8)
-
-    print("\n[FIN] Generado.")
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

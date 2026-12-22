@@ -4,6 +4,7 @@
 
 #include "ai/ai_squad_planner.h"
 #include "career/analytics_service.h"
+#include "career/preseason.h"
 #include "career/dressing_room_service.h"
 #include "career/inbox_service.h"
 #include "career/manager_advice.h"
@@ -247,6 +248,10 @@ std::string tacticalRiskLabel(int risk) {
     return "Bajo";
 }
 
+bool needsTacticalRest(const Player& player) {
+    return player.fitness < 64 || player.fatigueLoad >= 58;
+}
+
 TacticalRead buildTacticalRead(const Team& team, const std::vector<int>& startingXi, bool congestedWeek) {
     TacticalRead read;
     int totalDiscipline = 0;
@@ -271,7 +276,7 @@ TacticalRead buildTacticalRead(const Team& team, const std::vector<int>& startin
         totalChemistry += player.chemistry;
         totalForm += player.currentForm;
         totalFitness += player.fitness;
-        if (player.fitness < 64 || player.fatigueLoad >= 58) ++read.lowFitnessPlayers;
+        if (needsTacticalRest(player)) ++read.lowFitnessPlayers;
         if (roleFitScore(team, player) < 58) ++read.roleWarnings;
         ++count;
     }
@@ -363,7 +368,7 @@ std::string tacticalPitchLine(const Team& team,
     return out.str();
 }
 
-std::string buildTacticalPitchText(const Team& team, const std::vector<int>& startingXi) {
+std::string buildTacticalPitchText(const Team& team, const std::vector<int>& startingXi, const std::string& formation) {
     std::vector<const Player*> goalkeepers;
     std::vector<const Player*> defenders;
     std::vector<const Player*> midfielders;
@@ -381,7 +386,7 @@ std::string buildTacticalPitchText(const Team& team, const std::vector<int>& sta
 
     std::ostringstream out;
     out << "Mapa tactico\r\n";
-    out << "Sistema " << team.formation
+    out << "Sistema " << formation
         << " | mentalidad " << team.tactics
         << " | instruccion " << team.matchInstruction << "\r\n";
     out << tacticalPitchLine(team, "DEL", forwards) << "\r\n";
@@ -693,6 +698,9 @@ GuiPageModel buildDashboardModel(AppState& state) {
     }
 
     std::ostringstream out;
+    if (footballito_calendar::isPreseason(state.career)) {
+        out << "Pretemporada  |  Inicio de liga el 30 de enero\r\n";
+    }
     out << findNextMatchLine(state.career) << "\r\n\r\n";
     out << "Posicion " << state.career.currentCompetitiveRank() << "/" << state.career.currentCompetitiveFieldSize()
         << " | Puntos " << team.points << " | DG " << (team.goalsFor - team.goalsAgainst) << "\r\n";
@@ -860,9 +868,6 @@ GuiPageModel buildSquadModel(AppState& state, bool youthOnly) {
     model.title = pageTitleFor(state.currentPage);
     model.breadcrumb = breadcrumbFor(state.currentPage);
     model.metrics = buildMetrics(state, alerts);
-    model.infoLine = youthOnly ? "Cantera con filtro por edad y potencial." : "Plantilla completa con orden por columnas y ficha detallada.";
-    model.summary.title = youthOnly ? "YouthSummaryPanel" : "SquadSummaryPanel";
-    model.primary = state.career.myTeam ? buildSquadUnitModel(*state.career.myTeam) : ListPanelModel{};
     model.secondary = buildPlayerTableModel(state, youthOnly);
     model.feed.title = "AlertPanel";
     model.feed.lines = alerts;
@@ -873,8 +878,22 @@ GuiPageModel buildSquadModel(AppState& state, bool youthOnly) {
     }
     model.footer = buildComparisonModel(state.career, selected);
     model.detail.title = "PlayerProfilePanel";
-        model.detail.content = state.career.myTeam ? buildPlayerProfile(*state.career.myTeam, selected)
-                                               : "Selecciona una carrera para mostrar jugadores.";
+    model.detail.content = state.career.myTeam ? buildPlayerProfile(*state.career.myTeam, selected, state.career.currentWeek)
+                                             : "Selecciona una carrera para mostrar jugadores.";
+    if (youthOnly) {
+        model.youth = buildYouthOverview(state, selected);
+        model.infoLine = "Hasta 23 años. Ordena por columna.";
+        if (!state.career.myTeam) model.infoLine = "Inicia o carga una carrera.";
+        else if (!model.youth.visible) model.infoLine = "Sin resultados. Prueba con Todos.";
+        else if (state.currentFilter == "Elite") model.infoLine = "Hasta 21 años y potencial de 78 o más.";
+        else if (footballito_calendar::isPreseason(state.career))
+            model.infoLine = "Prueba a los jóvenes en los amistosos.";
+        return model;
+    }
+
+    model.infoLine = "Plantilla completa con orden por columnas y ficha detallada.";
+    model.summary.title = "SquadSummaryPanel";
+    model.primary = state.career.myTeam ? buildSquadUnitModel(*state.career.myTeam) : ListPanelModel{};
 
     if (!state.career.myTeam) {
         model.summary.content = "No hay plantilla disponible.";
@@ -887,7 +906,6 @@ GuiPageModel buildSquadModel(AppState& state, bool youthOnly) {
     int avgPotential = 0;
     int count = 0;
     for (const auto& player : team.players) {
-        if (youthOnly && player.age > 23) continue;
         avgAge += player.age;
         avgFitness += player.fitness;
         avgPotential += player.potential;
@@ -912,6 +930,174 @@ GuiPageModel buildSquadModel(AppState& state, bool youthOnly) {
     return model;
 }
 
+std::string tacticMentalityLabel(const Team& team) {
+    if (team.tactics == "Defensive") return "Defensiva";
+    if (team.tactics == "Balanced") return "Equilibrada";
+    if (team.tactics == "Offensive") return "Ofensiva";
+    if (team.tactics == "Pressing") return "Presión intensa";
+    if (team.tactics == "Counter") return "Contraataque";
+    return team.tactics;
+}
+
+TacticsAdvice buildTacticsAdvice(const AppState& state, int source, int target) {
+    TacticsAdvice advice;
+    if (!state.career.myTeam || state.currentPage != GuiPage::Tactics) return advice;
+    const Team& team = *state.career.myTeam;
+    const auto positions = tacticLineupSlots(tacticsFormation(state));
+    auto& cards = advice.cards;
+    auto fits = [&](const Player& player, int i) {
+        return positionFitScore(player, positions[i].substr(0, 3)) >= 70;
+    };
+    for (int i = 0; i < static_cast<int>(cards.size()); ++i) {
+        auto& card = cards[i];
+        if (i < 11) card.slot = positions[i];
+        const auto name = tacticsPlayerAt(state, i);
+        if (name.empty()) continue;
+        const auto it = std::find_if(team.players.begin(), team.players.end(),
+                                     [&](const Player& player) { return player.name == name; });
+        if (it == team.players.end()) {
+            ++advice.unavailable;
+            continue;
+        }
+        card.player = &*it;
+        card.available = !it->injured && it->matchesSuspended <= 0;
+        card.tired = needsTacticalRest(*it);
+        if (!card.available) ++advice.unavailable;
+        if (i >= 11) continue;
+        card.misplaced = !fits(*it, i);
+        ++advice.starters;
+        advice.averageSkill += it->skill;
+        advice.averageFitness += it->fitness;
+        if (card.tired) ++advice.tired;
+        if (card.misplaced) ++advice.misplaced;
+    }
+    if (advice.starters) {
+        advice.averageSkill = (advice.averageSkill + advice.starters / 2) / advice.starters;
+        advice.averageFitness = (advice.averageFitness + advice.starters / 2) / advice.starters;
+    }
+    if (source < 0 || source >= static_cast<int>(cards.size()) || !cards[source].available) return advice;
+    if (target >= 0 && target < static_cast<int>(cards.size()) && target != source && cards[target].player) {
+        advice.swapMisplaced = (target < 11 && !fits(*cards[source].player, target)) ||
+                               (source < 11 && !fits(*cards[target].player, source));
+    }
+    if (source >= 11) return advice;
+
+    // Solo comparar suplentes descansados que puedan cubrir este puesto del borrador.
+    const auto position = positions[source].substr(0, 3);
+    int best = -1;
+    for (int i = 11; i < static_cast<int>(cards.size()); ++i) {
+        const auto& card = cards[i];
+        if (!card.available || card.tired || !fits(*card.player, source)) continue;
+        const Player& candidate = *card.player;
+        const int score = candidate.skill * 10 + candidate.fitness * 4 + candidate.currentForm * 3 +
+                          positionFitScore(candidate, position) * 6;
+        if (score > best) {
+            best = score;
+            advice.suggested = i;
+        }
+    }
+    return advice;
+}
+
+namespace {
+LineupMetrics measureLineup(const Team& team, size_t index) {
+    LineupMetrics result;
+    const auto& saved = team.lineupPresets[index];
+    if (!saved.valid()) return result;
+    result.saved = true;
+    auto findPlayer = [&](const std::string& name) {
+        return std::find_if(team.players.begin(), team.players.end(),
+                            [&](const Player& p) { return p.name == name; });
+    };
+    // Las bajas pertenecen a los 18 guardados, antes de sustituir a nadie.
+    for (const auto* group : {&saved.starters, &saved.bench}) {
+        for (const auto& name : *group) {
+            const auto player = findPlayer(name);
+            if (player == team.players.end()) ++result.otherAbsences;
+            else if (player->injured) ++result.injured;
+            else if (player->matchesSuspended > 0) ++result.otherAbsences;
+        }
+    }
+    // Usar exactamente el once que propondrá Cargar borrador.
+    const auto plan = team.prepareLineupPreset(index);
+    if (!plan.valid()) return result;
+    const auto positions = tacticLineupSlots(plan.formation);
+    for (size_t i = 0; i < plan.starters.size(); ++i) {
+        const auto player = findPlayer(plan.starters[i]);
+        if (player == team.players.end()) return result;
+        result.skill += player->skill;
+        result.fitness += player->fitness;
+        result.attack += player->attack;
+        result.defense += player->defense;
+        if (needsTacticalRest(*player)) ++result.tired;
+        if (positionFitScore(*player, positions[i].substr(0, 3)) < 70) ++result.misplaced;
+    }
+    for (int* total : {&result.skill, &result.fitness, &result.attack, &result.defense}) {
+        *total = (*total + 5) / 11;
+    }
+    result.ready = true;
+    return result;
+}
+}  // namespace
+
+LineupComparison compareLineups(const Career& career) {
+    LineupComparison result;
+    if (!career.myTeam) return result;
+    const Team* rival = nextOpponent(career);
+    if (rival) result.opponent = rival->name;
+    for (size_t i = 0; i < result.sides.size(); ++i) {
+        result.sides[i] = measureLineup(*career.myTeam, i);
+    }
+    const auto& a = result.sides[0];
+    const auto& b = result.sides[1];
+    if (!a.saved || !b.saved) {
+        result.reason = !a.saved && !b.saved ? "Guarda Principal y Rotación para comparar los dos equipos." :
+                        !a.saved ? "Guarda Principal para compararla con Rotación." :
+                                   "Guarda Rotación para compararla con Principal.";
+        return result;
+    }
+    if (!a.ready || !b.ready) {
+        if (a.ready != b.ready) result.recommended = a.ready ? 0 : 1;
+        result.reason = a.ready || b.ready ? "Es la única convocatoria que puede completar los 18." :
+                                             "Faltan jugadores disponibles para completar los 18.";
+        return result;
+    }
+
+    // Ponderar la línea que contrarresta la fortaleza del rival y el descanso
+    // en semanas de copa. El motivo mostrado es la mayor ventaja de la elegida.
+    const bool busy = isCongestedWeek(career);
+    const int threat = rival ? lineThreatScore(*rival, "DEL") - lineThreatScore(*rival, "DEF") : 0;
+    struct Factor { int difference; const char* reason; };
+    const Factor factors[] = {
+        {4 * (a.skill - b.skill), "Sus titulares tienen mejor media."},
+        {(busy ? 2 : 1) * (a.fitness - b.fitness), busy ? "Llega con mejor físico a una semana de copa." :
+                                                        "El once llega con mejor físico."},
+        {(threat <= -4 ? 3 : 1) * (a.attack - b.attack), threat <= -4 ?
+            "Tiene más ataque para superar la defensa rival." : "Ofrece más ataque."},
+        {(threat >= 4 ? 3 : 1) * (a.defense - b.defense), threat >= 4 ?
+            "Tiene mejor defensa ante la delantera rival." : "Ofrece más solidez defensiva."},
+        {(busy ? 9 : 6) * (b.tired - a.tired), "Hay menos titulares con fatiga."},
+        {6 * (b.misplaced - a.misplaced), "Hay menos titulares fuera de posición."},
+        {2 * (b.injured + b.otherAbsences - a.injured - a.otherAbsences), "Necesita cubrir menos bajas."}
+    };
+    int balance = 0;
+    for (const auto& factor : factors) balance += factor.difference;
+    if (!balance) {
+        result.reason = "Ambas opciones están parejas. Elige según tu plan de juego.";
+        return result;
+    }
+    result.recommended = balance > 0 ? 0 : 1;
+    int best = 0;
+    for (const auto& factor : factors) {
+        const int advantage = balance > 0 ? factor.difference : -factor.difference;
+        if (advantage > best) {
+            best = advantage;
+            result.reason = factor.reason;
+        }
+    }
+    return result;
+}
+
 GuiPageModel buildTacticsModel(AppState& state) {
     GuiPageModel model;
     std::vector<std::string> alerts = buildAlertLines(state.career);
@@ -924,7 +1110,7 @@ GuiPageModel buildTacticsModel(AppState& state) {
         ? "Enfoque en presion alta: recuperacion, desgaste y riesgo a la espalda."
         : (lowBlockFocus
                ? "Enfoque en bloque bajo: proteccion del area, centros rivales y salida tras recuperacion."
-               : "Selecciona un jugador y elige su Destino: puesto del XI, Suplente 1-7 o Fuera.");
+            : "Arrastra o elige dos puestos. Esc cancela.");
     model.summary.title = "TacticalSummary";
     model.primary.title = "TacticsBoard";
     model.primary.columns = {{L"Variable", 130}, {L"Valor", 135}, {L"Efecto estimado", 360}};
@@ -975,15 +1161,10 @@ GuiPageModel buildTacticsModel(AppState& state) {
     const std::string familiarityLabel = tacticalFamiliarityLabel(tacticalRead.familiarity);
     const std::string riskLabel = tacticalRiskLabel(tacticalRead.risk);
 
-    std::string mentalityLabel = team.tactics;
-    if (team.tactics == "Defensive") mentalityLabel = "Defensiva";
-    else if (team.tactics == "Balanced") mentalityLabel = "Equilibrada";
-    else if (team.tactics == "Offensive") mentalityLabel = "Ofensiva";
-    else if (team.tactics == "Pressing") mentalityLabel = "Presion intensa";
-    else if (team.tactics == "Counter") mentalityLabel = "Contraataque";
+    const auto mentalityLabel = tacticMentalityLabel(team);
 
     model.summary.content =
-        "Formacion " + team.formation + " | Mentalidad " + mentalityLabel +
+        "Formacion " + tacticsFormation(state) + " | Mentalidad " + mentalityLabel +
         "\r\nPresion " + std::to_string(team.pressingIntensity) +
         " | Ritmo " + std::to_string(team.tempo) +
         " | Anchura " + std::to_string(team.width) +
@@ -1044,7 +1225,7 @@ GuiPageModel buildTacticsModel(AppState& state) {
         };
 
     const std::vector<std::string> lineupSlots =
-        tacticLineupSlots(team);
+        tacticLineupSlots(tacticsFormation(state));
 
     auto addLineupPlayer =
         [&](const Player& player) {
@@ -1214,7 +1395,7 @@ GuiPageModel buildTacticsModel(AppState& state) {
            << " | encajes delicados " << tacticalRead.roleWarnings << "\r\n";
     detail << "- Balance de roles: " << tacticalRoleBalanceLine(tacticalRead) << "\r\n";
     detail << "- Recomendacion: " << tacticalRecommendation(team, tacticalRead) << "\r\n\r\n";
-    detail << buildTacticalPitchText(team, startingXi) << "\r\n\r\n";
+    detail << buildTacticalPitchText(team, startingXi, tacticsFormation(state)) << "\r\n\r\n";
     detail << "Microciclo semanal\r\n" << trainingSchedulePreview(team, congestedWeek, 6) << "\r\n\r\n";
     detail << "Informe rival: " << buildOpponentReport(state.career) << "\r\n\r\n";
     detail << dressingRoomPanelText(state.career, 4) << "\r\n";

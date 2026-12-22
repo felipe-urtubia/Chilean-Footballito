@@ -1,6 +1,7 @@
 #include "career/season_transition.h"
+#include "career/club_management.h"
+#include "career/season_cup.h"
 
-#include "ai/team_ai.h"
 #include "career/career_reports.h"
 #include "career/player_development.h"
 #include "career/world_state_service.h"
@@ -62,6 +63,7 @@ void recordSeasonHistory(Career& career,
                      ? note
                      : note + " | Entrenador sin club";
     career.history.push_back(entry);
+    season_cup::honour(career,divisionDisplay(entry.division),champion,"Campeón de liga");
     if (career.history.size() > 30) {
         career.history.erase(career.history.begin(),
                              career.history.begin() + static_cast<long long>(career.history.size() - 30));
@@ -122,11 +124,44 @@ void awardSeasonPrizeMoney(Career& career, const LeagueTable& table, SeasonTrans
     addLine(summary, "Premio de temporada: $" + to_string(prize));
 }
 
+void awardContractSeasonClauses(Career& career, SeasonTransitionSummary& summary) {
+    if (!career.myTeam || career.history.empty()) return;
+    const SeasonHistoryEntry& history = career.history.back();
+    const string& club = career.myTeam->name;
+    const bool promoted = history.promoted.find(club) != string::npos;
+    const bool leagueChampion = history.champion == club;
+    const bool cupChampion = career.cupChampion == club;
+    if (!promoted && !leagueChampion && !cupChampion) return;
+
+    long long total = 0;
+    int rewardedPlayers = 0;
+    for (Player& player : career.myTeam->players) {
+        if (player.contractBonusSeasonPaid == career.currentSeason) continue;
+        const long long promotion = promoted ? max(0LL, player.contractPromotionBonus) : 0LL;
+        const long long title = (leagueChampion || cupChampion) ? max(0LL, player.contractTitleBonus) : 0LL;
+        if (promotion == 0 && title == 0) continue;
+        total += promotion + title;
+        player.contractBonusSeasonPaid = career.currentSeason;
+        ++rewardedPlayers;
+    }
+    if (total <= 0) return;
+    career.myTeam->budget -= total;
+    if (career.myTeam->budget < 0) {
+        career.myTeam->debt += -career.myTeam->budget;
+        career.myTeam->budget = 0;
+    }
+    career.addNews("Cláusulas de temporada pagadas por " + club + ": $" + to_string(total) + ".");
+    addLine(summary, "Cláusulas de rendimiento: $" + to_string(total) +
+                     " para " + to_string(rewardedPlayers) + " jugador(es).");
+}
+
 void advanceToNextSeason(Career& career, SeasonTransitionSummary& summary) {
     const int resolvedPromises = world_state_service::resolveSeasonCarryover(career, &summary.lines);
     if (resolvedPromises > 0) {
         addLine(summary, "Promesas cerradas al final del curso: " + to_string(resolvedPromises));
     }
+    // Conservar los totales y la media antes de envejecer y mover a los jugadores.
+    player_dev::archiveSeason(career);
     career.currentSeason++;
     career.currentWeek = 1;
     career.agePlayers();
@@ -135,6 +170,10 @@ void advanceToNextSeason(Career& career, SeasonTransitionSummary& summary) {
         career.setActiveDivision(career.myTeam->division);
     } else {
         career.setActiveDivision(career.activeDivision);
+    }
+    if (career.cups.super.year==career.currentDate.year+1) {
+        career.currentDate={career.cups.super.year,1,1};
+        career.currentDay=footballito_calendar::dayOfWeek(career.currentDate);
     }
     career.resetSeason();
     for (int i = 0; i < career.getActiveTeamCount(); ++i) {
@@ -208,41 +247,6 @@ void awardLegPoints(int goalsA, int goalsB, int& pointsA, int& pointsB) {
     }
 }
 
-vector<vector<pair<int, int>>> buildRoundRobinIndexSchedule(int teamCount, bool doubleRound) {
-    vector<vector<pair<int, int>>> out;
-    if (teamCount < 2) return out;
-    vector<int> idx;
-    idx.reserve(static_cast<size_t>(teamCount + 1));
-    for (int i = 0; i < teamCount; ++i) idx.push_back(i);
-    if (idx.size() % 2 == 1) idx.push_back(-1);
-
-    int size = static_cast<int>(idx.size());
-    int rounds = size - 1;
-    for (int round = 0; round < rounds; ++round) {
-        vector<pair<int, int>> matches;
-        for (int i = 0; i < size / 2; ++i) {
-            int a = idx[i];
-            int b = idx[size - 1 - i];
-            if (a == -1 || b == -1) continue;
-            matches.push_back(round % 2 == 0 ? pair<int, int>{a, b} : pair<int, int>{b, a});
-        }
-        out.push_back(matches);
-        int last = idx.back();
-        for (int i = size - 1; i > 1; --i) idx[i] = idx[i - 1];
-        idx[1] = last;
-    }
-
-    if (doubleRound) {
-        int base = static_cast<int>(out.size());
-        for (int i = 0; i < base; ++i) {
-            vector<pair<int, int>> rev;
-            for (const auto& match : out[static_cast<size_t>(i)]) rev.push_back({match.second, match.first});
-            out.push_back(rev);
-        }
-    }
-    return out;
-}
-
 Team* simulateSingleLegKnockout(Team* home,
                                 Team* away,
                                 const string& label,
@@ -313,12 +317,6 @@ Team* simulateTwoLegTie(Team* firstHome,
     Team* winner = (teamPenaltyStrength(*firstHome) >= teamPenaltyStrength(*firstAway)) ? firstHome : firstAway;
     addLine(summary, label + " definido por penales: " + winner->name);
     return winner;
-}
-
-Team* teamAtPos(const LeagueTable& table, int pos) {
-    int idx = pos - 1;
-    if (idx < 0 || idx >= static_cast<int>(table.teams.size())) return nullptr;
-    return table.teams[static_cast<size_t>(idx)];
 }
 
 Team* loserOfTwoTeamTie(Team* winner, Team* a, Team* b) {
@@ -481,169 +479,6 @@ vector<Team*> resolveTerceraAPromotions(const vector<Team*>& table,
 
     return promoted;
 }
-Team* simulateSegundaPlayoff(const vector<Team*>& seeds, SeasonTransitionSummary& summary) {
-    if (seeds.empty()) return nullptr;
-    if (seeds.size() == 1) return seeds.front();
-
-    Team* s1 = seeds.size() > 0 ? seeds[0] : nullptr;
-    Team* s2 = seeds.size() > 1 ? seeds[1] : nullptr;
-    Team* s3 = seeds.size() > 2 ? seeds[2] : nullptr;
-    Team* s4 = seeds.size() > 3 ? seeds[3] : nullptr;
-    Team* s5 = seeds.size() > 4 ? seeds[4] : nullptr;
-    Team* s6 = seeds.size() > 5 ? seeds[5] : nullptr;
-    Team* s7 = seeds.size() > 6 ? seeds[6] : nullptr;
-
-    Team* q1 = simulateTwoLegAggregateTie(s2, s7, "Cuartos 1", summary);
-    Team* q2 = simulateTwoLegAggregateTie(s3, s6, "Cuartos 2", summary);
-    Team* q3 = simulateTwoLegAggregateTie(s4, s5, "Cuartos 3", summary);
-
-    Team* semi1 = simulateTwoLegAggregateTie(s1, q3, "Semifinal 1", summary);
-    Team* semi2 = simulateTwoLegAggregateTie(q1, q2, "Semifinal 2", summary);
-    Team* champion = simulateTwoLegAggregateTie(semi1, semi2, "Final playoff", summary);
-    if (champion) addLine(summary, "Ganador playoff Segunda: " + champion->name);
-    return champion;
-}
-
-SegundaSeasonOutcome resolveSegundaSeason(Career& career,
-                                          const LeagueTable& north,
-                                          const LeagueTable& south,
-                                          SeasonTransitionSummary& summary) {
-    SegundaSeasonOutcome out;
-
-    vector<Team*> playoffTeams;
-    for (int pos = 1; pos <= 3; ++pos) {
-        if (Team* team = teamAtPos(north, pos)) playoffTeams.push_back(team);
-        if (Team* team = teamAtPos(south, pos)) playoffTeams.push_back(team);
-    }
-
-    Team* north4 = teamAtPos(north, 4);
-    Team* south4 = teamAtPos(south, 4);
-    Team* playoffExtra = nullptr;
-    Team* descensoExtra = nullptr;
-
-    if (north4 && south4) {
-        Team* winner =
-            simulateSingleLegKnockout(
-                north4,
-                south4,
-                "Repechaje 4°",
-                summary);
-
-        playoffExtra = winner;
-        descensoExtra = (winner == north4) ? south4 : north4;
-    } else if (north4 || south4) {
-        playoffExtra = north4 ? north4 : south4;
-    }
-
-    if (playoffExtra &&
-        find(playoffTeams.begin(), playoffTeams.end(), playoffExtra) ==
-            playoffTeams.end()) {
-        playoffTeams.push_back(playoffExtra);
-    }
-
-    vector<Team*> descensoTeams;
-
-    for (int pos = 5; pos <= 7; ++pos) {
-        if (Team* team = teamAtPos(north, pos)) descensoTeams.push_back(team);
-        if (Team* team = teamAtPos(south, pos)) descensoTeams.push_back(team);
-    }
-
-    if (descensoExtra) descensoTeams.push_back(descensoExtra);
-
-    vector<Team*> playoffSeeds = playoffTeams;
-
-    if (!playoffSeeds.empty()) {
-        LeagueTable seedTable;
-
-        for (Team* team : playoffSeeds) {
-            seedTable.addTeam(team);
-        }
-
-        seedTable.sortTable();
-        playoffSeeds = seedTable.teams;
-    }
-
-    for (Team* team : north.teams) {
-        if (team) team->resetSeasonStats();
-    }
-
-    for (Team* team : south.teams) {
-        if (team) team->resetSeasonStats();
-    }
-
-    out.champion =
-        simulateSegundaPlayoff(playoffSeeds, summary);
-
-    LeagueTable descensoTable;
-
-    if (!descensoTeams.empty()) {
-        for (Team* team : descensoTeams) {
-            team->resetSeasonStats();
-        }
-
-        auto schedule =
-            buildRoundRobinIndexSchedule(
-                static_cast<int>(descensoTeams.size()),
-                false);
-
-        for (const auto& roundMatches : schedule) {
-            for (const auto& match : roundMatches) {
-                Team* home =
-                    descensoTeams[
-                        static_cast<size_t>(match.first)];
-
-                Team* away =
-                    descensoTeams[
-                        static_cast<size_t>(match.second)];
-
-                team_ai::adjustCpuTactics(
-                    *home,
-                    *away,
-                    career.myTeam);
-
-                team_ai::adjustCpuTactics(
-                    *away,
-                    *home,
-                    career.myTeam);
-
-                playMatch(*home, *away, false, true);
-            }
-
-            for (Team* team : descensoTeams) {
-                healInjuries(*team, false);
-                recoverFitness(*team, 7);
-                player_dev::applyWeeklyTrainingPlan(*team);
-            }
-        }
-
-        descensoTable.title = "Grupo Descenso";
-
-        for (Team* team : descensoTeams) {
-            descensoTable.addTeam(team);
-        }
-
-        descensoTable.sortTable();
-    }
-
-    if (!descensoTable.teams.empty()) {
-        int count =
-            min(
-                2,
-                static_cast<int>(
-                    descensoTable.teams.size()));
-
-        for (int i = 0; i < count; ++i) {
-            out.relegated.push_back(
-                descensoTable.teams[
-                    descensoTable.teams.size() -
-                    1 -
-                    static_cast<size_t>(i)]);
-        }
-    }
-
-    return out;
-}
-
 SegundaSeasonOutcome resolveSegundaSingleTable1427D(Career& career) {
     // FOOTBALLITO_SEGUNDA_UNICA_1427D
     SegundaSeasonOutcome outcome;
@@ -1011,6 +846,7 @@ SeasonTransitionSummary endSeasonPrimeraB(Career& career) {
     awardSeasonPrizeMoney(career, career.leagueTable, summary);
     updateWorldDivisionRecords(career, summary);
     recordSeasonHistory(career, summary.champion, promote, relegate, summary.note);
+    awardContractSeasonClauses(career, summary);
     advanceToNextSeason(career, summary);
     return summary;
 }
@@ -1261,6 +1097,7 @@ SeasonTransitionSummary endSeasonTerceraB(Career& career) {
 }  // namespace
 
 SeasonTransitionSummary endSeason(Career& career) {
+    if (career.activeDivision!="primera division") season_cup::finishSeason(career);
     const CompetitionConfig& config = getCompetitionConfig(career.activeDivision);
     switch (config.seasonHandler) {
         case CompetitionSeasonHandler::SegundaGroups:
@@ -1293,6 +1130,8 @@ SeasonTransitionSummary endSeason(Career& career) {
         addLine(summary, "Campeon: " + champion->name);
     }
 
+    if (career.activeDivision=="primera division" && champion && table.size()>=2)
+        season_cup::finishSeason(career,champion,champion==table[0]?table[1]:table[0]);
     int idx = divisionIndex(career.activeDivision);
     string higher = (idx > 0) ? kDivisions[static_cast<size_t>(idx - 1)].id : "";
     string lower = (idx >= 0 && idx + 1 < static_cast<int>(kDivisions.size()))

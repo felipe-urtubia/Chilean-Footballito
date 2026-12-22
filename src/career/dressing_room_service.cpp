@@ -13,12 +13,22 @@ using namespace std;
 namespace {
 
 int expectedStartsForPromise(const Player& player, int currentWeek) {
-    if (player.promisedRole == "Titular") return max(2, currentWeek * 2 / 3);
-    if (player.promisedRole == "Rotacion") return max(1, currentWeek / 3);
-    if (player.promisedRole == "Proyecto") {
-        return (player.age <= 22) ? max(1, currentWeek / 4) : max(0, currentWeek / 6);
+    if (player.promisedRole == "Titular" || player.promisedRole == "Rotacion" ||
+        player.promisedRole == "Proyecto") {
+        return promisedRoleTarget(player, currentWeek);
     }
     return max(0, currentWeek / 2 + player.desiredStarts - 1);
+}
+
+int roleUnitMinutes(const Player& player) {
+    return player.promisedRole == "Titular" ? 90 : 30;
+}
+
+bool rolePromiseFulfilled(const Player& player, int currentWeek) {
+    if (player.promisedRole == "Sin promesa") {
+        return player.startsThisSeason >= expectedStartsForPromise(player, currentWeek);
+    }
+    return promisedRoleMinutesProgress(player) >= promisedRoleMinutesTarget(player, currentWeek);
 }
 
 bool isLeader(const Player& player) {
@@ -30,7 +40,7 @@ string dynamicSocialGroup(const Player& player, const Team& team, int currentWee
     if (player.wantsToLeave || player.unhappinessWeeks >= 3 || player.happiness <= 44) return "Frustrados";
     if (player.age <= 20 || player.promisedRole == "Proyecto") return "Juveniles";
     if (player.age >= 31) return "Veteranos";
-    if (player.startsThisSeason >= expectedStartsForPromise(player, currentWeek) &&
+    if (rolePromiseFulfilled(player, currentWeek) &&
         player.skill >= team.getAverageSkill() - 2) {
         return "Titulares";
     }
@@ -146,7 +156,14 @@ DressingRoomSnapshot applyWeeklyUpdate(Career& career, int pointsDelta) {
         player.socialGroup = dynamicSocialGroup(player, team, career.currentWeek);
         const bool wasUnhappy = player.wantsToLeave;
         const int expectedStarts = expectedStartsForPromise(player, career.currentWeek);
-        const int unmetStarts = max(0, expectedStarts - player.startsThisSeason);
+        const int roleProgress = promisedRoleProgress(player);
+        int unmetStarts = max(0, expectedStarts - roleProgress);
+        if (player.promisedRole != "Sin promesa") {
+            const int unit = roleUnitMinutes(player);
+            const int unmetMinutes = max(0, promisedRoleMinutesTarget(player, career.currentWeek) -
+                                            promisedRoleMinutesProgress(player));
+            unmetStarts = (unmetMinutes + unit - 1) / unit;
+        }
 
         if (unmetStarts > 0) {
             player.happiness = clampInt(player.happiness - min(4, 1 + unmetStarts), 1, 99);
@@ -204,7 +221,7 @@ DressingRoomSnapshot applyWeeklyUpdate(Career& career, int pointsDelta) {
         if (player.leadership >= 75 && player.happiness >= 60) {
             player.chemistry = clampInt(player.chemistry + 1, 1, 99);
         }
-        if (player.professionalism >= 75 && player.startsThisSeason >= expectedStarts) {
+        if (player.professionalism >= 75 && rolePromiseFulfilled(player, career.currentWeek)) {
             player.happiness = clampInt(player.happiness + 1, 1, 99);
         }
 

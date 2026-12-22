@@ -1,4 +1,5 @@
 #include "career/app_services.h"
+#include "career/club_management.h"
 
 #include "career/career_reports.h"
 #include "career/staff_service.h"
@@ -89,6 +90,15 @@ bool isFacilityUpgrade(ClubUpgrade upgrade) {
 
 }  // namespace
 
+long long club_management::expansionCost(const Team& team) {
+    return upgradeCost(team,ClubUpgrade::Stadium);
+}
+
+std::pair<string,long long> club_management::staffProposal(const Team& team) {
+    const auto role=staff_service::weakestStaffRole(team);
+    return {role,upgradeCost(team,staffUpgradeForRole(role))};
+}
+
 ServiceResult upgradeClubService(Career& career, ClubUpgrade upgrade) {
     if (!career.myTeam) return failure("No hay una carrera activa.");
     Team& team = *career.myTeam;
@@ -96,16 +106,20 @@ ServiceResult upgradeClubService(Career& career, ClubUpgrade upgrade) {
     if (isFacilityUpgrade(upgrade) && career.debtStatus.debtSeverity >= 70) {
         return failure("La deuda bloquea inversiones de infraestructura hasta recuperar estabilidad financiera.");
     }
+    if (upgrade==ClubUpgrade::Stadium && team.stadiumLevel>=5) return failure("El estadio ya está al máximo.");
     long long cost = upgradeCost(team, upgrade);
     if (team.budget < cost) return failure("Presupuesto insuficiente para mejorar " + upgradeLabel(upgrade) + ".");
     team.budget -= cost;
     string message;
     switch (upgrade) {
         case ClubUpgrade::Stadium:
+            if (!career.management.clubs[team.name].ground.baseCapacity)
+                career.management.clubs[team.name].ground.baseCapacity=
+                    club_management::estimate(career,team).capacity-2500*(max(team.stadiumLevel,1)-1);
             team.stadiumLevel++;
             team.fanBase += 3;
             team.sponsorWeekly += 5000;
-            message = team.name + " amplia su estadio.";
+            message = team.name + " amplía su estadio a "+to_string(club_management::estimate(career,team).capacity)+" plazas.";
             break;
         case ClubUpgrade::Youth:
             team.youthFacilityLevel++;
@@ -170,7 +184,7 @@ ServiceResult upgradeClubService(Career& career, ClubUpgrade upgrade) {
     career.addNews(message);
     ServiceResult result;
     result.ok = true;
-    result.messages.push_back(message + " Inversion " + formatMoneyValue(cost) + ".");
+    result.messages.push_back(message + " Inversión " + formatMoneyValue(cost) + ".");
     return result;
 }
 

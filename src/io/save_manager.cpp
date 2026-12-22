@@ -1,6 +1,7 @@
 ﻿#include "io/save_manager.h"
 
 #include "io/save_serialization.h"
+#include "ai/team_ai.h"
 #include "io/footballito_save_container.h"
 #include "utils/utils.h"
 
@@ -196,6 +197,7 @@ bool loadCareer(Career& career) {
     }
     career.myTeam = controlledTeam.empty() ? nullptr : career.findTeamByName(controlledTeam);
     career.syncActiveHumanManager();
+    team_ai::initializeFormations(career);
     return true;
 }
 

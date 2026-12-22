@@ -4,6 +4,7 @@
 #include "simulation/match_types.h"
 
 struct ChanceResolutionInput {
+    enum class Restart { OpenPlay, Corner, FreeKick, Penalty };
     int minute = 0;
     bool bigChance = false;
     bool attackingTeamIsHome = true;
@@ -14,6 +15,7 @@ struct ChanceResolutionInput {
     double defensivePressure = 0.0;
     double finishingSupport = 0.0;
     double goalkeeperQuality = 0.0;
+    Restart restart = Restart::OpenPlay;
 };
 
 struct ChanceResolutionOutput {

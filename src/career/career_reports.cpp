@@ -1,4 +1,5 @@
 #include "career/career_reports.h"
+#include "career/season_cup.h"
 
 #include "ai/ai_squad_planner.h"
 #include "career/analytics_service.h"
@@ -18,6 +19,7 @@
 #include "competition/competition.h"
 #include "development/training_impact_system.h"
 #include "finance/finance_system.h"
+#include "simulation/player_condition.h"
 #include "transfers/negotiation_system.h"
 #include "utils/utils.h"
 
@@ -73,6 +75,7 @@ vector<string> activePromiseLines(const Career& career, size_t limit = 5) {
         const SquadPromise& promise = career.activePromises[i];
         lines.push_back(promise.category + " | " + promise.subjectName + " | " + promise.target +
                         " | progreso " + to_string(promise.progress) +
+                        (promise.category == "Minutos" ? " min" : "") +
                         " | vence F" + to_string(promise.deadlineWeek));
     }
     return lines;
@@ -291,9 +294,9 @@ CareerReport buildCompetitionReport(const Career& career) {
         addBlock(report, "Ajustes tras el ultimo partido", matchCenter.recommendationLines);
     }
     if (!career.cupChampion.empty()) {
-        addBlock(report, "Copa", {"Campeon: " + career.cupChampion});
+        addBlock(report, season_cup::label(career), {"Campeon: " + career.cupChampion});
     } else if (career.cupActive) {
-        addBlock(report, "Copa", {"Ronda " + to_string(career.cupRound + 1) +
+        addBlock(report, season_cup::label(career), {"Ronda " + to_string(career.cupRound + 1) +
                                   " | Equipos vivos " + to_string(career.cupRemainingTeams.size())});
     }
     return report;
@@ -372,6 +375,31 @@ CareerReport buildBoardReport(const Career& career) {
                  "Presupuesto meta: " + formatMoneyValue(career.boardBudgetTarget) + " | actual " + formatMoneyValue(career.myTeam->budget),
                  "Juveniles con minutos: " + to_string(youthUsed) + "/" + to_string(career.boardYouthTarget),
              });
+
+    vector<string> workload;
+    for (const auto& player : career.myTeam->players) {
+        const int risk = player_condition::workloadRisk(player, *career.myTeam);
+        if (risk >= 55) {
+            workload.push_back(player.name + " · carga " + to_string(risk) +
+                               " · recomendar descanso/rotacion (" +
+                               to_string(player.minutesThisSeason) + " min)");
+        }
+    }
+    if (workload.empty()) workload.push_back("Sin cargas criticas. Mantener la rotacion prevista.");
+    addBlock(report, "Carga y rotacion", std::move(workload));
+
+    vector<string> contractMonth;
+    long long weeklyClauseExposure = 0;
+    int roleRisks = 0;
+    for (const auto& player : career.myTeam->players) {
+        weeklyClauseExposure += player.contractAppearanceBonus + player.contractGoalBonus +
+                                player.contractCleanSheetBonus;
+        if (player.promisedRole != "Sin promesa" && promiseAtRisk(player, career.currentWeek)) ++roleRisks;
+    }
+    contractMonth.push_back("Roles en riesgo: " + to_string(roleRisks));
+    contractMonth.push_back("Exposicion maxima por rendimiento: " + formatMoneyValue(weeklyClauseExposure));
+    contractMonth.push_back("Revisa minutos, bonos y renovaciones antes del siguiente cierre mensual.");
+    addBlock(report, "Informe mensual de contratos", std::move(contractMonth));
 
     if (!career.boardMonthlyObjective.empty()) {
         addBlock(report,
@@ -478,9 +506,7 @@ CareerReport buildClubReport(const Career& career) {
     addBlock(report, "Staff tecnico", staffDigestLines(*career.myTeam));
     addBlock(report, "Tendencias de partido", analytics_service::buildMatchTrendLines(career));
     {
-        const bool congestedWeek = career.cupActive &&
-                                   (career.currentWeek == 1 || career.currentWeek % 4 == 0 ||
-                                    career.currentWeek == static_cast<int>(career.schedule.size()));
+        const bool congestedWeek = season_cup::busyWeek(career,&team);
         vector<string> microcycle;
         for (const auto& session : development::buildWeeklyTrainingSchedule(team, congestedWeek)) {
             microcycle.push_back(session.day + " | " + session.focus + " | carga " + to_string(session.load) +
@@ -671,10 +697,10 @@ CareerReport buildWeeklyDashboardReport(const Career& career) {
     addBlock(report, "Ayuda contextual", weeklyFocus.tutorialLines);
 
     if (!career.cupChampion.empty()) {
-        addBlock(report, "Copa", {"Campeon actual: " + career.cupChampion});
+        addBlock(report, season_cup::label(career), {"Campeon actual: " + career.cupChampion});
     } else if (career.cupActive) {
         addBlock(report,
-                 "Copa",
+                 season_cup::label(career),
                  {"Ronda " + to_string(career.cupRound + 1) +
                   " | equipos vivos " + to_string(career.cupRemainingTeams.size())});
     }

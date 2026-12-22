@@ -46,6 +46,8 @@ void maybeInjure(Team& team,
                  int minuteStart,
                  int minuteEnd,
                  MatchTimeline& timeline,
-                 std::vector<std::string>& injuredPlayers);
+                 std::vector<std::string>& injuredPlayers,
+                 const std::vector<int>* matchBench = nullptr,
+                 int riskChecks = 1);
 
 }  // namespace match_event_generator

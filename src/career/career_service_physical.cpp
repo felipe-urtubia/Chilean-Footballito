@@ -1,4 +1,5 @@
 #include "career/career_service.h"
+#include "career/season_cup.h"
 #include "career/career_runtime.h"
 #include "career/player_development.h"
 #include "engine/facilities_system.h"
@@ -6,7 +7,6 @@
 #include "utils.h"
 
 #include <algorithm>
-#include <unordered_map>
 #include <vector>
 
 using namespace std;
@@ -20,32 +20,12 @@ void maybeInvokeIdle() {
 }
 
 }  // namespace
-void CareerService::updatePlayerPhysicalState(
-                              const vector<TeamId>& activeTeamIds,
-                              const unordered_map<TeamId, vector<int>>& suspensionsBefore,
-                              bool cupWeek) {
+void CareerService::updatePlayerPhysicalState(bool cupWeek) {
     Career& career = career_;
-    maybeInvokeIdle();
-    for (const TeamId teamId : activeTeamIds) {
-        const auto snapshotIt = suspensionsBefore.find(teamId);
-        if (snapshotIt == suspensionsBefore.end()) continue;
-        Team* team = career.getTeamById(teamId);
-        if (!team) continue;  // Safety check
-        const auto& snapshot = snapshotIt->second;
-        size_t limit = min(snapshot.size(), team->players.size());
-        for (size_t j = 0; j < limit; ++j) {
-            if (snapshot[j] > 0 && team->players[j].matchesSuspended > 0) {
-                team->players[j].matchesSuspended--;
-            }
-        }
-        maybeInvokeIdle();
-    }
-
     maybeInvokeIdle();
     for (auto& team : career.allTeams) {
         maybeInvokeIdle();
         healInjuries(team, false);
-        recoverFitness(team, 7);
         if (career.myTeam == &team) {
             const InfrastructureModifiers mods = getModifiersFromFacilities(career.infrastructure.levels);
             for (auto& player : team.players) {
@@ -65,9 +45,7 @@ void CareerService::updatePlayerPhysicalState(
             team.stadiumLevel = max(team.stadiumLevel, career.infrastructure.levels.stadium);
         }
         maybeInvokeIdle();
-        const bool congestedTraining = cupWeek ? team.division == career.activeDivision
-                                                : (career.currentWeek % 5 == 0 && team.division != career.activeDivision);
-        player_dev::applyWeeklyTrainingPlan(team, congestedTraining);
+        player_dev::applyWeeklyTrainingPlan(team, cupWeek && season_cup::busyWeek(career,&team));
         maybeInvokeIdle();
     }
 }

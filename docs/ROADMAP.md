@@ -1,8 +1,8 @@
 # Roadmap
 
-## Base actual: v0.1.2.2-alpha
+## Base actual: v0.2.0-alpha (candidato de release)
 
-La versión `v0.1.2.2-alpha` establece una base funcional sobre la que continuará el desarrollo del proyecto.
+La versión `v0.2.0-alpha` establece la base funcional sobre la que continuará el desarrollo del proyecto.
 
 Entre los sistemas ya implementados se encuentran:
 
@@ -30,6 +30,10 @@ Entre los sistemas ya implementados se encuentran:
 - Modularización progresiva mediante `CareerService`.
 - Pruebas automatizadas.
 - Validación general mediante CLI.
+- Roles contractuales y promesas con seguimiento por minutos reales.
+- Calendario doméstico con Copa Chile, Copa de la Liga y Supercopa.
+- Control de descanso, carga de trabajo y rotación.
+- Tablero táctico visual con plan de partido y duties.
 
 Este roadmap parte desde ese estado y no considera estas funciones como pendientes.
 
@@ -473,7 +477,7 @@ Archivos principales:
 
 - `README.md`
 - `CHANGELOG.md`
-- `TODO.md`
+- `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md`
 - `INDEX.md`
 - `docs/ARCHITECTURE.md`
 - `docs/ROADMAP.md`
@@ -509,4 +513,4 @@ El desarrollo futuro de Chilean Footballito busca profundizar tres pilares:
 
 Este roadmap parte del estado alcanzado en:
 
-**Chilean Footballito `v0.1.2.2-alpha`**
+**Chilean Footballito `v0.2.0-alpha`**

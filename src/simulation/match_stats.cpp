@@ -37,13 +37,14 @@ vector<string> buildLegacyTimeline(const MatchTimeline& timeline) {
     vector<MatchEvent> ordered = timeline.events;
     sort(ordered.begin(), ordered.end(), [](const MatchEvent& left, const MatchEvent& right) {
         if (left.minute != right.minute) return left.minute < right.minute;
+        if (left.addedMinute != right.addedMinute) return left.addedMinute < right.addedMinute;
         return static_cast<int>(left.type) < static_cast<int>(right.type);
     });
 
     vector<string> lines;
     for (const MatchEvent& event : ordered) {
         ostringstream out;
-        out << event.minute << "' ";
+        out << matchClock(event.minute,event.addedMinute) << " ";
         if (!event.teamName.empty()) out << event.teamName << ": ";
         if (!event.playerName.empty() && event.description.find(event.playerName) == string::npos) {
             out << event.playerName << " ";

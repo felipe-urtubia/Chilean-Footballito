@@ -1,8 +1,11 @@
 #include "simulation/match_engine.h"
+#include "career/club_management.h"
+#include "simulation/match_live.h"
 
 #include "career/career_runtime.h"
 #include "ai/ai_match_manager.h"
 #include "engine/rival_ai.h"
+#include "engine/formations.h"
 #include "engine/rivalry_system.h"
 #include "simulation/fatigue_engine.h"
 #include "simulation/match_context.h"
@@ -15,6 +18,7 @@
 #include "simulation/tactics_engine.h"
 #include "utils/utils.h"
 #include "simulation/match_momentum.h"
+#include "simulation/match_management.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +38,27 @@ struct TeamRuntimeState {
     vector<string> injuredPlayers;
     vector<GoalContribution> goals;
 };
+
+vector<int> matchEnergy(const Team& team) {
+    vector<int> values;
+    values.reserve(team.players.size());
+    for (const auto& player : team.players) {
+        const int capacity = max(1, player.stamina);
+        values.push_back(clampInt((100 * player.fitness + capacity / 2) / capacity, 0, 100));
+    }
+    return values;
+}
+
+MatchStartingLineup matchLineup(const Team& team, const vector<int>& starters) {
+    MatchStartingLineup lineup{team.formation, starters, {}};
+    lineup.playerNames.reserve(team.players.size());
+    lineup.shirtNumbers.reserve(team.players.size());
+    for (const auto& player : team.players) {
+        lineup.playerNames.push_back(player.name);
+        lineup.shirtNumbers.push_back(player.shirtNumber);
+    }
+    return lineup;
+}
 
 const vector<pair<int, int>> kPhases = {{1, 15}, {16, 30}, {31, 45}, {46, 60}, {61, 75}, {76, 90}};
 
@@ -160,7 +185,7 @@ vector<string> buildInteractiveTimeline(
 
     for (const MatchEvent* event : displayEvents) {
         timelineLines.push_back(
-            to_string(event->minute) + "' " +
+            matchClock(event->minute,event->addedMinute) + " " +
             event->teamName + ": " +
             event->description);
     }
@@ -179,9 +204,9 @@ MatchSimulationData simulateCore(
     bool neutralVenue,
     bool interactive,
     bool userControlsHome,
-    const ManagerDecisionCallback* decisionCallback) {
+    const ManagerDecisionCallback* decisionCallback, const Career* managers = nullptr) {
     MatchSimulationData data;
-    const MatchSetup setup = match_context::buildMatchSetup(home, away, keyMatch, neutralVenue);
+    MatchSetup setup = match_context::buildMatchSetup(home, away, keyMatch, neutralVenue);
 
     TeamRuntimeState homeState{
         home,
@@ -213,11 +238,20 @@ MatchSimulationData simulateCore(
         interactive && decisionCallback && *decisionCallback &&
         weekSimulationPresentation() == WeekSimulationPresentation::MatchCenter &&
         liveMatchStateCallback() != nullptr;
-    const vector<pair<int, int>> matchPhases = progressiveMatchCenter
-        ? vector<pair<int, int>>{{1,15}, {16,30}, {31,45}, {46,60}, {61,75},
-                                 {76,80}, {81,85}, {86,87}, {88,89}, {90,90}}
-        : kPhases;
+    // En el calendario nacional se reparte el riesgo entre los seis tramos del partido.
+    // Las carreras con copa local conservan sus probabilidades originales por tramo.
+    const int injuryChecks=managers && managers->cups.national ? static_cast<int>(kPhases.size()) : 1;
+    vector<pair<int,int>> matchPhases;
+    if (progressiveMatchCenter) {
+        for (int minute=1; minute<=90; ++minute) matchPhases.emplace_back(minute,minute);
+    } else matchPhases = kPhases;
+    int added = 0, allowance = 0, halfTimeLead = 0;
+    TeamTalk talk = TeamTalk::None;
     timeline.phases.reserve(matchPhases.size());
+    if (interactive) {
+        timeline.energy.reserve(kPhases.size()+1);
+        timeline.energy.push_back({0,matchEnergy(home),matchEnergy(away)});
+    }
     homeState.participants.reserve(16);
     awayState.participants.reserve(16);
     homeState.goals.reserve(6);
@@ -226,13 +260,23 @@ MatchSimulationData simulateCore(
     MatchMomentum momentum;
     momentum.reset();
     size_t interactiveEventCursor = 0;
+    vector<match_orders::Order> orders;
+    const bool cpuHome = !(interactive && userControlsHome) && !(managers && managers->isHumanControlledTeam(home));
+    const bool cpuAway = !(interactive && !userControlsHome) && !(managers && managers->isHumanControlledTeam(away));
 
     for (size_t phaseIndex = 0; phaseIndex < matchPhases.size(); ++phaseIndex) {
         const int minuteStart = matchPhases[phaseIndex].first;
         const int minuteEnd = matchPhases[phaseIndex].second;
-        const size_t basePhaseIndex = std::min(phaseIndex, kPhases.size()-1);
-        if (!progressiveMatchCenter || phaseIndex < 5 || minuteEnd == 90)
-            momentum.decay();
+        const size_t basePhaseIndex = (minuteEnd-1)/15;
+        added = phaseIndex && matchPhases[phaseIndex-1].second == minuteEnd ? added+1 : 0;
+        if (!added) allowance = 0;
+        const size_t firstEvent = timeline.events.size();
+        const bool phaseEnd = !added && minuteEnd % 15 == 0;
+        const bool managementTick = phaseEnd || (!added && (minuteEnd==80 || minuteEnd==85 || minuteEnd==88));
+        if (phaseEnd) momentum.decay();
+        if (progressiveMatchCenter && minuteStart > 1 && minuteStart % 15 == 1 &&
+            (minuteStart == 46 || rand01() < .25))
+            match_live::changeWeather(setup.context,randInt(0,99));
 
         MatchPhaseReport phase;
         phase.minuteStart = minuteStart;
@@ -250,7 +294,7 @@ MatchSimulationData simulateCore(
             interactive && !userControlsHome;
 
         const bool homeTacticalChange =
-            humanControlsHome
+            humanControlsHome || !managementTick
                 ? false
                 : ai_match_manager::applyInMatchManagement(
                       homeState.team,
@@ -264,11 +308,11 @@ MatchSimulationData simulateCore(
                       static_cast<int>(awayState.xi.size()),
                       homeMomentumScore,
                       timeline,
-                      interactive ? &homeState.bench : nullptr,
+                      &homeState.bench,
                        humanControlsAway);
 
         const bool awayTacticalChange =
-            humanControlsAway
+            humanControlsAway || !managementTick
                 ? false
                 : ai_match_manager::applyInMatchManagement(
                       awayState.team,
@@ -282,11 +326,26 @@ MatchSimulationData simulateCore(
                       static_cast<int>(homeState.xi.size()),
                       awayMomentumScore,
                       timeline,
-                      interactive ? &awayState.bench : nullptr,
+                      &awayState.bench,
                        humanControlsHome);
 
-        const TeamMatchSnapshot homeSnapshot = match_context::rebuildSnapshot(homeState.team, awayState.team, homeState.xi, keyMatch);
-        const TeamMatchSnapshot awaySnapshot = match_context::rebuildSnapshot(awayState.team, homeState.team, awayState.xi, keyMatch);
+        TeamMatchSnapshot homeSnapshot = match_context::rebuildSnapshot(homeState.team, awayState.team, homeState.xi, keyMatch);
+        TeamMatchSnapshot awaySnapshot = match_context::rebuildSnapshot(awayState.team, homeState.team, awayState.xi, keyMatch);
+        if (managers && managers->myTeam) {
+            const int tactics=club_management::coach(*managers).skills[0];
+            if (managers->myTeam->name==home.name) homeSnapshot.chanceCreation+=tactics;
+            if (managers->myTeam->name==away.name) awaySnapshot.chanceCreation+=tactics;
+        }
+        if (userControlsHome)
+            match_management::applyOrders(orders,home,away,homeSnapshot,awaySnapshot);
+        else
+            match_management::applyOrders(orders,away,home,awaySnapshot,homeSnapshot);
+        if (progressiveMatchCenter) {
+            match_live::conditions(setup.context,homeSnapshot);
+            match_live::conditions(setup.context,awaySnapshot);
+            if (minuteStart > 45)
+                match_live::applyTalk(talk,halfTimeLead,userControlsHome ? homeSnapshot : awaySnapshot);
+        }
         MatchPhaseEvaluation phaseEval = match_phase::evaluatePhase(setup,
                                                                           homeState.team,
                                                                           awayState.team,
@@ -299,64 +358,34 @@ MatchSimulationData simulateCore(
                                                                           stats.awayGoals,
                                                                           static_cast<int>(homeState.xi.size()),
                                                                           static_cast<int>(awayState.xi.size()));
-        // FOOTBALLITO_LATE_RATE_1454Q13A
-        if (progressiveMatchCenter && minuteStart > 75) {
-            const double share = static_cast<double>(minuteEnd-minuteStart+1)/15.0;
-            auto scaleVolume = [&](int original) {
-                if (original <= 0) return 0;
-                const double expected = original * share;
-                const int whole = static_cast<int>(expected);
-                return whole + (rand01() < expected-whole ? 1 : 0);
-            };
-            // Evitar mas cadenas/ataques en un bloque corto que en uno largo.
-            phaseEval.homePossessionChains = scaleVolume(phaseEval.homePossessionChains);
-            phaseEval.awayPossessionChains = scaleVolume(phaseEval.awayPossessionChains);
-            phaseEval.homeProgressions = std::min(phaseEval.homePossessionChains,
-                scaleVolume(phaseEval.homeProgressions));
-            phaseEval.awayProgressions = std::min(phaseEval.awayPossessionChains,
-                scaleVolume(phaseEval.awayProgressions));
-            phaseEval.homeAttacks = std::min(phaseEval.homeProgressions,
-                scaleVolume(phaseEval.homeAttacks));
-            phaseEval.awayAttacks = std::min(phaseEval.awayProgressions,
-                scaleVolume(phaseEval.awayAttacks));
-            phaseEval.homeChanceCount = std::min(phaseEval.homeAttacks,
-                scaleVolume(phaseEval.homeChanceCount));
-            phaseEval.awayChanceCount = std::min(phaseEval.awayAttacks,
-                scaleVolume(phaseEval.awayChanceCount));
-            phaseEval.report.homePossessionChains = phaseEval.homePossessionChains;
-            phaseEval.report.awayPossessionChains = phaseEval.awayPossessionChains;
-            phaseEval.report.homeProgressions = phaseEval.homeProgressions;
-            phaseEval.report.awayProgressions = phaseEval.awayProgressions;
-            phaseEval.report.homeAttacks = phaseEval.homeAttacks;
-            phaseEval.report.awayAttacks = phaseEval.awayAttacks;
-            phaseEval.report.injuryRisk *= share;
+        if (progressiveMatchCenter) {
+            const double homeRoll = rand01();
+            match_live::sampleMinute(phaseEval,homeRoll,rand01());
         }
         phase = phaseEval.report;
         phase.homeTacticalChange = homeTacticalChange;
         phase.awayTacticalChange = awayTacticalChange;
         timeline.phases.push_back(phase);
 
-        MatchEvent controlEvent;
-        controlEvent.minute = minuteStart;
-        controlEvent.teamName = phase.dominantTeam;
-        controlEvent.type = MatchEventType::PossessionPhase;
-        if (phase.dominantTeam == homeState.team.name) {
-            controlEvent.zone = match_field_zone::ownThird(homeState.team, static_cast<int>(phaseIndex));
-        } else if (phase.dominantTeam == awayState.team.name) {
-            controlEvent.zone = match_field_zone::ownThird(awayState.team, static_cast<int>(phaseIndex));
+        if (phaseEnd) {
+            MatchEvent controlEvent;
+            controlEvent.minute = minuteStart;
+            controlEvent.teamName = phase.dominantTeam;
+            controlEvent.type = MatchEventType::PossessionPhase;
+            if (phase.dominantTeam == homeState.team.name) {
+                controlEvent.zone = match_field_zone::ownThird(homeState.team, static_cast<int>(basePhaseIndex));
+            } else if (phase.dominantTeam == awayState.team.name) {
+                controlEvent.zone = match_field_zone::ownThird(awayState.team, static_cast<int>(basePhaseIndex));
+            }
+            controlEvent.description = phase.dominantTeam + " domina el tramo " + to_string(minuteEnd-14) + "-" + to_string(minuteEnd);
+            match_stats::pushEvent(timeline, stats, controlEvent);
         }
-        controlEvent.description = phase.dominantTeam + " domina el tramo " + to_string(minuteStart) + "-" + to_string(minuteEnd);
-        match_stats::pushEvent(timeline, stats, controlEvent);
-
-        homePossAccumulator += progressiveMatchCenter && minuteStart > 75
-            ? static_cast<int>(std::round(phase.homePossessionShare *
-                (minuteEnd-minuteStart+1) / 15.0))
-            : phase.homePossessionShare;
+        homePossAccumulator += phase.homePossessionShare;
 
         const int homeShotsBefore = stats.homeShots;
         const int awayShotsBefore = stats.awayShots;
         const int homeGoalsBefore = stats.homeGoals;
-    const int awayGoalsBefore = stats.awayGoals;
+        const int awayGoalsBefore = stats.awayGoals;
         match_event_generator::playPhaseSequences(homeState.team,
                                                   awayState.team,
                                                   homeState.xi,
@@ -416,58 +445,91 @@ if (stats.awayGoals > awayGoalsBefore) {
     momentum.awayGoal();
 }
 
-        match_event_generator::registerDiscipline(homeState.team,
-                                                  homeState.xi,
-                                                  true,
-                                                  phase.intensity,
-                                                  timeline,
-                                                  stats,
-                                                  homeState.cautionedPlayers,
-                                                  homeState.sentOffPlayers,
-                                                  data.homeYellowCardPlayers,
-                                                  data.homeRedCardPlayers);
-        match_event_generator::registerDiscipline(awayState.team,
-                                                  awayState.xi,
-                                                  false,
-                                                  phase.intensity,
-                                                  timeline,
-                                                  stats,
-                                                  awayState.cautionedPlayers,
-                                                  awayState.sentOffPlayers,
-                                                  data.awayYellowCardPlayers,
-                                                  data.awayRedCardPlayers);
-
-        match_event_generator::maybeInjure(homeState.team,
-                                           homeState.xi,
-                                           homeState.participants,
-                                           phase.injuryRisk,
-                                           minuteStart,
-                                           minuteEnd,
-                                           timeline,
-                                           data.homeInjuredPlayers);
-        match_event_generator::maybeInjure(awayState.team,
-                                           awayState.xi,
-                                           awayState.participants,
-                                           phase.injuryRisk,
-                                           minuteStart,
-                                           minuteEnd,
-                                           timeline,
-                                           data.awayInjuredPlayers);
-        if (!progressiveMatchCenter || minuteStart <= 75 || minuteEnd == 90) {
-            fatigue_engine::applyPhaseFatigue(homeState.team, homeState.xi, static_cast<int>(basePhaseIndex));
-            fatigue_engine::applyPhaseFatigue(awayState.team, awayState.xi, static_cast<int>(basePhaseIndex));
+        if (!progressiveMatchCenter || rand01() < 1.0/15) {
+            match_event_generator::registerDiscipline(homeState.team,
+                                                      homeState.xi,
+                                                      true,
+                                                      phase.intensity,
+                                                      timeline,
+                                                      stats,
+                                                      homeState.cautionedPlayers,
+                                                      homeState.sentOffPlayers,
+                                                      data.homeYellowCardPlayers,
+                                                      data.homeRedCardPlayers);
+        }
+        if (!progressiveMatchCenter || rand01() < 1.0/15) {
+            match_event_generator::registerDiscipline(awayState.team,
+                                                      awayState.xi,
+                                                      false,
+                                                      phase.intensity,
+                                                      timeline,
+                                                      stats,
+                                                      awayState.cautionedPlayers,
+                                                      awayState.sentOffPlayers,
+                                                      data.awayYellowCardPlayers,
+                                                      data.awayRedCardPlayers);
         }
 
-        if (interactive &&
-            decisionCallback &&
-            *decisionCallback &&
-            minuteEnd < 90) {
+        if (!progressiveMatchCenter || rand01() < 1.0/15) {
+            match_event_generator::maybeInjure(homeState.team,
+                                               homeState.xi,
+                                               homeState.participants,
+                                               phase.injuryRisk,
+                                               minuteStart,
+                                               minuteEnd,
+                                               timeline,
+                                               data.homeInjuredPlayers,&homeState.bench,injuryChecks);
+        }
+        if (!progressiveMatchCenter || rand01() < 1.0/15) {
+            match_event_generator::maybeInjure(awayState.team,
+                                               awayState.xi,
+                                               awayState.participants,
+                                               phase.injuryRisk,
+                                               minuteStart,
+                                               minuteEnd,
+                                               timeline,
+                                               data.awayInjuredPlayers,&awayState.bench,injuryChecks);
+        }
+        if (phaseEnd) {
+            fatigue_engine::applyPhaseFatigue(homeState.team, homeState.xi, static_cast<int>(basePhaseIndex));
+            fatigue_engine::applyPhaseFatigue(awayState.team, awayState.xi, static_cast<int>(basePhaseIndex));
+            if (interactive)
+                timeline.energy.push_back({minuteEnd,matchEnergy(homeState.team),matchEnergy(awayState.team)});
+        }
+
+        // Anunciar el ajuste antes de publicar el corte. La nueva formación
+        // se aplica al reconstruir el equipo al inicio de la siguiente fase.
+        if (cpuHome && managementTick && match_management::adaptShape(homeState.team,minuteEnd,stats.homeGoals-stats.awayGoals,timeline))
+            timeline.phases.back().homeTacticalChange = true;
+        if (cpuAway && managementTick && match_management::adaptShape(awayState.team,minuteEnd,stats.awayGoals-stats.homeGoals,timeline))
+            timeline.phases.back().awayTacticalChange = true;
+        if (progressiveMatchCenter && !added && (minuteEnd == 45 || minuteEnd == 90)) {
+            allowance = match_live::allowance(timeline,minuteEnd);
+            matchPhases.insert(matchPhases.begin()+phaseIndex+1,allowance,{minuteEnd,minuteEnd});
+        }
+        // Las salidas a banda sin relato dan también una oportunidad de cambio.
+        bool stoppage = !progressiveMatchCenter || (minuteEnd + added) % 3 == 0 ||
+                        minuteEnd == 89 || minuteEnd == 90 || (minuteEnd == 45 && added == allowance);
+        for (size_t i=firstEvent; i<timeline.events.size(); ++i) {
+            // El resolvedor coloca el córner un minuto después del remate.
+            // En directo el saque pertenece al mismo corte, incluso en el 45+N.
+            if (progressiveMatchCenter && timeline.events[i].type == MatchEventType::Corner)
+                timeline.events[i].minute = minuteEnd;
+            timeline.events[i].addedMinute = added;
+            stoppage |= match_live::interruptsPlay(timeline.events[i].type);
+        }
+        if (interactive && decisionCallback && *decisionCallback && (minuteEnd < 90 || added < allowance)) {
 
             TeamRuntimeState& userState =
                 userControlsHome ? homeState : awayState;
 
             InteractiveMatchState interactiveState;
             interactiveState.minute = minuteEnd;
+            interactiveState.addedMinute = added;
+            interactiveState.addedTotal = allowance;
+            interactiveState.stoppage = stoppage;
+            interactiveState.neutralVenue = neutralVenue;
+            interactiveState.weather = setup.context.weather;
             interactiveState.userIsHome = userControlsHome;
             interactiveState.homeGoals = stats.homeGoals;
             interactiveState.awayGoals = stats.awayGoals;
@@ -520,6 +582,10 @@ if (stats.awayGoals > awayGoalsBefore) {
 
             interactiveState.activeXi =
                 userState.xi;
+            interactiveState.homeLineup = matchLineup(home, setup.home.xi);
+            interactiveState.awayLineup = matchLineup(away, setup.away.xi);
+            interactiveState.currentFormation = userState.team.formation;
+            interactiveState.energy = timeline.energy;
 
             interactiveState.substitutionsUsed =
                 match_stats::countSubstitutions(
@@ -576,7 +642,7 @@ if (stats.awayGoals > awayGoalsBefore) {
 
             for (const MatchEvent* event : recentImportantEvents) {
                 interactiveState.recentEvents.push_back(
-                    to_string(event->minute) + "' " +
+                    matchClock(event->minute,event->addedMinute) + " " +
                     event->teamName + ": " +
                     event->description);
             }
@@ -585,6 +651,36 @@ if (stats.awayGoals > awayGoalsBefore) {
 
             const ManagerDecision decision =
                 (*decisionCallback)(interactiveState);
+            if (progressiveMatchCenter && interactiveState.halftime()) {
+                talk = decision.teamTalk;
+                halfTimeLead = (userControlsHome ? 1 : -1)*(stats.homeGoals-stats.awayGoals);
+            }
+
+            const auto& rival = userControlsHome ? awayState : homeState;
+            for (const auto& order : decision.playerOrders) {
+                if (!match_orders::valid(order,userState.xi,rival.xi)) continue;
+                match_orders::set(orders,order);
+                MatchEvent event;
+                event.minute = minuteEnd;
+                event.type = MatchEventType::TacticalChange;
+                event.teamName = userState.team.name;
+                event.description = userState.team.players[order.player].name + " · " + match_orders::label(order.duty);
+                if (order.duty == match_orders::Duty::Mark)
+                    event.description += " a " + rival.team.players[order.target].name;
+                timeline.events.push_back(event);
+            }
+
+            // La orden rige desde la fase siguiente y solo modifica la copia del partido.
+            if (formations::findScheme(decision.formation) && decision.formation != userState.team.formation) {
+                userState.team.formation = decision.formation;
+                MatchEvent event;
+                event.minute = minuteEnd;
+                event.teamName = userState.team.name;
+                event.type = MatchEventType::TacticalChange;
+                event.newFormation = decision.formation;
+                event.description = "Cambio de formación a " + decision.formation;
+                timeline.events.push_back(event);
+            }
 
             if (decision.changeTactics ||
                 decision.type ==
@@ -660,82 +756,35 @@ if (stats.awayGoals > awayGoalsBefore) {
                 }
             }
 
-            if (decision.type ==
-                    ManagerDecisionType::Substitute) {
-
-                const int substitutionsUsed =
-                    match_stats::countSubstitutions(
-                        timeline,
-                        userState.team.name);
-
-                const auto outIt =
-                    find(
-                        userState.xi.begin(),
-                        userState.xi.end(),
-                        decision.playerOutIndex);
-
-                const bool validIncomingIndex =
-                    decision.playerInIndex >= 0 &&
-                    decision.playerInIndex <
-                        static_cast<int>(
-                            userState.team.players.size());
-
-                const bool incomingAlreadyActive =
-                    validIncomingIndex &&
-                    find(
-                        userState.xi.begin(),
-                        userState.xi.end(),
-                        decision.playerInIndex) !=
-                        userState.xi.end();
-
-                const bool incomingAlreadyParticipated =
-                    validIncomingIndex &&
-                    find(
-                        userState.participants.begin(),
-                        userState.participants.end(),
-                        decision.playerInIndex) !=
-                        userState.participants.end();
-
-                if (substitutionsUsed < 5 &&
-                    outIt != userState.xi.end() &&
-                    validIncomingIndex &&
-                    !incomingAlreadyActive &&
-                    !incomingAlreadyParticipated) {
-
-                    const int outgoingIndex = *outIt;
-
-                    *outIt =
-                        decision.playerInIndex;
-
-                    userState.participants.push_back(
-                        decision.playerInIndex);
-
-                    const Player& outgoing =
-                        userState.team.players[
-                            static_cast<size_t>(
-                                outgoingIndex)];
-
-                    const Player& incoming =
-                        userState.team.players[
-                            static_cast<size_t>(
-                                decision.playerInIndex)];
-
+            if (decision.type == ManagerDecisionType::Substitute) {
+                const auto applyChange = [&](int out, int in) {
+                    if (match_stats::countSubstitutions(timeline,userState.team.name) >= 5 ||
+                        !match_orders::contains(interactiveState.activeXi,out) ||
+                        !match_orders::contains(interactiveState.availableBench,in) ||
+                        match_orders::contains(userState.participants,in) ||
+                        in < 0 || in >= static_cast<int>(userState.team.players.size())) return;
+                    auto position = find(userState.xi.begin(),userState.xi.end(),out);
+                    if (position == userState.xi.end()) return;
+                    *position = in;
+                    userState.participants.push_back(in);
                     MatchEvent event;
                     event.minute = minuteEnd;
-                    event.teamName =
-                        userState.team.name;
-                    event.playerName =
-                        incoming.name;
-                    event.type =
-                        MatchEventType::Substitution;
-                    event.description =
-                        outgoing.name +
-                        " sale; entra " +
-                        incoming.name;
-
+                    event.teamName = userState.team.name;
+                    event.playerName = userState.team.players[in].name;
+                    event.type = MatchEventType::Substitution;
+                    event.playerOutIndex = out;
+                    event.playerInIndex = in;
+                    event.description = userState.team.players[out].name + " sale; entra " + event.playerName;
                     timeline.events.push_back(event);
+                };
+                applyChange(decision.playerOutIndex,decision.playerInIndex);
+                for (size_t i=0; i<decision.additionalChanges.size() && i<2; ++i) {
+                    const auto& pair = decision.additionalChanges[i];
+                    applyChange(pair.first,pair.second);
                 }
             }
+            for (size_t i=interactiveEventCursor; i<timeline.events.size(); ++i)
+                timeline.events[i].addedMinute = added;
         }
 
         if (IdleCallback cb = idleCallback()) {
@@ -743,7 +792,8 @@ if (stats.awayGoals > awayGoalsBefore) {
         }
     }
 
-    stats.homePossession = clampInt(static_cast<int>(round(homePossAccumulator / static_cast<double>(kPhases.size()))), 30, 70);
+    if (progressiveMatchCenter) match_live::summarize(timeline,home.name,away.name);
+    stats.homePossession = clampInt(static_cast<int>(round(homePossAccumulator / static_cast<double>(matchPhases.size()))), 30, 70);
     stats.awayPossession = 100 - stats.homePossession;
 
     data.homeParticipants = homeState.participants;
@@ -766,6 +816,8 @@ if (stats.awayGoals > awayGoalsBefore) {
     result.context = setup.context;
     result.stats = stats;
     result.timeline = timeline;
+    result.homeStarters = setup.home.xi;
+    result.awayStarters = setup.away.xi;
     result.report = match_report::buildReport(setup, homeState.team, awayState.team, timeline, stats);
     result.events = match_stats::buildLegacyTimeline(timeline);
     result.reportLines.push_back("--- Partido ---");
@@ -984,7 +1036,7 @@ MatchSimulationData simulateInteractive(
         neutralVenue,
         true,
         userControlsHome,
-        &decisionCallback);
+        &decisionCallback, career);
 }
 
 // Overload that integrates rival AI tactics
@@ -1057,7 +1109,7 @@ MatchSimulationData simulate(const Team& home, const Team& away, const Career* c
     }
     
     // Run the modified match simulation
-    return simulate(homeModified, awayModified, keyMatch, neutralVenue);
+    return simulateCore(homeModified, awayModified, keyMatch, neutralVenue, false, true, nullptr, career);
 }
 
 }  // namespace match_engine

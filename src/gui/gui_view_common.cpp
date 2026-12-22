@@ -1,6 +1,9 @@
 #include "career/league_fixture_dates.h"
+#include "career/season_cup.h"
+#include "career/club_management.h"
 #include "career/board_objective.h"
 #include "gui/gui_view_builders.h"
+#include "engine/player_identity.h"
 #include "transfers/transfer_market.h"
 
 #ifdef _WIN32
@@ -10,6 +13,7 @@
 #include "career/inbox_service.h"
 #include "career/manager_advice.h"
 #include "career/medical_service.h"
+#include "career/player_development.h"
 #include "career/staff_service.h"
 #include "career/transfer_briefing.h"
 #include "ai/ai_transfer_manager.h"
@@ -89,9 +93,7 @@ std::string breadcrumbFor(GuiPage page) {
 }
 
 bool isCongestedWeek(const Career& career) {
-    return career.cupActive && career.currentWeek >= 1 &&
-           (career.currentWeek == 1 || career.currentWeek % 4 == 0 ||
-            career.currentWeek == static_cast<int>(career.schedule.size()));
+    return season_cup::busyWeek(career,career.myTeam);
 }
 
 std::string trainingSchedulePreview(const Team& team, bool congestedWeek, size_t limit) {
@@ -157,109 +159,29 @@ LeagueTable selectedLeagueTable(const AppState& state) {
 }
 
 std::string findNextMatchLine(const Career& career) {
-    if (!career.myTeam) return "Sin partido programado.";
-    if (career.currentWeek < 1 || career.currentWeek > static_cast<int>(career.schedule.size())) {
-        return "No quedan fechas programadas en la division activa.";
-    }
-    const auto& fixtures = career.schedule[static_cast<size_t>(career.currentWeek - 1)];
-    for (const auto& match : fixtures) {
-        const Team* home = career.getActiveTeamAt(match.first);
-        const Team* away = career.getActiveTeamAt(match.second);
-        if (!home || !away) continue;
-        if (home != career.myTeam && away != career.myTeam) continue;
-        const Team* opponent = home == career.myTeam ? away : home;
-        return std::string(home == career.myTeam ? "Local vs " : "Visita vs ") + opponent->name +
-               " | " + footballito_calendar::projectedLeagueMatchDateLabel(
-                    career.currentDate, career.currentWeek,
-                    career.currentWeek
-                ) + " | " + divisionDisplay(career.activeDivision);
-    }
-    return "Tu club no tiene partido visible en la proxima fecha.";
+    const auto fixture = footballito_calendar::nextManagedFixture(career);
+    if (!fixture.cup && !fixture.friendlyDay && season_cup::inRound(career,career.myTeam) &&
+        (!fixture.opponent || season_cup::nextWeek(career)<=fixture.week))
+        return season_cup::label(career)+" · "+season_cup::status(career);
+    if (!fixture.opponent) return "Sin partido de liga pendiente en esta fecha.";
+    return std::string(fixture.neutral ? "Neutral vs " : fixture.home ? "Local vs " : "Visita vs ") + fixture.opponent->name +
+           " | " + footballito_calendar::fixtureDateLabel(career, fixture) +
+           " | " + (fixture.superDay ? domestic::superName : fixture.leagueCup ? domestic::leagueName :
+                    fixture.cup ? season_cup::label(career) : fixture.friendlyDay ? "Amistoso" : divisionDisplay(career.activeDivision));
 }
 
-namespace {
-
-std::string stadiumFromRegistry(
-    const std::string& divisionId,
-    const std::string& clubName
-) {
-    static const std::map<std::string, std::string> stadiums = [] {
-        std::map<std::string, std::string> result;
-
-        std::ifstream file(
-            resolveProjectPath("data/configs/stadium_registry.csv")
-        );
-
-        std::string line;
-
-        if (!std::getline(file, line)) {
-            return result;
-        }
-
-        while (std::getline(file, line)) {
-            const std::vector<std::string> fields = splitCsvLine(line);
-
-            if (fields.size() < 5) {
-                continue;
-            }
-
-            const std::string& division = fields[0];
-            const std::string& club = fields[2];
-            const std::string& stadium = fields[4];
-
-            if (division.empty() || club.empty() || stadium.empty()) {
-                continue;
-            }
-
-            const std::string key = division + "|" + club;
-            result.emplace(key, stadium);
-        }
-
-        return result;
-    }();
-
-    // Buscar primero en la division actual.
-    const std::string key = divisionId + "|" + clubName;
-    const auto it = stadiums.find(key);
-
-    if (it != stadiums.end()) {
-        return it->second;
+static std::string playedFixtureDateLabel(const std::string& value) {
+    footballito_calendar::Date date;
+    char first, second;
+    std::istringstream input(value);
+    if (input >> date.day >> first >> date.month >> second >> date.year &&
+        first == '/' && second == '/' && footballito_calendar::isValidDate(date)) {
+        return footballito_calendar::leagueDateLabel(date);
     }
-
-    // Si hubo ascenso o descenso, buscar el mismo club
-    // en las otras divisiones del catalogo.
-    const std::string suffix = "|" + clubName;
-    std::string candidate;
-    bool found = false;
-
-    for (const auto& entry : stadiums) {
-        const std::string& registeredKey = entry.first;
-
-        if (registeredKey.size() <= suffix.size()) {
-            continue;
-        }
-
-        if (registeredKey.compare(
-                registeredKey.size() - suffix.size(),
-                suffix.size(),
-                suffix) != 0) {
-            continue;
-        }
-
-        // No elegir arbitrariamente entre clubes duplicados.
-        if (found) {
-            return "No registrado";
-        }
-
-        candidate = entry.second;
-        found = true;
-    }
-
-    return found ? candidate : "No registrado";
+    return value;
 }
 
-}  // namespace
-std::vector<std::vector<std::string> > buildFixtureRows(const Career& career, int limit) {
+std::vector<std::vector<std::string> > buildFixtureRows(const Career& career, int limit, bool currentRound) {
     std::vector<std::vector<std::string> > rows;
     const int profileIndex = career.activeHumanManagerIndex;
     const bool unemployedCareer =
@@ -272,25 +194,106 @@ std::vector<std::vector<std::string> > buildFixtureRows(const Career& career, in
 
     if (!career.myTeam && !unemployedCareer) return rows;
     int added = 0;
+    const auto cups=career.myTeam ? domestic::upcoming(career,*career.myTeam) : std::vector<domestic::Match>{};
+    auto appendCup=[&](const domestic::Match& m) {
+        const auto* host=career.findTeamByName(m.home);
+        const std::string date=m.january ? footballito_calendar::leagueDateLabel({career.cups.super.year,1,m.january})+" 19:00" :
+            footballito_calendar::projectedLeagueMatchDateLabel(footballito_calendar::leagueDateAnchor(career),career.currentWeek,m.week,3)+" 20:30";
+        const std::string venue=m.january?domestic::venue(career):m.neutral() || !host?"Sede neutral":club_management::stadiumName(career,*host);
+        const std::string comp=m.january?"Supercopa":domestic::leagueName;
+        const std::string opponent=career.myTeam->name==m.home?m.away:m.home;
+        rows.push_back({date,currentRound?m.stage:comp,currentRound?m.home+" vs "+m.away:opponent,venue,currentRound?comp:m.stage});
+        ++added;
+    };
+    if (footballito_calendar::isPreseason(career)) {
+        const auto days=footballito_calendar::friendlySchedule(career);
+        for (size_t i = 0; i < days.size(); ++i) {
+            const int day = days[i];
+            const int number = static_cast<int>(i + 1);
+            for (const auto& match : footballito_calendar::friendlyRound(career, number)) {
+                if (added >= limit) return rows;
+                const auto* home = career.getActiveTeamAt(match.first);
+                const auto* away = career.getActiveTeamAt(match.second);
+                if (!home || !away || (career.myTeam && home != career.myTeam && away != career.myTeam)) continue;
+                const auto* played = footballito_calendar::friendlyResult(career, number, *home, *away);
+                if (!currentRound && (played || day < career.currentDate.day)) continue;
+                const std::string status = played
+                    ? std::to_string(played->homeGoals) + " - " + std::to_string(played->awayGoals)
+                    : day == career.currentDate.day ? "Hoy" : day < career.currentDate.day ? "Sin jugar" : "Pendiente";
+                rows.push_back({
+                    footballito_calendar::leagueDateLabel({career.currentDate.year, 1, day}) + " " +
+                        footballito_calendar::hourLabel(footballito_calendar::kickoff(career.currentSeason,-number,home->name)),
+                    currentRound ? status : "Amistoso",
+                    currentRound || !career.myTeam ? home->name + " vs " + away->name
+                        : (home == career.myTeam ? away->name : home->name),
+                    club_management::stadiumName(career,*home),
+                    currentRound ? "Amistoso" : status
+                });
+                ++added;
+            }
+        }
+        for (const auto& m:cups) if (m.january && added<limit) appendCup(m);
+        if (currentRound) return rows;
+    }
     for (int week = std::max(1, career.currentWeek); week <= static_cast<int>(career.schedule.size()) && added < limit; ++week) {
-        for (const auto& match : career.schedule[static_cast<size_t>(week - 1)]) {
+        if (currentRound && week != career.currentWeek) break;
+        for (const auto& m:cups) if (m.week==week && added<limit) appendCup(m);
+        if (added>=limit) break;
+        if (!currentRound && week==season_cup::nextWeek(career) && season_cup::inRound(career,career.myTeam)) {
+            const auto* opponent=season_cup::opponent(career,!season_cup::today(career));
+            const auto date=footballito_calendar::projectedLeagueMatchDateLabel(
+                footballito_calendar::leagueDateAnchor(career),career.currentWeek,week,season_cup::weekday(career));
+            const bool neutral=!career.cups.national || career.cupRound>=12;
+            const auto managed=footballito_calendar::nextManagedFixture(career);
+            const auto* host=career.myTeam && !neutral && !managed.home ? opponent : career.myTeam;
+            rows.push_back({date+" "+footballito_calendar::hourLabel(footballito_calendar::cupKickoff),
+                season_cup::label(career),opponent?opponent->name:"Rival por sortear",
+                neutral?"Sede neutral":host?club_management::stadiumName(career,*host):"Sede por confirmar",
+                season_cup::today(career)?"Hoy":career.cups.national ? season_cup::nationalPhase(career) :
+                    season_cup::stage(static_cast<int>(career.cupRemainingTeams.size()))});
+            if (++added>=limit) break;
+        }
+        const auto& round = career.schedule[static_cast<size_t>(week - 1)];
+        std::vector<size_t> order;
+        for (size_t i = 0; i < round.size(); ++i) order.push_back(i);
+        auto day = [&](size_t i) {
+            return footballito_calendar::pendingWeekday(career,week,i);
+        };
+        const auto hour = [&](size_t i) {
+            const auto* host = career.getActiveTeamAt(round[i].first);
+            return host ? footballito_calendar::kickoff(career.currentSeason,week,host->name) : 0;
+        };
+        std::stable_sort(order.begin(),order.end(),[&](size_t a, size_t b) {
+            return std::make_pair(day(a),hour(a)) < std::make_pair(day(b),hour(b));
+        });
+        for (size_t i : order) {
+            const auto& match = round[i];
             const Team* home = career.getActiveTeamAt(match.first);
             const Team* away = career.getActiveTeamAt(match.second);
             if (!home || !away) continue;
-            if (career.myTeam && home != career.myTeam && away != career.myTeam) continue;
+            if (!currentRound && career.myTeam && home != career.myTeam && away != career.myTeam) continue;
+            const auto* played = week == career.currentWeek ?
+                footballito_calendar::leagueResult(career,week,*home,*away) : nullptr;
+            const bool completed = played || (week == career.currentWeek && career.leagueMatchesPlayedThisWeek);
+            if (completed && !currentRound) continue;
             if (added >= limit) break;
+            const int weekday = footballito_calendar::pendingWeekday(career,week,i);
+            const bool moved=!completed && footballito_calendar::leagueMatchDay(career,week,i,round.size(),*home,*away)>
+                footballito_calendar::leagueWeekday(career.currentSeason,week,i,round.size());
+            const auto date = played ? playedFixtureDateLabel(played->playedDate) : footballito_calendar::projectedLeagueMatchDateLabel(
+                footballito_calendar::leagueDateAnchor(career), career.currentWeek, week, weekday);
+            const std::string score = played ?
+                std::to_string(played->homeGoals) + " - " + std::to_string(played->awayGoals) :
+                completed ? "Jugado" : week==career.currentWeek && weekday == footballito_calendar::dayOfWeek(career.currentDate) ? "Hoy" : "Pendiente";
             rows.push_back({
-                "J" + std::to_string(week) + " " +
-                    footballito_calendar::projectedLeagueMatchDateLabel(
-                        career.currentDate, career.currentWeek, week
-                    ),
-                divisionDisplay(career.activeDivision),
-                career.myTeam
+                "J" + std::to_string(week) + " " + date + " " + footballito_calendar::hourLabel(hour(i)),
+                currentRound ? score : divisionDisplay(career.activeDivision),
+                career.myTeam && !currentRound
                     ? (home == career.myTeam ? away->name : home->name)
                     : home->name + " vs " + away->name,
-                stadiumFromRegistry(career.activeDivision, home->name),
-                career.myTeam
-                    ? (week == career.currentWeek ? "Proximo" : "Pendiente")
+                club_management::stadiumName(career,*home),
+                currentRound ? divisionDisplay(career.activeDivision) : career.myTeam
+                    ? (moved ? "Reprogramado" : added == 0 ? "Proximo" : "Pendiente")
                     : (week == career.currentWeek ? "Jornada actual" : "Programado")
             });
             ++added;
@@ -321,6 +324,12 @@ std::vector<std::string> buildAlertLines(const Career& career) {
         }
         if (player.wantsToLeave) {
             alerts.push_back("[Salida] " + player.name + " quiere salir del club");
+        }
+        if (player.promisedRole != "Sin promesa" &&
+            promiseAtRisk(player, career.currentWeek)) {
+            alerts.push_back("[Rol] " + player.name + " esta por debajo de la promesa " +
+                             player.promisedRole + " (" +
+                             promisedRoleStatus(player, career.currentWeek) + ")");
         }
     }
 
@@ -447,18 +456,70 @@ bool playerMatchesFilter(const Team& team, const Player& player, const std::stri
 }
 
 bool youthMatchesFilter(const Player& player, const std::string& filter) {
-    if (filter == "Todos" || filter.empty()) return player.age <= 23;
+    if (player.age > 23) return false;
     if (filter == "Sub-21") return player.age <= 21;
     if (filter == "Elite") return player.age <= 21 && player.potential >= 78;
     if (filter == "Cedidos") return player.onLoan;
-    return player.age <= 23;
+    if (filter == "Margen de 8 o más") return player.potential - player.skill >= 8;
+    if (filter == "Sin partidos") return player.matchesPlayed == 0;
+    return true;
+}
+
+// El historial conserva una ventana de semanas. La primera muestra disponible
+// no siempre corresponde al comienzo de la temporada.
+static const PlayerProgressPoint* youthBaseline(const Player& player, int week) {
+    if (player.weeklyProgress.empty()) return nullptr;
+    const auto& first = player.weeklyProgress.front();
+    return first.week > 0 && first.week < week ? &first : nullptr;
+}
+
+static int youthMargin(const Player& player) {
+    return std::max(0, player.potential - player.skill);
+}
+
+YouthOverview buildYouthOverview(const AppState& state, const Player* selected) {
+    YouthOverview view;
+    if (!state.career.myTeam) return view;
+    int total = 0;
+    for (const auto& player : state.career.myTeam->players) {
+        if (!youthMatchesFilter(player, state.currentFilter)) continue;
+        ++view.visible;
+        total += player.potential;
+        if (!player.matchesPlayed) ++view.withoutMatches;
+    }
+    if (view.visible) view.averagePotential = (total + view.visible / 2) / view.visible;
+    if (!selected || !youthMatchesFilter(*selected, state.currentFilter)) return view;
+    const auto& p = *selected;
+    view.name = p.name;
+    view.position = normalizePosition(p.position);
+    view.age = p.age;
+    view.skill = p.skill;
+    view.potential = p.potential;
+    view.matches = p.matchesPlayed;
+    view.form = p.currentForm;
+    if (const auto* first = youthBaseline(p, state.career.currentWeek)) {
+        view.baselineWeek = first->week;
+        view.skillChange = p.skill - first->skill;
+    }
+    const auto* plan = development::individualPlan(p, p.developmentPlan);
+    view.plan = plan ? plan->label : (p.developmentPlan.empty() ? "Sin asignar" : p.developmentPlan);
+    const auto advice = development::individualTrainingAdvice(p);
+    const auto* suggested = development::individualPlan(p, advice.plan);
+    view.unavailable = p.injured || p.matchesSuspended > 0;
+    if (p.injured) view.advice = "Lesionado. Espera el alta antes de darle minutos.";
+    else if (p.matchesSuspended > 0) view.advice = "Sancionado. Revisa su disponibilidad antes de convocarlo.";
+    else if (p.fitness < 62) view.advice = "Físico bajo. Dale descanso antes del próximo partido.";
+    else if (suggested && advice.plan != p.developmentPlan) view.advice = "Prueba el plan de " + suggested->label + " en Entrenar.";
+    else if (!p.matchesPlayed) view.advice = "Dale minutos como suplente para evaluar su rendimiento.";
+    else view.advice = advice.reason;
+    return view;
 }
 
 static std::string expectedRoleLabel(int avg, const Player& player) {
     if (player.skill >= avg + 6) return "Titular esperado";
     if (player.potential >= player.skill + 8) return "Proyecto";
-    if (player.skill >= avg - 2) return "Rotacion fuerte";
-    return "Rotacion";
+    if (player.skill >= avg - 2) return u8"Rotaci\u00f3n fuerte";
+    return u8"Rotaci\u00f3n";
 }
 
 std::string expectedRoleLabel(const Team& team, const Player& player) {
@@ -495,9 +556,11 @@ std::string transferRadarLabel(const TransferTarget& target) {
     return prefix + " " + std::to_string(target.scoutingConfidence) + "%";
 }
 
+static constexpr char viableLoanLabel[] = u8"Cesi\u00f3n viable";
+
 std::string transferMarketLabel(const TransferTarget& target) {
     if (target.contractRunningOut) return "Contrato corto";
-    if (target.availableForLoan && target.affordabilityScore < 12) return "Cesion viable";
+    if (target.availableForLoan && target.affordabilityScore < 12) return viableLoanLabel;
     if (target.affordabilityScore >= 20) return "Viable";
     if (target.affordabilityScore >= 8) return "Coste tenso";
     return "Coste alto";
@@ -514,7 +577,7 @@ std::string scoutingNextStepLabel(const TransferPreviewItem& target) {
     if (target.scoutingConfidence < 60) return "Asignar scouting antes de negociar.";
     if (!target.onShortlist) return "Agregar a shortlist y seguir una semana.";
     if (target.scoutingConfidence < 82) return "Actualizar shortlist para cerrar rangos.";
-    if (target.marketLabel == "Cesion viable") return "Listo para intentar cesion.";
+    if (target.marketLabel == viableLoanLabel) return u8"Listo para intentar una cesi\u00f3n.";
     if (target.affordabilityScore < 8) return "Negociar solo si liberas salario o vendes.";
     return "Listo para oferta con perfil prudente.";
 }
@@ -615,7 +678,11 @@ int playerContractRiskScore(const Player& player) {
     else if (player.contractWeeks <= 26) risk += 14;
     if (player.wantsToLeave) risk += 24;
     if (player.happiness < 45) risk += 14;
-    if (player.promisedRole != "Sin promesa" && player.startsThisSeason < player.desiredStarts) risk += 8;
+    if (player.promisedRole != "Sin promesa") {
+        const int minutesPerAppearance = player.promisedRole == "Titular" ? 90 : 30;
+        const int expectedMinutes = std::max(1, player.desiredStarts) * minutesPerAppearance;
+        if (promisedRoleMinutesProgress(player) < expectedMinutes) risk += 8;
+    }
     if (player.age <= 22 && player.potential >= player.skill + 10) risk += 6;
     return clampInt(risk, 0, 100);
 }
@@ -664,7 +731,7 @@ std::vector<std::string> playerNextMonthPlan(const Team& team, const Player& pla
     return plan;
 }
 
-std::string buildPlayerProfile(const Team& team, const Player* player) {
+std::string buildPlayerProfile(const Team& team, const Player* player, int currentWeek) {
     if (!player) return "Selecciona un jugador para abrir su ficha completa.";
     std::ostringstream out;
     const int technicalScore = averageInt({player->attack, player->defense, player->setPieceSkill, player->versatility, player->skill});
@@ -678,13 +745,19 @@ std::string buildPlayerProfile(const Team& team, const Player* player) {
     const std::vector<std::string> nextMonthPlan = playerNextMonthPlan(team, *player);
 
     out << "Resumen\r\n";
-    out << player->name << " | " << normalizePosition(player->position)
+    out << "#" << player->shirtNumber << "  " << player->name << " | "
+        << player_identity::positionName(player->specificPosition.empty() ? player->position : player->specificPosition)
         << " | " << player->age << " anos"
         << " | Media " << player->skill
         << " | Potencial " << player->potential << "\r\n";
+    const auto* training = development::individualPlan(*player, player->developmentPlan);
+    const auto& label = training ? training->label : player->developmentPlan;
+    out << (player->nationality.empty() ? "País sin dato" : player->nationality)
+        << (player->automaticShirt ? "   ·   Dorsal automático" : "") << "\r\n";
+    out << "Plan individual · " << label << "\r\n";
     out << "Rol " << player->role << " (" << player->roleDuty << ")"
         << " | Instr. " << player->individualInstruction
-        << " | Promesa " << player->promisedRole
+        << " | Promesa " << promisedRoleStatus(*player, currentWeek)
         << " | Posicion prometida " << player->promisedPosition
         << " | Pie " << player->preferredFoot << "\r\n\r\n";
     out << "Perfil staff: " << minutesProfileLabel(team, *player)
@@ -738,10 +811,19 @@ std::string buildPlayerProfile(const Team& team, const Player* player) {
 
     out << "Rendimiento temporada\r\n";
     out << "PJ " << player->matchesPlayed
+        << " | Minutos " << player->minutesThisSeason
         << " | Titularidades " << player->startsThisSeason
         << " / deseadas " << player->desiredStarts
         << " | Goles " << player->goals
         << " | Asistencias " << player->assists << "\r\n";
+    if (player->contractAppearanceBonus > 0 || player->contractGoalBonus > 0 ||
+        player->contractCleanSheetBonus > 0) {
+        out << "Cláusulas: partido " << formatMoneyValue(player->contractAppearanceBonus)
+            << " · gol " << formatMoneyValue(player->contractGoalBonus)
+            << " · valla invicta " << formatMoneyValue(player->contractCleanSheetBonus)
+            << " · ascenso " << formatMoneyValue(player->contractPromotionBonus)
+            << " · título " << formatMoneyValue(player->contractTitleBonus) << "\r\n";
+    }
     out << "Forma " << player->currentForm
         << " (" << playerFormLabel(*player) << ")"
         << " | Moral " << player->happiness
@@ -749,7 +831,7 @@ std::string buildPlayerProfile(const Team& team, const Player* player) {
         << " | Quimica " << player->chemistry << "\r\n\r\n";
 
     out << "Plan de desarrollo\r\n";
-    out << "Plan " << player->developmentPlan
+    out << "Plan " << label
         << " | Grupo " << player->socialGroup
         << " | Posiciones secundarias " << (player->secondaryPositions.empty() ? "-" : joinStringValues(player->secondaryPositions, ", ")) << "\r\n";
     out << "Rasgos " << (player->traits.empty() ? "-" : joinStringValues(player->traits, ", ")) << "\r\n\r\n";
@@ -757,6 +839,15 @@ std::string buildPlayerProfile(const Team& team, const Player* player) {
     for (const std::string& line : nextMonthPlan) out << "- " << line << "\r\n";
     out << "\r\n";
 
+    out << "Trayectoria en esta carrera\r\n" << player_identity::history(*player) << "\r\n\r\n";
+    if (!player->seasonHistory.empty()) {
+        const auto& previous = player->seasonHistory.back();
+        out << "Ultima temporada archivada: T" << previous.season
+            << " · PJ " << previous.matches
+            << " · Tit " << previous.starts
+            << " · Goles " << previous.goals
+            << " · Asistencias " << previous.assists << "\r\n\r\n";
+    }
     out << "Disponibilidad e historial\r\n";
     out << "Lesiones previas " << player->injuryHistory
         << " | Amarillas " << player->seasonYellowCards
@@ -896,15 +987,17 @@ ListPanelModel buildInjuryModel(const Career& career) {
     return model;
 }
 
-ListPanelModel buildFixtureModel(const Career& career, int limit) {
+ListPanelModel buildFixtureModel(const Career& career, int limit, bool currentRound) {
     ListPanelModel model;
     model.title = "FixtureListView";
-    if (!career.myTeam) {
-        model.columns = {{L"Fecha", 165}, {L"Comp", 120}, {L"Partido", 340}, {L"Estadio", 275}, {L"Estado", 135}};
+    if (currentRound) {
+        model.columns = {{L"Fecha y hora", 218}, {L"Resultado", 110}, {L"Partido", 360}, {L"Estadio", 275}, {L"Comp", 145}};
+    } else if (!career.myTeam) {
+        model.columns = {{L"Fecha y hora", 218}, {L"Comp", 120}, {L"Partido", 340}, {L"Estadio", 275}, {L"Estado", 135}};
     } else {
-        model.columns = {{L"Fecha", 165}, {L"Comp", 120}, {L"Rival", 220}, {L"Estadio", 275}, {L"Estado", 100}};
+        model.columns = {{L"Fecha y hora", 218}, {L"Comp", 120}, {L"Rival", 220}, {L"Estadio", 250}, {L"Estado", 136}};
     }
-    model.rows = buildFixtureRows(career, limit);
+    model.rows = buildFixtureRows(career, limit, currentRound);
     if (model.rows.empty()) {
         model.rows.push_back({"-", "-", "No hay partidos programados", "-", "-"});
     }
@@ -951,8 +1044,12 @@ ListPanelModel buildSquadUnitModel(const Team& team) {
 ListPanelModel buildPlayerTableModel(AppState& state, bool youthOnly) {
     ListPanelModel model;
     model.title = youthOnly ? "YouthPlayerTableView" : "PlayerTableView";
-    model.columns = {
-        {L"Nombre", 208}, {L"Edad", 54}, {L"Pos", 54}, {L"Media", 58}, {L"Pot", 58},
+    if (youthOnly) {
+        model.columns = {{L"Jugador", 164}, {L"Edad", 48}, {L"Pos", 42}, {L"Media", 57},
+                         {L"Pot", 43}, {L"Margen", 69}, {L"Evol.", 53}, {L"PJ", 35}};
+        if (!state.career.myTeam) state.selectedPlayerName.clear();
+    } else model.columns = {
+        {L"Nombre", 188}, {L"Edad", 54}, {L"Nº / Pos", 84}, {L"Media", 58}, {L"Pot", 58},
         {L"Moral", 60}, {L"Forma", 60}, {L"Fisico", 60}, {L"Salario", 92}, {L"Contrato", 66},
         {L"Decision", 98}, {L"Estado", 120}
     };
@@ -964,31 +1061,53 @@ ListPanelModel buildPlayerTableModel(AppState& state, bool youthOnly) {
         bool visible = youthOnly ? youthMatchesFilter(player, state.currentFilter) : playerMatchesFilter(team, player, state.currentFilter);
         if (visible) players.push_back(&player);
     }
+    const auto order = youthOnly ? state.youthSort : state.squadSort;
+    const auto change = [&](const Player& player) -> std::optional<int> {
+        const auto* first = youthBaseline(player, state.career.currentWeek);
+        if (!first) return std::nullopt;
+        return player.skill - first->skill;
+    };
     std::sort(players.begin(), players.end(), [&](const Player* left, const Player* right) {
-        if (state.squadSort.column == 0) {
-            return state.squadSort.ascending ? left->name < right->name : left->name > right->name;
+        const auto before = [&](const auto& a, const auto& b) {
+            if (a == b && youthOnly) return left->name < right->name;
+            return order.ascending ? a < b : b < a;
+        };
+        if (order.column == 0) return before(left->name, right->name);
+        if (order.column == 2) return before(normalizePosition(left->position), normalizePosition(right->position));
+        if (order.column == 8) return before(left->wage, right->wage);
+        if (youthOnly) {
+            if (order.column == 5) return before(youthMargin(*left), youthMargin(*right));
+            if (order.column == 6) {
+                const auto a = change(*left), b = change(*right);
+                if (a.has_value() != b.has_value()) return a.has_value();
+                return before(a, b);
+            }
+            if (order.column == 7) return before(left->matchesPlayed, right->matchesPlayed);
         }
-        if (state.squadSort.column == 2) {
-            return state.squadSort.ascending ? normalizePosition(left->position) < normalizePosition(right->position)
-                                             : normalizePosition(left->position) > normalizePosition(right->position);
-        }
-        if (state.squadSort.column == 8) {
-            return state.squadSort.ascending ? left->wage < right->wage : left->wage > right->wage;
-        }
-        int lv = playerSortMetric(*left, state.squadSort.column);
-        int rv = playerSortMetric(*right, state.squadSort.column);
-        return state.squadSort.ascending ? lv < rv : lv > rv;
+        return before(playerSortMetric(*left, order.column), playerSortMetric(*right, order.column));
     });
 
-    if (state.selectedPlayerName.empty() && !players.empty()) {
-        state.selectedPlayerName = players.front()->name;
+    if (std::none_of(players.begin(), players.end(), [&](const Player* p) {
+            return p->name == state.selectedPlayerName;
+        })) {
+        state.selectedPlayerName = players.empty() ? "" : players.front()->name;
     }
 
     for (const Player* player : players) {
+        if (youthOnly) {
+            const auto delta = change(*player);
+            const auto points = [](int value) { return (value > 0 ? "+" : "") + std::to_string(value); };
+            model.rows.push_back({player->name, std::to_string(player->age), normalizePosition(player->position),
+                                  std::to_string(player->skill), std::to_string(player->potential),
+                                  points(youthMargin(*player)), delta ? points(*delta) : "—",
+                                  std::to_string(player->matchesPlayed)});
+            continue;
+        }
         model.rows.push_back({
             player->name,
             std::to_string(player->age),
-            normalizePosition(player->position),
+            std::to_string(player->shirtNumber) + " / " + (player->specificPosition.empty()
+                ? normalizePosition(player->position) : player->specificPosition),
             std::to_string(player->skill),
             std::to_string(player->potential),
             std::to_string(player->happiness),
@@ -1000,7 +1119,7 @@ ListPanelModel buildPlayerTableModel(AppState& state, bool youthOnly) {
             playerStatus(*player)
         });
     }
-    if (model.rows.empty()) {
+    if (!youthOnly && model.rows.empty()) {
         model.rows.push_back({"Sin jugadores", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-"});
     }
     return model;
@@ -1063,13 +1182,147 @@ ListPanelModel buildTransferPipelineModel(const Career& career) {
     return model;
 }
 
+const std::vector<std::string>& transferFilterOptions() {
+    static const std::vector<std::string> options = {
+        "Todos", "ARQ", "DEF", "MED", "DEL", "Sub-23", "Potencial 75+", "Precio accesible",
+        "Salario bajo", "Shortlist", "Contrato corto", u8"Posible cesi\u00f3n"
+    };
+    return options;
+}
+
+TransferFilters activeTransferFilters(const AppState& state) {
+    if (state.globalSearchActive) return {{}, state.globalSearchQuery};
+    if (state.currentFilter == kCombinedTransferFilter) return state.combinedTransferFilters;
+    if (state.currentFilter == "Todos") return {};
+    return {{state.currentFilter}, {}};
+}
+
+namespace {
+
+bool availableInMarket(const Career& career, const Team& seller, const Player& player) {
+    return &seller != career.myTeam && player.age <= 35 && !player.onLoan &&
+           !transfer_market::hasPendingPreContract(career, seller.name, player.name);
+}
+
+TransferPreviewItem marketPreview(const Career& career, const ClubTransferStrategy& strategy,
+                                  const Team& seller, const Player& player, const TransferTarget& target) {
+    return {
+        player.name,
+        normalizePosition(player.position),
+        player.age,
+        player.skill,
+        player.potential,
+        transfer_briefing::scoutingAttributeLabel(player.skill, target.scoutingConfidence),
+        transfer_briefing::scoutingAttributeLabel(player.potential, target.scoutingConfidence),
+        target.expectedFee,
+        target.expectedWage,
+        target.expectedAgentFee,
+        transfer_briefing::scoutingMoneyLabel(target.expectedFee, target.scoutingConfidence),
+        transfer_briefing::scoutingMoneyLabel(target.expectedWage, target.scoutingConfidence),
+        transfer_briefing::scoutingMoneyLabel(target.expectedAgentFee, target.scoutingConfidence),
+        seller.name,
+        transferRadarLabel(target),
+        transferMarketLabel(target),
+        expectedRoleLabel(strategy.averageStarterSkill, player),
+        target.scoutingNote,
+        manager_advice::buildTransferCompetitionLabel(career, seller, player, target),
+        manager_advice::buildTransferActionLabel(career, seller, player, target),
+        manager_advice::buildTransferPackageLabel(target),
+        target.onShortlist,
+        target.urgentNeed,
+        target.scoutingConfidence,
+        target.affordabilityScore,
+        target.totalScore,
+        target.contractRunningOut,
+        target.availableForLoan,
+        player.contractWeeks
+    };
+}
+
+}  // namespace
+
+std::optional<TransferPreviewItem> transferPreviewFor(const Career& career, const TransferReference& ref) {
+    if (!career.myTeam || ref.empty()) return std::nullopt;
+    const Team* seller = career.findTeamByName(ref.club);
+    const Player* player = seller ? findPlayerByName(*seller, ref.player) : nullptr;
+    if (!player || !availableInMarket(career, *seller, *player)) return std::nullopt;
+    const auto strategy = ai_transfer_manager::buildClubTransferStrategy(career, *career.myTeam);
+    const auto target = ai_transfer_manager::evaluateTarget(career, *career.myTeam, *seller, *player, strategy);
+    return marketPreview(career, strategy, *seller, *player, target);
+}
+
+std::optional<PlayerSheet> selectedPlayerSheet(const AppState& state) {
+    const Career& career = state.career;
+    const bool market = state.currentPage == GuiPage::Transfers;
+    if (!career.myTeam || state.actionInProgress || state.simulationProgressActive ||
+        (!market && state.currentPage != GuiPage::Squad && state.currentPage != GuiPage::Youth)) {
+        return std::nullopt;
+    }
+    const Team* team = market ? career.findTeamByName(state.selectedTransferClub) : career.myTeam;
+    const auto& name = market ? state.selectedTransferPlayer : state.selectedPlayerName;
+    const Player* p = team && !name.empty() ? findPlayerByName(*team, name) : nullptr;
+    if (!p) return std::nullopt;
+
+    PlayerSheet sheet;
+    sheet.name = p->name;
+    sheet.club = team->name;
+    sheet.position = normalizePosition(p->position);
+    sheet.shirtNumber = p->shirtNumber;
+    sheet.nationality = p->nationality;
+    sheet.specificPosition = player_identity::positionName(p->specificPosition.empty()?sheet.position:p->specificPosition);
+    for (const auto& role:p->secondaryPositions) {
+        if (!sheet.alternatives.empty()) sheet.alternatives += "  ·  ";
+        sheet.alternatives += role;
+    }
+    sheet.clubs = player_identity::history(*p);
+    sheet.age = p->age;
+    if (market) {
+        if (state.currentModel.selectedTransferIndex < 0) return std::nullopt;
+        const auto preview = transferPreviewFor(career, {team->name, name});
+        if (!preview) return std::nullopt;
+        sheet.confidence = preview->scoutingConfidence;
+        sheet.role = preview->expectedRole;
+    } else {
+        sheet.role = p->role;
+        const auto* plan = development::individualPlan(*p, p->developmentPlan);
+        sheet.trainingPlan = plan ? plan->label : p->developmentPlan;
+    }
+    // Aplicar el mismo margen del radar a todo el informe, incluido el historial.
+    const auto rating = [&](int value) {
+        return market ? transfer_briefing::scoutingAttributeRange(value, sheet.confidence)
+                      : PlayerSheet::Rating{value, value};
+    };
+    sheet.potential = rating(p->potential);
+    sheet.attributes = {
+        {L"Ataque", rating(p->attack)}, {L"Defensa", rating(p->defense)},
+        {L"Bal\u00f3n parado", rating(p->setPieceSkill)}, {L"Resistencia", rating(p->stamina)},
+        {L"Liderazgo", rating(p->leadership)}, {L"Consistencia", rating(p->consistency)},
+        {L"Disc. t\u00e1ctica", rating(p->tacticalDiscipline)}
+    };
+    for (const auto& point : p->weeklyProgress) {
+        if (point.week < career.currentWeek) {
+            sheet.progress.push_back({point.week, rating(point.skill), rating(point.form)});
+        }
+    }
+    sheet.progress.push_back({career.currentWeek, rating(p->skill), rating(p->currentForm)});
+    const auto addSeason = [&](const PlayerSeasonStats& s) {
+        sheet.seasons.push_back({s.season, s.matches, s.starts, s.goals, s.assists, s.yellowCards,
+                                 s.redCards, rating(s.skill)});
+    };
+    addSeason(player_dev::seasonStats(*p, career.currentSeason));
+    for (auto it = p->seasonHistory.rbegin(); it != p->seasonHistory.rend(); ++it) {
+        if (it->season < career.currentSeason) addSeason(*it);
+    }
+    return sheet;
+}
+
 std::vector<TransferPreviewItem> buildTransferTargets(const Career& career,
                                                       const ClubTransferStrategy& strategy,
-                                                      const std::string& filter,
-                                                      const std::string& searchQuery) {
+                                                      const TransferFilters& filters) {
     std::vector<TransferPreviewItem> rows;
     if (!career.myTeam) return rows;
     const Team& buyer = *career.myTeam;
+    const auto& searchQuery = filters.query;
     std::map<std::string, std::set<std::string>> searchMatches;
     if (!searchQuery.empty()) {
         for (const auto& result : global_search::PlayerSearchEngine::search(searchQuery)) {
@@ -1077,54 +1330,35 @@ std::vector<TransferPreviewItem> buildTransferTargets(const Career& career,
         }
     }
 
+    const auto includes = [&](const char* filter) {
+        return std::find(filters.criteria.begin(), filters.criteria.end(), filter) != filters.criteria.end();
+    };
+    const bool young = includes("Sub-23"), promising = includes("Potencial 75+");
+    const bool shortlisted = includes("Shortlist"), shortContract = includes("Contrato corto");
+    const bool loan = includes(u8"Posible cesi\u00f3n");
+    const bool affordable = includes("Precio accesible"), lowWage = includes("Salario bajo");
+    std::string position;
+    for (const auto pos : {"ARQ", "DEF", "MED", "DEL"}) {
+        if (includes(pos)) position = pos;
+    }
     for (const auto& seller : career.allTeams) {
         if (&seller == career.myTeam) continue;
         const auto matches = searchMatches.find(seller.name);
         if (!searchQuery.empty() && matches == searchMatches.end()) continue;
         for (const auto& player : seller.players) {
             if (matches != searchMatches.end() && !matches->second.count(player.name)) continue;
-            std::string position = normalizePosition(player.position);
-            if (filter == "Sub-23" && player.age > 23) continue;
-            if (filter == "Potencial 75+" && player.potential < 75) continue;
-            if (filter == "ARQ" || filter == "DEF" || filter == "MED" || filter == "DEL") {
-                if (position != filter) continue;
-            }
-            if (player.age > 35 || player.onLoan ||
-                transfer_market::hasPendingPreContract(career, seller.name, player.name)) continue;
+            if (young && player.age > 23) continue;
+            if (promising && player.potential < 75) continue;
+            if (!position.empty() && position != normalizePosition(player.position)) continue;
+            if (!availableInMarket(career, seller, player)) continue;
 
             const TransferTarget target = ai_transfer_manager::evaluateTarget(career, buyer, seller, player, strategy);
-            const long long upfrontPackage = target.expectedFee + target.expectedAgentFee;
-            if (filter == "Precio accesible" && upfrontPackage > strategy.maxTransferBudget) continue;
-            if (filter == "Salario bajo" && target.expectedWage > strategy.maxWageBudget) continue;
-
-            rows.push_back({
-                player.name,
-                position,
-                player.age,
-                player.skill,
-                player.potential,
-                transfer_briefing::scoutingAttributeLabel(player.skill, target.scoutingConfidence),
-                transfer_briefing::scoutingAttributeLabel(player.potential, target.scoutingConfidence),
-                target.expectedFee,
-                target.expectedWage,
-                target.expectedAgentFee,
-                transfer_briefing::scoutingMoneyLabel(target.expectedFee, target.scoutingConfidence),
-                transfer_briefing::scoutingMoneyLabel(target.expectedWage, target.scoutingConfidence),
-                transfer_briefing::scoutingMoneyLabel(target.expectedAgentFee, target.scoutingConfidence),
-                seller.name,
-                transferRadarLabel(target),
-                transferMarketLabel(target),
-                expectedRoleLabel(strategy.averageStarterSkill, player),
-                target.scoutingNote,
-                manager_advice::buildTransferCompetitionLabel(career, seller, player, target),
-                manager_advice::buildTransferActionLabel(career, seller, player, target),
-                manager_advice::buildTransferPackageLabel(target),
-                target.onShortlist,
-                target.urgentNeed,
-                target.scoutingConfidence,
-                target.affordabilityScore,
-                target.totalScore
-            });
+            if (shortlisted && !target.onShortlist) continue;
+            if (shortContract && !target.contractRunningOut) continue;
+            if (loan && !target.availableForLoan) continue;
+            if (affordable && target.expectedFee + target.expectedAgentFee > strategy.maxTransferBudget) continue;
+            if (lowWage && target.expectedWage > strategy.maxWageBudget) continue;
+            rows.push_back(marketPreview(career, strategy, seller, player, target));
         }
     }
 

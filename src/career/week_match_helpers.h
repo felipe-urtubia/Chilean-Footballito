@@ -3,7 +3,11 @@
 #include "engine/models.h"
 #include "simulation.h"
 
+#include <memory>
 #include <utility>
+#include <vector>
+
+namespace match_day { struct Round; }
 
 namespace career_week_matches {
 
@@ -22,6 +26,12 @@ struct ScheduledMatchRef {
 };
 
 ScheduledTeamRef scheduledTeamRef(Career& career, int index);
+
+MatchResult playInteractive(Career& career, Team* home, Team* away, bool userControlsHome,
+                            bool key, bool neutral, const std::shared_ptr<match_day::Round>& liveRound);
+
+std::vector<int> matchSuspensions(const Team& team);
+void serveMatchSuspensions(Team& team, const std::vector<int>& before);
 
 ScheduledMatchRef scheduledMatchRef(
     Career& career,

@@ -7,6 +7,22 @@
 
 namespace development {
 
+struct IndividualPlan {
+    std::string key;
+    std::string label;
+    std::string description;
+};
+
+struct TrainingAdvice {
+    std::string plan;
+    std::string reason;
+};
+
+const std::vector<IndividualPlan>& individualPlans(const Player& player);
+const IndividualPlan* individualPlan(const Player& player, const std::string& key);
+int individualGrowthBonus(const Player& player, const std::string& key);
+TrainingAdvice individualTrainingAdvice(const Player& player);
+
 struct TrainingSessionPlan {
     std::string day;
     std::string focus;

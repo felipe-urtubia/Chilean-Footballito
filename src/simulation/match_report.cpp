@@ -1,5 +1,6 @@
 #include "simulation/match_report.h"
 #include "simulation/player_rating_system.h"
+#include "simulation/participant_ratings.h"
 
 #include "simulation/tactics_engine.h"
 
@@ -65,7 +66,6 @@ MatchReport buildReport(const MatchSetup& setup,
                         const MatchTimeline& timeline,
                         const MatchStats& stats) {
     MatchReport report;
-    player_rating_system::LiveRatings liveRatings;
     int homeDominantPhases = 0;
     int awayDominantPhases = 0;
     int homeFatigueLoad = 0;
@@ -121,12 +121,28 @@ MatchReport buildReport(const MatchSetup& setup,
         report.phaseSummaries.push_back(line.str());
     }
 
-    for (const MatchEvent& event : timeline.events) {
-        liveRatings.applyEvent(event);
-    }
-
-    const auto finalRatings =
-        liveRatings.topPlayers(home.players.size() + away.players.size());
+    player_rating_system::ParticipantRatings ratings;
+    ratings.update(timeline.events);
+    vector<player_rating_system::PlayerLiveRating> finalRatings;
+    const auto addParticipants = [&](const Team& team, vector<int> players) {
+        vector<string> names;
+        for (const auto& p : team.players) names.push_back(p.name);
+        for (const auto& e : timeline.events) {
+            if (e.teamName == team.name && e.type == MatchEventType::Substitution && e.playerInIndex >= 0 &&
+                find(players.begin(),players.end(),e.playerInIndex)==players.end())
+                players.push_back(e.playerInIndex);
+        }
+        for (int i : players)
+            if (i >= 0 && i < static_cast<int>(names.size()))
+                finalRatings.push_back(ratings.forPlayer(team.name,names,i,120,false));
+    };
+    addParticipants(home,setup.home.xi);
+    addParticipants(away,setup.away.xi);
+    stable_sort(finalRatings.begin(),finalRatings.end(),[](const auto& a, const auto& b) {
+        if (a.rating != b.rating) return a.rating > b.rating;
+        if (a.goals != b.goals) return a.goals > b.goals;
+        return a.saves > b.saves;
+    });
 
     for (const auto& playerRating : finalRatings) {
         ostringstream ratingLine;

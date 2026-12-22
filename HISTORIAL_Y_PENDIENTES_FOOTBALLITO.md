@@ -1,5 +1,35 @@
 # Lista de Tareas para Juego de Manager de Fútbol Carga de Equipos desde Archivo
 
+[Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
+
+## 21/12/2026 - Auditoria previa al release
+
+- [x] Se actualizaron `BUG_SUMMARY.md`, `BUG_ANALYSIS_DETAILED.md`, `BUG_FIXES_GUIDE.md` y `CODEBASE_ANALYSIS.md` para reflejar el estado real del codigo y separar incidencias historicas de riesgos residuales.
+- [x] Se sincronizaron `README.md` y `CHANGELOG.md` con el candidato `v0.2.0-alpha`.
+- [x] Se regenero `docs/data_cleanup_report.md`: las cinco divisiones no tienen carpetas huerfanas.
+- [x] La documentacion conserva como evidencia la ultima verificacion: CTest 1/1, 88 equipos, 2.151 jugadores, 0 errores y 0 advertencias.
+- [ ] Pendiente despues del push: crear la etiqueta y la pagina GitHub Release cuando se confirme el commit de preparacion.
+
+## 21/12/2026 - Cumplimiento de roles y clausulas de rendimiento
+
+- [x] Seguimiento real del rol: Titular cuenta titularidades; Cambio / rotacion y Proyecto / cantera cuentan todas las apariciones, incluidos los ingresos desde el banquillo.
+- [x] Alertas y vestuario: la pantalla de alertas, la ficha del jugador y el Vestuario muestran cumplimiento, apariciones, titularidades y riesgo de incumplimiento.
+- [x] Renegociacion durante la temporada: si el jugador ya renovo, Renovar permite renegociar solo el rol (titular, rotacion, proyecto o sin promesa), con comprobacion de competencia interna.
+- [x] Clausulas variables: los contratos guardan y liquidan bonos por partido, gol y valla invicta; al cierre se pagan los bonos de ascenso y titulo.
+- [x] Minutos reales: cada partido registra minutos de titulares y suplentes; los roles prometidos se evalúan con minutos acumulados y aparecen en la ficha y el Vestuario.
+- [x] Seguimiento contractual: Hablar con un jugador muestra reuniones por vencimiento, estado del rol, riesgo y clausulas activas; el informe mensual resume riesgos y exposicion economica.
+- [x] Mercado y reuniones: las ofertas recibidas identifican un rol en riesgo y aplican una prima de mercado; los precontratos crean automaticamente su paquete de rendimiento.
+- [x] Carga de trabajo e historial: el informe de directiva recomienda rotaciones por carga fisica y la ficha muestra la ultima temporada archivada del jugador.
+- [x] Conferencias de prensa ampliadas: las respuestas posteriores consideran resultado, renovaciones pendientes y promesas de minutos en riesgo.
+- [x] Metrica unificada: analytics, vestuario, directiva, promesas de mundo y riesgo contractual utilizan minutos reales, incluidos minutos de suplentes.
+- [x] Promesas del mundo: el backlog de compromisos guarda y resuelve el progreso en minutos, y los informes lo muestran con unidad `min`.
+- [x] Panel tactico estilo Football Manager: campo con franjas, areas, puntos de penal y arcos; banda de plan de partido; tarjetas del XI con duty/rol y estado de presion.
+- [x] Ajuste visual del tablero: la banda del plan queda reservada fuera de las tarjetas y los duties se abrevian para evitar cortes en pantallas compactas.
+- [x] Compatibilidad de guardados: los campos nuevos usan el marcador CONTRACT1 y las partidas anteriores cargan con valores seguros.
+- [x] Verificacion: CTest paso (1/1); la validacion reviso 88 equipos y 2.151 jugadores con 0 errores y 0 advertencias.
+- [x] Instalacion: `build.bat --verify` actualizo los ejecutables. Respaldo en `build-ci/backups/20261221-230342-322`.
+- [ ] Pendiente de usuario: probar una renovacion, una entrada desde el banquillo y un partido con valla invicta para revisar en pantalla el progreso y el pago de la clausula.
+
 ## Estado consolidado - 2026-10-13
 
 Este documento integra el historial y las tareas de `TODO.md` y `TODO_actualizado.md`.
@@ -14038,7 +14068,7 @@ Al pulsar «Nueva carrera» aparecía un fondo blanco antes del formulario. Se p
 - Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se abrió la versión personalizada a petición del usuario y se comprobó que la ventana «Footballito» respondía.
 - En la última verificación se compararon por SHA-256 los **109 archivos** de partidas y escudos incluidos en el inventario de esta etapa. Sus contenidos se mantuvieron intactos. Las pruebas de operaciones y cambios de temporada se hicieron con carreras de prueba.
 - [ ] Recoger la confirmación del usuario sobre el aspecto y uso de las ventanas en su partida habitual.
-- [ ] Publicar en GitHub los cambios locales posteriores a `bf3beb4`, incluidos los dos archivos nuevos de diálogos y este anexo, cuando el usuario lo solicite.
+- [x] El commit `5a34c5f` publicado en GitHub incluyó los cambios de esta etapa, los dos archivos de diálogos y este anexo.
 - [ ] Se mantienen los pendientes anteriores de los 42 clubes de Tercera A y B sin PNG propio y las seis pruebas de dificultad aplazadas. Las verificaciones de Match Center de esta etapa cubren los escenarios descritos en el apartado 4.
 
 <!-- FIN_ANEXO_CARRERA_MATCH_CENTER_FICHAJES_VENTANAS_FOOTBALLITO_20261213 -->
@@ -14071,7 +14101,7 @@ Se midió el tiempo desde el clic hasta completar el dibujo de cada pantalla ant
 - [x] Se añadió la prueba `transfer_appeal_refresh`. Comprueba que la evaluación se actualice al avanzar de semana, cambiar la felicidad de los jugadores o retirar a un futbolista de la plantilla. También compara la decisión y el motivo de rechazo con la negociación individual para los cuatro tipos de promesa.
 - [x] La batería Release de Windows terminó con **263 pruebas aprobadas y 0 fallos**. Se verificó por SHA-256 que los 109 archivos de partidas y escudos del inventario conservaran su contenido.
 - [x] Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se abrió la versión optimizada a petición del usuario y se comprobó que la ventana «Footballito» respondía.
-- [ ] Incluir esta optimización, la prueba y el anexo en la próxima publicación de los cambios locales en GitHub cuando el usuario lo solicite.
+- [x] El commit `5a34c5f` incluyó la optimización de las cuatro pestañas, la prueba y este anexo.
 
 <!-- FIN_ANEXO_RENDIMIENTO_PESTANAS_FOOTBALLITO_20261213 -->
 
@@ -14107,7 +14137,7 @@ Los tiempos de avance ya incluyen los dos autoguardados. La última fila indica 
 - [x] Se añadió `daily_autosave_records` en `tests/project_tests.cpp`. Comprueba que el archivo principal conserve el día siguiente y el respaldo el anterior, además de los datos de cesión, los caracteres especiales y el informe del partido.
 - [x] La batería Release de Windows terminó con **264 pruebas aprobadas y 0 fallos**. Se verificó que los 17 archivos de la carpeta `saves/` incluidos en el inventario de esta etapa conservaran su contenido.
 - [x] Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se abrió Footballito y el usuario confirmó que la versión optimizada funciona bien.
-- [ ] Incluir estos cambios, la prueba y el anexo en la próxima publicación en GitHub cuando el usuario lo solicite.
+- [x] El commit `5a34c5f` incluyó las mejoras del calendario y del autoguardado, la prueba y este anexo.
 
 <!-- FIN_ANEXO_CALENDARIO_AUTOGUARDADO_FOOTBALLITO_20261213 -->
 
@@ -14132,6 +14162,393 @@ Los tiempos de avance ya incluyen los dos autoguardados. La última fila indica 
 - [x] Se añadieron las pruebas `transfer_pagination` y `transfer_player_buttons` en `tests/project_tests.cpp`. La primera comprueba la distribución de 54 jugadores en tres páginas, la búsqueda y el mercado vacío. La segunda recorre 36 jugadores en ambos sentidos y comprueba los límites, el filtro de arqueros y el bloqueo durante una acción.
 - [x] En una carrera de prueba con **2.086 candidatos en 105 páginas** se verificaron los clics, los nueve filtros, la búsqueda global y la selección manual en varios tamaños de ventana. Se completaron **3.066 comprobaciones de interfaz**. La batería Release de Windows terminó con **266 pruebas aprobadas y 0 fallos**.
 - [x] Se actualizaron y verificaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Los 17 archivos de partidas incluidos en la verificación conservaron su contenido. Se abrió Footballito y el usuario confirmó que pudo recorrer los jugadores con el ratón.
-- [ ] Incluir la paginación, los controles de navegación, las pruebas y este anexo en la próxima publicación en GitHub cuando el usuario lo solicite.
+- [x] El commit `5a34c5f` incluyó la paginación, los controles de navegación, las pruebas y este anexo.
 
 <!-- FIN_ANEXO_NAVEGACION_FICHAJES_FOOTBALLITO_20261213 -->
+
+<!-- INICIO_ANEXO_BUSCADOR_FICHAJES_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Buscador y barra de acciones de Fichajes
+
+### Uso del buscador
+
+- [x] El botón **Buscar** junto al filtro abre el campo para escribir un jugador o club. También se puede abrir con **Ctrl+F** desde otra pestaña de la carrera. La búsqueda abarca todas las posiciones y tiene su propia paginación.
+- [x] **Volver a filtros** y **Esc** recuperan el filtro, la página, el jugador y su club. Si la búsqueda no encuentra coincidencias, la ficha queda vacía y se deshabilitan las acciones que requieren un jugador.
+- [x] Los paneles «Resumen del mercado» y «Radar de mercado» tienen títulos distintos. Al desplazar los informes se recorta la parte que pasaría sobre la barra de acciones antes de que Windows pueda dibujarla.
+
+### Verificación local
+
+- [x] Se añadió `transfer_search_toggle` y se amplió `scroll_partial_panels`. La batería Release de Windows terminó con **267 pruebas aprobadas y 0 fallos**.
+- [x] En una carrera ficticia con 2.086 candidatos en 105 páginas se completaron 4.726 comprobaciones de navegación y búsqueda, incluidos los nueve filtros. En otras 839 comprobaciones de desplazamiento y recorte se comparó la barra de acciones en cinco tamaños de ventana. Se mantuvo intacta en las 194 imágenes comparadas.
+- [x] Se actualizaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se verificó por SHA-256 que los 17 archivos de partidas y los 92 archivos de escudos conservaran su contenido.
+
+<!-- FIN_ANEXO_BUSCADOR_FICHAJES_FOOTBALLITO_20261213 -->
+
+<!-- INICIO_ANEXO_FILTROS_Y_BUSQUEDA_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Búsqueda por jugador y club, seguimiento y filtros de mercado
+
+- [x] En **Fichajes**, escribir «ahumada tomas audax» encuentra a Tomás Ahumada de Audax Italiano. El buscador admite palabras en distinto orden, mayúsculas, nombres sin tildes, «nublense» y «ohiggins». La ficha conserva los nombres originales. El botón **×** borra la consulta y permite seguir escribiendo.
+- [x] El filtro **Shortlist** muestra los jugadores de la lista que están disponibles en el mercado. Al seleccionar a uno de ellos el botón indica **En lista** y se desactiva la opción de agregarlo desde la barra y el menú contextual.
+- [x] **Contrato corto** muestra a quienes les quedan hasta 20 semanas de contrato. **Posible cesión** muestra a los jugadores de hasta 24 años con al menos 19 semanas de contrato. Ambos filtros usan los criterios existentes del radar. La aceptación de la cesión depende de la negociación.
+- [x] El resumen explica los criterios y la ficha muestra las semanas de contrato. Si todos los resultados caben en una página, la cabecera muestra el total de jugadores.
+
+### Pruebas
+
+- [x] Se añadieron `transfer_search_terms` y `transfer_market_filters`. La batería Release de Windows terminó con **269 pruebas aprobadas y 0 fallos**.
+- [x] En una carrera ficticia de 90 equipos se completaron **6.547 comprobaciones de navegación y filtros** y **842 de desplazamiento y recorte**. Se recorrieron las 105 páginas del mercado y los doce filtros. Se comprobó en memoria que los contratos de 19 y 20 semanas aparecieran en Contrato corto y el de 21 quedara fuera.
+
+<!-- FIN_ANEXO_FILTROS_Y_BUSQUEDA_FOOTBALLITO_20261213 -->
+
+<!-- INICIO_ANEXO_COMPARAR_FICHAJES_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Orden, filtros combinados y comparación en Fichajes
+
+- [x] Las once columnas ordenan todos los resultados antes de dividirlos en páginas. El primer clic ordena de menor a mayor, el segundo invierte el orden y el tercero recupera la prioridad del radar. La columna Radar ordena por confianza del informe. Al salir de Buscar se recupera el orden del mercado.
+- [x] **Filtros +** combina el nombre o club con una posición y varios criterios. Por ejemplo, la combinación de «Audax», ARQ y Posible cesión muestra solo los arqueros del club que cumplen el criterio de cesión. **Limpiar** y **Aplicar filtros** recuperan el mercado completo.
+- [x] **Fijar para comparar** conserva el primer jugador al cambiar de página, de filtro o de pestaña. Al seleccionar a otro y pulsar **Comparar**, se actualizan los dos informes con los rangos de scouting. **Quitar** libera la selección. El jugador fijado se identifica por nombre y club y se borra al cambiar de carrera.
+
+### Verificación local
+
+- [x] Se añadieron `transfer_column_sorting` y `transfer_combined_comparison`. Las **271 pruebas** de Windows Release pasaron, incluidos el orden de las once columnas, los homónimos de distintos clubes y el caso de un jugador que deja de estar disponible.
+- [x] Con una carrera ficticia de 90 equipos y 2.086 candidatos se completaron **6.791 comprobaciones de navegación** y **838 de desplazamiento y recorte**. Se verificó el desplazamiento horizontal al ordenar por costo y cambiar de página, y la posición de los botones de comparación en seis tamaños de ventana.
+- [x] Se actualizaron `FootballManager.exe` y `FootballManagerTests.exe` en la raíz y en `build-ci/bin/`. Se verificó por SHA-256 que los 17 archivos de partidas y los 92 archivos de escudos conservaran su contenido.
+
+<!-- FIN_ANEXO_COMPARAR_FICHAJES_FOOTBALLITO_20261213 -->
+
+## 13/12/2026 — Nombre completo de Chilean Footballito
+
+- [x] La ventana de Windows, la barra lateral, los diálogos y el marcador muestran **Chilean Footballito**. La interfaz toma el nombre de la configuración del juego.
+- [x] Se verificó que el nombre cabe en la barra lateral al 125 % de escala. Las 271 pruebas pasaron, incluida la comprobación del título de Windows. Se conservaron la extensión y el formato de las partidas.
+
+## 13/12/2026 — Ficha individual y evolución del futbolista
+
+- [x] En **Plantilla**, **Cantera** y **Fichajes**, el botón **Ficha**, el doble clic, Enter y el menú contextual abren el informe del jugador seleccionado. El informe incluye siete barras de atributos. En Fichajes, los atributos, la evolución y las medias históricas respetan los rangos de scouting.
+- [x] El gráfico compara la media y la forma actuales con hasta doce semanas anteriores de la temporada. Jugar el partido del domingo por separado y cerrar la semana conserva una única medición previa al encuentro.
+- [x] Al terminar la temporada se guardan partidos, titularidades, goles, asistencias, tarjetas y media de cierre antes de cambiar de temporada. El historial acompaña al futbolista, incluidas las cesiones. Las partidas antiguas empiezan a registrar el historial desde la actualización.
+- [x] Se añadieron las pruebas `player_history_roundtrip` y `player_sheet_selection`. El historial se guarda al final del registro de cada jugador cuando hay datos disponibles. El usuario abrió el juego y confirmó que la versión con la ficha funcionaba bien.
+- [x] Pasaron las 273 pruebas de Windows y la validación de la versión de consola. Con una carrera ficticia se verificaron la navegación por seis temporadas, el acceso desde las tres secciones y la cabecera de Fichajes en seis tamaños de ventana. Se actualizaron las versiones gráfica, de consola y de pruebas. Los 17 archivos de guardado y los 92 de escudos conservaron su contenido.
+
+## 14/12/2026 — Cancha interactiva en Tácticas
+
+- [x] La cancha muestra el once y los siete suplentes. Se pueden intercambiar jugadores arrastrando o haciendo clic en dos puestos. Al seleccionar un jugador aparecen su nombre completo, posición, media y físico. Esc cancela la selección.
+- [x] La cancha, la tabla de convocatoria y el selector **Destino** comparten el borrador. **Aplicar convocatoria** valida y confirma los cambios de jugadores. **Descartar** recupera la convocatoria vigente. La formación y los demás ajustes tácticos siguen actualizándose desde el editor.
+- [x] La cancha aparece al inicio de **Tácticas**. La tabla de convocatoria aprovecha todo el ancho y muestra la fila del jugador seleccionado al desplazarse hasta ella. Al cambiar de pestaña se conserva el borrador. Al iniciar o cargar otra carrera se limpia.
+- [x] Se añadieron `tactics_board_layout` y `tactics_board_draft`. En la interfaz se comprobó que soltar fuera de la cancha, perder la captura del ratón o pulsar Esc cancelan el movimiento. Se revisaron el acceso al final de la tabla y la sincronización con **Destino**.
+- [x] Pasaron las 275 pruebas de Windows. Se comprobó la interacción con una carrera de prueba en cinco tamaños de ventana y las cinco formaciones. Se actualizaron los ejecutables gráfico y de pruebas. Los 17 archivos de guardado y los 92 de escudos conservaron su contenido.
+
+## 14/12/2026 — Estado físico y relevos sugeridos en Tácticas
+
+- [x] La cancha muestra la media y el físico promedio del once en borrador. Cada tarjeta incorpora una barra de físico. El signo de exclamación identifica a los jugadores cansados, fuera de posición o no disponibles. La alerta de cansancio usa el mismo criterio del análisis táctico, con físico inferior a 64 o carga de fatiga de 58 o más.
+- [x] Al elegir un titular, la tarjeta azul identifica un suplente descansado que puede cubrir el puesto. Se valoran la posición, la media, el físico y la forma. Se admiten posiciones secundarias y se excluyen lesionados y suspendidos. Si nadie cumple los criterios, la cancha lo indica.
+- [x] Al pasar el ratón sobre un posible relevo o arrastrar a un jugador se comparan la media y el físico de quien sale y quien entra. La vista previa avisa si el cambio dejaría a alguien fuera de posición. El cambio sigue en borrador hasta pulsar **Aplicar convocatoria**.
+- [x] Se añadió `tactics_board_advice` y se amplió `tactics_board_layout`. Pasaron las 276 pruebas de Windows y 36 comprobaciones de interfaz con una carrera de prueba. Se revisaron cinco tamaños de ventana al 125 % de escala. Se verificaron los ejecutables del juego y de pruebas en la raíz y en `build-ci/bin/`. Los 17 archivos de guardado y 92 de escudos conservaron su contenido.
+
+## 14/12/2026 — Alineaciones Principal y Rotación
+
+- [x] El usuario confirmó que el asistente de relevos funcionaba. En **Tácticas → Alineaciones** se añadieron dos espacios por club, **Principal** y **Rotación**. **Guardar aquí** copia la formación, los 11 titulares y los 7 suplentes de la cancha. Si ya existe una alineación, se pide confirmación antes de reemplazarla. Para conservar los cambios al salir hay que guardar la carrera.
+- [x] **Cargar borrador** permite revisar el esquema y los jugadores. **Aplicar convocatoria** confirma ambos y **Descartar** recupera el once y la formación anteriores. La mentalidad, la presión y los demás ajustes del plan se mantienen. Al cambiar de pestaña se conserva el borrador.
+- [x] Las bajas por lesión, suspensión o salida del club aparecen en rojo. El juego propone reemplazos por puesto y pide confirmación sin modificar el equipo guardado. Si faltan jugadores para completar los 18, se deshabilita la carga. Se corrigió la reaparición del título de la tabla sobre la cancha al redimensionar la ventana.
+- [x] Se añadieron campos opcionales al final del registro de cada equipo. Las partidas antiguas empiezan con ambos espacios vacíos. Se incorporaron las pruebas `lineup_preset_roundtrip`, `lineup_preset_replacements` y `lineup_preset_draft`.
+- [x] Pasaron las 279 pruebas de Windows, 28 comprobaciones de interfaz en una carrera de prueba y la validación de consola. Se comprobaron los controles en cinco tamaños de ventana. Se verificaron los ejecutables del juego, la consola y las pruebas en la raíz y en `build-ci/bin/`. Los 17 archivos de guardado y los 92 de escudos conservaron su contenido. La sesión abierta siguió con la versión anterior y los cambios estarán disponibles en el próximo inicio.
+
+## 14/12/2026 — Parpadeo al desplazarse en Tácticas
+
+- [x] El usuario confirmó que las alineaciones funcionaban y avisó de un destello blanco al bajar. En Tácticas, el juego usaba la altura de las listas desplegadas al mover los nueve selectores cerrados. Ahora conserva su tamaño al desplazarse y solo calcula la altura de las listas al organizar la pantalla.
+- [x] En las pestañas de carrera, el juego termina de dibujar la zona desplazada y sus controles en cada paso. La barra se actualiza con los colores del juego y la cancha deja de dibujarse cuando queda fuera de la vista.
+- [x] En una carrera de prueba a 1366 × 768 y escala del 125 %, al repetir 70 pasos en Tácticas los avisos de cambio de tamaño de los selectores pasaron de 1.260 a cero y las solicitudes de borrado de fondo de 176 a cero. Se añadió la prueba `scroll_tactics_combo_sizes`.
+- [x] Pasaron las 280 pruebas de Windows. Se comprobaron 786 pasos de desplazamiento en nueve pestañas a 1100 × 640, 1366 × 768 y 1920 × 1080 con rueda, barra y teclado. Se verificaron los ejecutables del juego y las pruebas en la raíz y en `build-ci/bin/`. Los 17 archivos de guardado y los 92 de escudos conservaron su contenido.
+
+<a id="estado-del-proyecto-20261214"></a>
+
+## 17/12/2026 — Comparador de alineaciones y consejo del asistente
+
+- [x] En **Tácticas → Alineaciones → Comparar** se muestran Principal y Rotación lado a lado. **Ver jugadores** devuelve la lista de nombres. Cambiar de vista conserva el borrador y las dos convocatorias guardadas.
+- [x] La media, el físico, el ataque y la defensa son promedios de los once titulares que se cargarían, incluidos los relevos por bajas. La tabla cuenta a los titulares cansados y fuera de posición, respeta los puestos secundarios y muestra por separado las lesiones, las demás bajas y los disponibles entre los 18 guardados.
+- [x] El asistente explica su sugerencia teniendo en cuenta la calidad del once, las bajas, el cansancio, la semana de copa y las fortalezas del rival de liga de la fecha, cuando hay uno. En caso de empate muestra **Sin preferencia**. El usuario elige qué borrador cargar y confirma los cambios con **Aplicar convocatoria**.
+- [x] Se añadieron `lineup_comparison_metrics`, `lineup_comparison_availability` y `lineup_comparison_advice`. Pasaron las 283 pruebas de Windows y 57 comprobaciones de interfaz con una carrera de prueba. Se verificaron las vistas normal y compacta, las bajas, el empate y la carga de borradores. Se actualizaron y verificaron el juego y las pruebas en la raíz y en `build-ci/bin/`. Los 17 archivos de guardado y los 92 de escudos conservaron su contenido.
+- [x] Al probar el cambio de 4-3-3 a 5-3-2, dos jugadores podían cubrir los nuevos puestos gracias a sus posiciones secundarias. Se amplió la prueba para comprobar que el comparador detecta dos jugadores fuera de posición cuando carecen de esa alternativa y ninguno cuando la tienen.
+- [x] Se abrió `FootballManager.exe` desde la raíz del proyecto y se comprobó que la ventana **Chilean Footballito** respondía con la versión actualizada.
+
+## 17/12/2026 — Informe táctico del próximo rival de liga
+
+- [x] **Plan rival** abre la previa desde **Tácticas** y **Calendario**. Muestra rival, fecha, localía, formación, mentalidad y riesgo estimado. Incluye las medias por línea del once probable, un jugador de campo a vigilar, presión, línea defensiva y anchura. Se excluyen lesionados y suspendidos. Una línea sin datos se representa con un guion.
+- [x] La previa recoge la recomendación del comparador de alineaciones y la carga del plantel. Muestra la instrucción, el entrenamiento y la energía del DT antes y después de aplicar el plan. La propuesta escrita y la acción usan la misma regla. El coste sigue siendo de cuatro puntos de energía con un mínimo de cero.
+- [x] **Cerrar** conserva la partida sin cambios. **Aplicar plan** mantiene la alineación y el borrador. Si el club no tiene rival de liga en la fecha actual, se puede confirmar o rechazar la preparación general.
+- [x] Se añadieron `match_preparation_preview`, `opponent_preview` y `opponent_preview_missing_data`. Pasaron las 286 pruebas del proyecto y 40 comprobaciones de interfaz. Se verificó el botón de Calendario en tres tamaños y se corrigió el recorte de la cifra de riesgo. La validación de consola terminó sin errores ni advertencias.
+- [x] Se verificaron los ejecutables del juego, la consola y las pruebas en la raíz y en `build-ci/bin/`. Se abrió el juego actualizado y se comprobó que respondía. Las pruebas se hicieron en una copia aislada. Las partidas principales y los escudos conservaron su contenido. El respaldo `.bak` de Colo-Colo se actualizó durante la sesión y quedó idéntico a la partida principal.
+
+## 17/12/2026 — Partidos de liga de lunes a domingo
+
+- [x] Las ligas reparten los encuentros de cada jornada entre los siete días y rotan las fechas entre semanas. La primera jornada de una carrera nueva se distribuye de viernes a domingo porque el juego empieza el viernes 30 de enero de 2026.
+- [x] **Avanzar día** simula los partidos pendientes de ese día en todas las divisiones. Cuando le corresponde jugar a tu club, aparece **Jugar partido**. Al terminar se conserva la fecha y se habilita de nuevo **Avanzar día**. El cierre del domingo mantiene la copa, los contratos y las finanzas semanales.
+- [x] **Calendario → Esta jornada** muestra los resultados, los encuentros de hoy y los pendientes de la división. El resumen incluye el marcador del club y su próximo compromiso. El encabezado muestra el día actual y **Plan rival** usa la fecha programada.
+- [x] La recarga reconoce los resultados guardados en el historial de partidos y mantiene el formato de guardado 19. Si una partida antigua tiene pendientes de días anteriores, se recuperan al avanzar. La simulación semanal de consola también recorre los días restantes.
+- [x] En una carrera de prueba con 90 clubes se simularon diez días y dos jornadas. Cada club disputó un encuentro de liga por jornada. Pasaron 42 comprobaciones de interfaz, incluido el ancho de los resultados en 1024 × 768, 1366 × 768 y 1920 × 1080.
+- [x] Se añadieron cinco pruebas de distribución, recarga, avance semanal, equivalencia con el avance diario y vista de la jornada. Pasaron las 291 pruebas. La prueba de Primera B conservó sus marcadores originales al fijar el domingo como día de partida. Con la misma semilla, el avance diario y el semanal dieron los mismos 14 resultados y fechas. La validación de consola terminó sin errores ni advertencias.
+- [x] Se actualizaron y verificaron los tres ejecutables en la raíz y en `build-ci/bin/`. Los 17 archivos de partidas y los 92 archivos de escudos conservaron su contenido. Se abrió **Chilean Footballito** y se comprobó que la ventana respondía.
+
+## 18/12/2026 — Pretemporada de enero
+
+- [x] Las carreras nuevas comienzan el jueves 1 de enero de 2026. Se puede avanzar por los 29 días de preparación, fichar, renovar contratos, probar alineaciones y evaluar juveniles. La primera jornada de liga empieza el viernes 30. Las carreras ya iniciadas conservan su fecha y el formato de guardado 19.
+- [x] Los sábados 10, 17 y 24 hay amistosos de la división activa. **Jugar amistoso** permite dirigir el encuentro sin avanzar el día. Los resultados quedan en el historial y en **Calendario → Esta jornada** durante enero. Se conservan el esfuerzo y la forma, sin sumar puntos, apariciones, goles ni tarjetas oficiales. Noticias registra los juveniles de hasta 23 años que participaron.
+- [x] **Calendario → Entrenamiento** permite elegir entre ocho planes. Se ajustó el plan táctico para que una sesión específica contribuya a la disciplina. Los domingos se aplican entrenamiento, recuperación, contratos, mercado, scouting y finanzas. La liga y la copa esperan al inicio oficial.
+- [x] Pasaron 295 pruebas, incluidas cuatro nuevas de pretemporada. Se probaron el avance diario y semanal, el entrenamiento, el Match Center, la recarga sin duplicar encuentros y la transición a la liga. La validación de consola no encontró errores ni advertencias.
+- [x] Pasaron 108 comprobaciones en una carrera aislada de Colo-Colo con 90 clubes. Los rivales de preparación fueron O’Higgins, Everton y Universidad de Concepción. El primer partido de liga del club quedó para el domingo 1 de febrero contra Universidad Católica.
+- [x] Se verificaron los tres ejecutables en la raíz y en `build-ci/bin/`. Se comprobó que los 17 archivos de partidas y los 92 archivos de escudos conservaron su contenido. Se abrió **Chilean Footballito** y la ventana respondió.
+
+## 18/12/2026 — Entrenamiento individual en Plantilla y Cantera
+
+- [x] **Entrenar** abre el selector desde la barra de acciones, el menú de clic derecho y la ficha de un jugador propio. En Plantilla se conserva **Instrucc.** para las instrucciones de partido. Fichajes mantiene la información de scouting y no permite entrenar jugadores de otros clubes.
+- [x] El selector muestra el plan actual, la media, el potencial, la resistencia y la forma. El cuerpo técnico sugiere un plan según posición, resistencia, lesión y margen de crecimiento. Se puede revisar cada opción antes de aplicar el cambio o cancelar sin modificar la partida.
+- [x] Se ofrecen **Equilibrado**, **Físico**, **Defensa**, **Creatividad**, **Finalización** y **Liderazgo**. Los arqueros también pueden elegir **Reflejos**, que cuenta en el desarrollo semanal y mensual. La vista previa avisa cuando la posición no recibe ventaja semanal.
+- [x] La ficha y el informe del jugador muestran el plan elegido. La partida conserva el plan en el formato actual. Solo se registra una noticia por cambio efectivo y se mantienen las instrucciones del jugador y el plan colectivo.
+- [x] Pasaron las 298 pruebas del proyecto y 38 comprobaciones de interfaz. Se verificaron la aplicación, la cancelación, la recarga, los accesos desde la ficha y Cantera y la barra de acciones en 1024 × 768, 1366 × 768 y 1920 × 1080. La validación de consola terminó sin errores ni advertencias.
+- [x] Se actualizaron y verificaron los ejecutables de juego, consola y pruebas en la raíz y en `build-ci/bin/`. Los 19 archivos de partidas y los 92 de escudos conservaron su contenido. Se abrió **Chilean Footballito** y la ventana respondió.
+
+## 18/12/2026 — Cantera y seguimiento de juveniles
+
+- [x] **Cantera** abre con la lista de jugadores de hasta 23 años, ordenada inicialmente de mayor a menor potencial. El número de juveniles, el potencial medio y la cantidad sin partidos se calculan sobre el filtro activo. La lista mantiene su propio orden al volver a Plantilla.
+- [x] Se añadieron los filtros **Margen de 8 o más** y **Sin partidos**. El filtro **Cedidos** respeta ahora el límite de edad. Cuando no hay resultados se limpia la selección y se desactivan las acciones del jugador.
+- [x] **Margen** indica los puntos que separan la media del potencial. **Evol.** muestra el cambio de media desde la primera semana disponible del historial. Si aún no hay mediciones anteriores, aparece una raya. La tarjeta muestra la semana de referencia, el plan individual y el consejo del cuerpo técnico.
+- [x] **Ficha** y **Entrenar** siguen disponibles. En ventanas estrechas la tarjeta queda debajo de la lista. Más abajo se mantienen la comparación, el informe y las alertas.
+- [x] Pasaron las 301 pruebas del proyecto y 53 comprobaciones de interfaz. Se revisaron los filtros, la selección, el entrenamiento, el recorte al desplazar y las vistas a 1024 × 768, 1366 × 768 y 1920 × 1080. La consola terminó sin errores ni advertencias.
+- [x] Se respaldaron y verificaron los ejecutables del juego, la consola y las pruebas en la raíz y en `build-ci/bin/`. Los 17 archivos de `saves/` y los 92 de escudos conservaron su contenido durante la instalación. Se abrió **Chilean Footballito** y la ventana respondió.
+
+## 18/12/2026 — Renovación del Match Center 2D
+
+- [x] El marcador distingue local y visita con los escudos disponibles y los colores de las camisetas. Incluye reloj, tiempo añadido, barra de progreso y estado del partido. Durante una jugada, el resultado y las estadísticas esperan al desenlace.
+- [x] La cancha ocupa más altura. Se mejoraron los dorsales, el balón, los arcos y el aviso del descanso. Las posiciones en la vista 2D siguen siendo estimaciones basadas en los eventos de la simulación.
+- [x] La cronología muestra primero las jugadas recientes. Las barras comparan posesión, tiros, tiros al arco, goles esperados, córners y tarjetas amarillas. Las órdenes tácticas pendientes se destacan en amarillo.
+- [x] **Cambios** permite ver a todos los titulares y suplentes disponibles. En 1024 × 768 y 1366 × 768, al 125 % de escala, antes solo se podían seleccionar tres titulares. Ahora se puede elegir al último de cada lista. Hay que seleccionar a quien sale y a quien entra antes de confirmar. **Cancelar** descarta esa selección.
+- [x] Pasaron las 305 pruebas del proyecto y 77 comprobaciones de interfaz. Se probaron las listas y los controles a 800 × 600, 1024 × 768, 1366 × 768 y 1920 × 1080. También se verificaron la reproducción de un gol, las órdenes tácticas y los cambios durante la pausa y el descanso. La validación por consola terminó sin errores ni advertencias.
+- [x] Se respaldaron y verificaron los ejecutables de la raíz y de `build-ci/bin/`. Los 17 archivos de `saves/` y los 92 de escudos conservaron su contenido durante la instalación. Se abrió **Chilean Footballito** y la ventana respondió.
+
+## 18/12/2026 — Movimiento de los jugadores y del balón en el Match Center 2D
+
+- [x] La cancha dibuja posiciones intermedias a 1×, 2× y 4×. Cada partido conserva su propio estado de movimiento. La pausa congela la animación y el cambio de campo invierte el sentido del ataque.
+- [x] El receptor se desmarca, el segundo delantero acompaña, el central cubre y el arquero reacciona al tiro. La separación entre los jugadores facilita la lectura de los dorsales. Los centros tienen altura y una sombra indica la posición del balón sobre el césped.
+- [x] Cada remate y su desenlace se reproducen juntos cuando coinciden el minuto, la zona y el equipo atacante. Se corrigió el sentido de las atajadas y la ubicación del lanzador en el córner. La vista estima los recorridos a partir de los eventos del motor. Se conservan las reglas y el formato de guardado.
+- [x] Pasaron 315 pruebas del proyecto y 92 comprobaciones de interfaz. La consola terminó sin errores ni advertencias. Se generó una muestra local de 216 cuadros en `build-ci/Jugadas-2D.gif` con un gol, un córner y una atajada de prueba.
+- [x] Se respaldaron y verificaron los ejecutables de la raíz y de `build-ci/bin/`. Los 17 archivos de `saves/` y los 92 de escudos conservaron su contenido durante la instalación. Se abrió **Chilean Footballito** y la ventana respondió.
+
+## 18/12/2026 — Formaciones de ambos clubes en la cancha 2D
+
+- [x] El marcador muestra el esquema junto a **Local** y **Visita**. La cancha y el editor de Tácticas comparten las cinco opciones de formación (4-4-2, 4-3-3, 3-5-2, 5-3-2 y 3-4-3).
+- [x] Cada equipo conserva el orden de su once inicial al cambiar de campo. Los pases, los desmarques y las coberturas se adaptan al número de defensas, volantes y delanteros.
+- [x] Las sustituciones de ambos clubes se muestran en el minuto de la jugada. El suplente ocupa el puesto de quien sale. Una expulsión o una lesión sin relevo deja el puesto libre. Los movimientos siguen siendo estimaciones y los dorsales se asignan según el orden de la plantilla. Se conservan las reglas de simulación y el formato de guardado.
+- [x] Pasaron 324 pruebas del proyecto y 100 comprobaciones de interfaz. Se probaron las 25 combinaciones de esquemas y cuatro tamaños de ventana. La validación de los 88 clubes terminó sin errores ni advertencias. Se guardó una captura de Colo-Colo con 4-3-3 y Universidad de Chile con 5-3-2 en `build-ci/Formaciones-2D.png`.
+- [x] Se respaldaron e instalaron los ejecutables de la raíz y de `build-ci/bin/`. Se verificó que los 17 archivos de partidas y los 92 de escudos conservaran su contenido. Se abrió **Chilean Footballito** y la ventana respondió.
+
+## 18/12/2026 — Nombres, goleadores y cambios de formación durante el partido
+
+- [x] La cancha identifica con dorsal, nombre y color de camiseta al jugador que conduce el balón o da el pase. El rematador y el asistente corresponden a los jugadores que identifica el motor cuando sus datos están disponibles. Los desplazamientos y los pases entre incidencias siguen siendo estimados.
+- [x] Al entrar el balón se destaca al goleador con un doble círculo y un aviso con su nombre y el minuto. El aviso se conserva durante la pausa y se retira sin interrumpir el partido.
+- [x] En **Pausar** o durante el descanso se puede elegir una de las cinco opciones de **Formación**. El verde identifica el esquema actual y el amarillo la orden pendiente. Al volver a elegir el esquema actual se cancela esa orden. Con **Continuar**, la nueva formación se aplica en el siguiente corte táctico o al salir del descanso y rige solo para el partido en curso.
+- [x] El cambio de esquema se puede combinar con mentalidad, instrucciones y una sustitución. Se corrigió la pérdida de una sustitución preparada al volver a ajustar la táctica.
+- [x] Pasaron 332 pruebas del proyecto y 122 comprobaciones de interfaz. Se probaron ambos lados, el descanso, una sustitución por lesión junto con otra manual, las tres velocidades y cuatro tamaños de ventana. Los 88 clubes pasaron la validación sin errores ni advertencias.
+- [x] Se respaldaron e instalaron los ejecutables. Se abrió **Chilean Footballito** y la ventana respondió. Los 17 archivos de partidas y los 92 de escudos conservaron su contenido. Las capturas de prueba están en `build-ci/Tactica-2D.png`, `build-ci/Goleador-2D.png` y `build-ci/Segundo-tiempo-2D.png`.
+
+## 18/12/2026 — Consultar el nombre de cualquier jugador en la cancha
+
+- [x] Al pulsar el dorsal de un jugador local o visitante aparece su nombre junto a la ficha, con el número y el color de la camiseta. Un aro celeste señala al elegido. La consulta funciona en juego y en pausa, incluso si el futbolista está lejos del balón.
+- [x] La etiqueta sigue al jugador. Pulsar otro dorsal cambia la selección. Pulsar el mismo o el césped la cierra. Se limpia al salir el futbolista, abrir el panel de cambios o llegar al descanso.
+- [x] Pasaron 337 pruebas del proyecto y 232 comprobaciones de interfaz. Se pulsaron los 22 dorsales en cuatro tamaños de ventana. Se verificaron los números repetidos entre equipos, los arqueros, la pausa y la expulsión del seleccionado. Los 88 clubes pasaron la validación sin errores ni advertencias.
+- [x] Se respaldaron e instalaron los ejecutables y se abrió **Chilean Footballito**. La ventana respondió y se comprobó la integridad de los 109 archivos de partidas y escudos. Las capturas están en `build-ci/Consulta-dorsal-2D.png` y `build-ci/Consulta-arquero-2D.png`.
+
+## 18/12/2026 — Nota y estadísticas al consultar un dorsal
+
+- [x] Al pulsar un dorsal de cualquiera de los dos equipos aparece una ficha con el nombre, el puesto en la formación y la nota del partido. Muestra atajadas para el arquero, tiros y goles para los jugadores de campo y una amarilla cuando corresponde.
+- [x] La nota parte de 6,5 y usa el sistema de valoración del juego. La ficha respeta el minuto visible y espera a que termine la reproducción antes de incluir las incidencias de ese minuto. Los datos se separan por club y por jugador. Si dos compañeros se llaman igual y el evento no identifica a cuál corresponde, la ficha omite ese evento.
+- [x] Pasaron 342 pruebas del proyecto y 244 comprobaciones de interfaz en cuatro tamaños de ventana. La validación de los 88 clubes terminó sin errores ni advertencias. Se guardaron capturas en `build-ci/Ficha-jugador-2D.png` y `build-ci/Ficha-arquero-2D.png`.
+- [x] Se respaldaron e instalaron los ejecutables y se abrió **Chilean Footballito**. La instalación conservó los 109 archivos de partidas y escudos, incluidos el último guardado de Cobreloa y su copia de seguridad.
+
+## 18/12/2026 — Energía, cambios desde la ficha y formaciones de los clubes
+
+- [x] Al pulsar cualquier dorsal, el aro celeste sigue al futbolista y la ficha queda fija debajo de **Últimas jugadas**. Así los otros dorsales siguen accesibles. La barra y el porcentaje muestran la energía de cada jugador respecto de su resistencia. Se actualizan cuando el motor aplica el desgaste y respetan el minuto visible durante las repeticiones. La barra es verde desde el 75 %, amarilla entre el 55 % y el 74 % y rojiza por debajo del 55 %.
+- [x] **Cambiar** pausa el partido y selecciona al jugador propio que sale. El usuario elige al suplente y pulsa **Confirmar cambio** o **Cancelar**. El panel muestra la energía de titulares y suplentes. El acceso directo respeta los cinco cambios, las órdenes pendientes y la disponibilidad del banco.
+- [x] La IA elige entre 4-4-2, 4-3-3, 3-5-2, 5-3-2 y 3-4-3 según la plantilla disponible, el estilo del técnico, las preferencias del club y el rival. Puede repetir esquema o coincidir con otro equipo. La elección se usa en liga, otras divisiones, copa y amistosos. La previa muestra la formación probable. Se respetan los equipos humanos y los onces guardados. Al cargar una liga antigua con todos sus clubes automáticos en 4-4-2 se distribuyen los esquemas.
+- [x] La carrera de prueba tuvo 90 clubes con formaciones válidas, incluidos dos de la liga experimental. En cada una de las cinco divisiones chilenas se utilizaron los cinco esquemas. Se comprobó con la misma semilla que la nueva elección de formaciones cambia un resultado en la prueba de liga activa. La prueba ahora verifica también los esquemas de los cuatro clubes, los goles y los puntos.
+- [x] Pasaron 345 pruebas del proyecto y 443 comprobaciones de interfaz en cuatro tamaños de ventana. La validación de 88 clubes chilenos y 2151 jugadores terminó sin errores ni advertencias. Capturas de prueba en `build-ci/Energia-2D.png` y `build-ci/Cambio-directo-2D.png`.
+- [x] Se respaldaron los ejecutables anteriores, se instalaron las nuevas versiones y se comprobaron las copias mediante SHA-256. Se abrió **Chilean Footballito** y la ventana respondió. Los 109 archivos de partidas y escudos se conservaron sin cambios.
+
+## 19/12/2026 — Dirección del partido, jornada en vivo y resumen final
+
+- [x] **Asistente técnico.** Avisa de una amarilla o de energía inferior al 65 %. Busca un suplente disponible del mismo puesto. **Ver cambio** prepara la pareja y pausa el partido. El usuario puede confirmar, cancelar o ignorar el aviso.
+- [x] **Rivales.** La IA puede cambiar su formación desde el descanso según la diferencia de goles y los minutos que quedan. El visor anuncia el cambio al cerrar el tramo y lo refleja en la siguiente fase.
+- [x] **Movimiento 2D.** Se añadieron desmarques diagonales, coberturas, apoyos al recibir, trayectorias curvas de pase y desplazamientos de los arqueros según el ángulo del balón. Cada mitad arranca desde la formación. La animación representa las jugadas del motor.
+- [x] **Partidos.** El calendario no asigna horarios. Se consideran simultáneos los partidos del mismo día. La pestaña presenta los goles al llegar a su minuto y usa el mismo resultado registrado en el historial. Incluye los encuentros de liga de las otras divisiones.
+- [x] **Tabla.** Se proyecta la clasificación de la división o grupo sobre una copia con los criterios oficiales de desempate. Se destaca al club del usuario. Los amistosos no suman puntos.
+- [x] **Órdenes individuales.** Pulsar un dorsal propio y elegir **Órdenes** abre las opciones **Atacar más**, **Quedarse**, **Marcar** y **Normal**. Para marcar se pulsa el dorsal rival. Las órdenes se aplican desde el siguiente corte, afectan la participación ofensiva y los movimientos, y terminan al salir el jugador o su marca. Se conservan los atributos originales.
+- [x] **Resumen.** La figura y las notas de los dos equipos incluyen a titulares y suplentes que participaron. Se puede alternar entre **Cronología** y **Jugadas clave**. Los registros antiguos conservan las notas e incidencias que guardaron en su momento.
+- [x] **Cambios por lesión.** Una simulación permitió un sexto relevo. Se corrigieron el límite de cinco, la selección del banco original y el bloqueo de reingresos. Se actualizaron los marcadores de referencia de la liga activa al eliminar los reingresos y se añadieron comprobaciones sobre 32 simulaciones.
+- [x] **Verificación.** Pasaron 350 pruebas del proyecto y 514 comprobaciones de interfaz en cuatro tamaños. La tabla al minuto 90 y los marcadores de una jornada de prueba coincidieron con los resultados oficiales. Se validaron 88 clubes chilenos y 2151 jugadores sin errores ni advertencias.
+- [x] **Instalación.** Se respaldaron los ejecutables anteriores, se verificaron las copias mediante SHA-256 y se abrió el juego. Los 109 archivos de guardados y escudos se conservaron. Se guardaron capturas de prueba en `build-ci/Tabla-vivo-2D.png`, `build-ci/Jornada-2D.png`, `build-ci/Ordenes-2D.png`, `build-ci/Marcar-2D.png` y `build-ci/Resumen-real-2D.png`.
+
+## 19/12/2026 — Horarios y decisiones en el Match Center 2D
+
+- [x] **Fecha y hora.** El calendario, la previa y el partido muestran el turno de liga o amistoso de las 12:00, 15:30, 18:00 o 20:30. Se calcula a partir de la temporada, la jornada y el club local, sin cambiar el formato del guardado.
+- [x] **Partidos y Tabla.** Los encuentros anteriores aparecen como finalizados. En los del mismo turno, el marcador avanza con el minuto visible. Los posteriores muestran su hora y todavía no aportan puntos ni partidos jugados a la tabla provisional.
+- [x] **Órdenes y sustituciones.** El motor del partido en vivo avanza minuto a minuto. Las decisiones se aplican en la siguiente interrupción. También se simulan saques de banda cada tres minutos para limitar la espera. La simulación automática conserva sus seis tramos.
+- [x] **Cambios múltiples.** En pausa, abrir **Cambios**, elegir quién sale y quién entra y pulsar **+ Otro cambio** para preparar hasta tres parejas. Se pueden deshacer o cancelar antes de confirmar. El máximo sigue siendo cinco relevos por equipo.
+- [x] **Tiempo añadido.** Cada mitad tiene de uno a ocho minutos adicionales según goles, lesiones, sustituciones y expulsiones. Se juegan y pueden cambiar el resultado. Los córneres del descuento se registran en la misma interrupción que el remate.
+- [x] **Charla opcional al descanso.** **Motivar** refuerza la moral, sobre todo al ir perdiendo. **Felicitar** favorece el orden defensivo y la salida bajo presión. **Exigir** potencia el ataque a costa de la defensa. El efecto dura la segunda mitad.
+- [x] **Repetición.** **Repetir gol** reconstruye en 2D el último gol mostrado. Antes del primer gol, **Repetir** permite revisar un remate. Se vuelve automáticamente o con **Volver** y se conserva la pausa anterior.
+- [x] **Clima.** La franja superior de la cancha muestra la hora y las condiciones. La lluvia dificulta jugar bajo presión, el viento reduce los pases que rompen líneas y el calor aumenta el efecto del cansancio.
+- [x] **Sonido.** El audio de hinchada, silbato, reacción ante ocasiones y celebración se genera en el juego. Respeta el volumen y se puede silenciar con **Sonido** durante ese partido.
+- [x] **Verificación.** Pasaron las 355 pruebas del proyecto y 592 comprobaciones adicionales de interfaz, audio y simulación en una copia aislada. Se revisaron cuatro tamaños de ventana. En una serie de 40 partidos entre Colo-Colo y Universidad de Chile hubo 119 goles, 8 en el descuento. Windows aceptó el formato PCM y se probó el silencio sin reproducir audio por los altavoces. La validación de 88 clubes y 2151 jugadores terminó sin errores ni advertencias.
+- [x] **Instalación local.** Se respaldaron y comprobaron los seis ejecutables de la raíz y de `build-ci/bin`. El juego abrió y respondió. Se conservaron 109 archivos de partidas y escudos. Las capturas están en `build-ci/Charla-2D.png`, `build-ci/Cambios-multiples-2D.png`, `build-ci/Repeticion-2D.png` y `build-ci/Horarios-2D.png`.
+
+## 19/12/2026 — Repeticiones en el resumen final
+
+- [x] **Repeticiones 2D.** Al terminar un partido dirigido en vivo, el resumen ofrece un visor con los remates de ambos clubes. Las pestañas **Todas**, **Goles** y **Atajadas** permiten elegir la jugada. Una atajada identifica al arquero y al rematador. El gol muestra al anotador y, cuando se conoce, al asistente.
+- [x] **Reproducción.** Cada jugada conserva el minuto de descuento y la alineación de ese momento, incluidos cambios, expulsiones y modificaciones de esquema. Se puede pausar, reiniciar, cambiar entre 1× y ½× y pulsar un dorsal para consultar el nombre.
+- [x] **Navegación.** Espacio pausa y continúa. Las flechas izquierda y derecha o la rueda cambian de jugada. Escape y **Volver al resumen** restauran las pestañas y la posición del informe.
+- [x] **Alcance.** Son reconstrucciones en memoria del partido recién dirigido. La galería se cierra con el resumen. No se modifica el formato de las partidas ni se generan jugadas para informes antiguos o encuentros sin remates registrados.
+- [x] **Verificación.** Pasaron 358 pruebas del proyecto y 708 comprobaciones adicionales en una copia aislada. En 40 partidos simulados se recuperaron 119 goles, 349 atajadas y 673 remates desviados. Cada uno de los 1141 remates se registró una sola vez, incluidos 104 en el descuento. Se comprobó la interfaz en cuatro tamaños y el uso de recursos gráficos durante 115 fotogramas.
+- [x] **Instalación local.** Se respaldaron los ejecutables anteriores y se comprobaron las copias instaladas. Se conservaron los 109 archivos de guardados y escudos. Se dejaron capturas en `build-ci/Galeria-goles-2D.png` y `build-ci/Galeria-atajadas-2D.png`.
+
+## 19/12/2026 — Gestión del club
+
+- [x] En **Directiva → Gestión** se reúnen seis apartados. También se llega al vestuario por **Plantilla → Hablar** y al estadio por **Finanzas → Estadio**.
+- [x] **9. Prensa.** Antes y después de amistosos, liga y copa se puede responder una vez u omitir la conferencia. Las respuestas cambian la moral, la confianza de la directiva o el estrés del entrenador. La copa se resuelve al cerrar el domingo.
+- [x] **10. Vestuario.** Cada jugador puede conversar una vez al día. Se puede animarlo, pedirle que compita o prometer dos titularidades en los tres próximos partidos oficiales para los que esté disponible. Las peticiones de un puesto y los compromisos se muestran primero. Cumplir o fallar afecta a la confianza y al ánimo.
+- [x] **11. Historia.** La mayor victoria y la mejor racha invicta se calculan con los resultados oficiales que conserva la partida. Se muestran títulos y goleadores del club. Los goles individuales se acumulan desde esta actualización.
+- [x] **12. Premios.** Al cambiar de mes se reconocen jugador, entrenador, arquero y juvenil de hasta 21 años por división, según sus actuaciones en liga. Solo se entregan categorías con candidatos.
+- [x] **13. Estadio.** Se puede renombrar el recinto o dejar el campo vacío para volver al nombre original. El aforo es simulado. Se pueden comparar tres tarifas y confirmar ampliaciones de 2500 plazas hasta nivel 5. La asistencia y la recaudación se fijan en cada partido de liga en casa. La taquilla se acredita al cierre de la semana.
+- [x] **14. Entrenador.** Los partidos oficiales otorgan 15 XP por victoria, 10 por empate y 6 por derrota. Un título suma 25 XP. Cada 50 XP se gana un punto para táctica, liderazgo o preparación física, con cinco niveles por habilidad. El cuerpo técnico y las ampliaciones muestran el coste antes de confirmar.
+- [x] **Pruebas.** Pasaron las 365 pruebas del proyecto y 732 comprobaciones adicionales en un entorno aislado. Al simular 39 días de carrera se comprobaron seis conferencias previas y seis posteriores, además de 20 premios entre las cinco divisiones. Se abrió una copia de la carrera de Cobreloa y se guardó en otro archivo. Al recargar se conservaron el equipo, el número de partidos históricos y el nombre nuevo del estadio. La validación de plantillas revisó 88 equipos y 2151 jugadores sin errores ni advertencias.
+- [x] **Instalación local.** Se respaldaron y verificaron los ejecutables. Se conservaron sin cambios 109 archivos de partidas y escudos. Las seis capturas de la carrera de prueba están en `build-ci/Gestion-club-*.png`.
+
+## 19/12/2026 — Compilación de Chilean Footballito en Windows
+
+- [x] **Inicio.** `build.bat` usa `tools/build.ps1`. Un doble clic compila y abre el juego. `--verify` compila los tres ejecutables, ejecuta las pruebas y valida sin abrir el juego. `--no-run` omite toda ejecución posterior.
+- [x] **Compilación.** Se reutiliza el generador de `build-ci`, con hasta cinco trabajos simultáneos por defecto. La ruta directa con `g++` y `windres` incluye el icono, las bibliotecas de Windows, el modo consola y las tres fuentes de pruebas. Sus binarios se aíslan en `build-ci/fallback/bin`.
+- [x] **Instalación.** El script solo actualiza los ejecutables solicitados que cambiaron una vez superadas las comprobaciones elegidas. Las versiones anteriores de la raíz se guardan en `build-ci/backups/<fecha-hora>`. Si el archivo está en uso, se avisa y se conserva. Los errores de CMake, pruebas o validación interrumpen el proceso y se devuelven a la consola.
+- [x] **Verificación.** En una copia aislada se ejecutó dos veces `build.bat --verify`. Pasaron 365 pruebas y la auditoría de 88 equipos y 2151 jugadores. La segunda compilación reutilizó los binarios. También se compiló el juego gráfico completo con `g++` directo. El proyecto de prueba de `tests/build_windows.ps1` comprobó los errores de CTest, validación y pruebas directas, el bloqueo de un ejecutable y la integridad de los respaldos.
+
+## 19/12/2026 — Actualización de planteles
+
+- [x] **Descarga y comparación.** Se añadió `actualizar_planteles.bat` para elegir un Python con las dependencias. `scrape_transfermarkt.py` permite seleccionar temporada, división o club. La vista previa incluye altas, bajas, cambios de datos, dorsales, nacionalidades e identificadores. El lector distingue los apellidos de los nombres de las posiciones.
+- [x] **Protección de datos.** `--check-local` valida los clubes activos. `--from-dir` acepta CSV sin conexión. `--apply` revisa la comparación antes de instalar, respalda archivos modificados y revierte una escritura interrumpida. El listado de equipos conserva los alias y solo cambia al importar una división completa.
+- [x] **Comprobación.** Pasaron 14 pruebas del importador. Se reconocieron los 46 clubes de las tres categorías profesionales en las páginas de muestra. La base original pasó con 88 equipos y 2151 jugadores. En una copia aislada se importó un plantel de Colo-Colo de 26 jugadores y el validador del juego revisó 2149 jugadores sin errores ni advertencias. Se conservaron los archivos de liga y guardados originales.
+- [x] **Revisión de posiciones.** Las fichas de [Alan Medina](https://www.transfermarkt.es/alan-medina/profil/spieler/599482) y [Javier Medina](https://www.transfermarkt.es/javier-medina/profil/spieler/1128412) confirman que son extremos derechos. Se corrigieron a DEL y Right Winger en CSV, JSON y TXT. Se respaldaron los originales.
+- [x] **Contraste de fuentes.** Se reintentaron los enlaces originales. Transfermarkt exigió verificación humana (405) y En El Camarín devolvió 520. La nueva opción `--contrastar` comprueba la lista de [Cobreloa](https://cobreloa.cl/list/plantel-2026/) y las tablas de 3Division.cl. En la muestra de diciembre se leyeron 29 dorsales y 26 nacionalidades. Se identificaron 18 coincidencias exactas por nombre y una posible coincidencia. Las diferencias quedaron en `build-ci/Planteles-2026/contraste-2026` sin instalar altas ni bajas.
+- [x] **Zonas de Tercera B.** Las tablas confirman 14 clubes en Tercera A y 28 en B. Se corrigió el orden de `teams.txt` para las carreras nuevas. Provincial Talagante y Tricolor Municipal quedan en el norte. EFC Conchalí y Gasparín FC quedan en el sur. Se verificaron los 14 integrantes de cada zona.
+- [x] **Pruebas finales.** Pasaron 17 pruebas del importador y 365 del juego. La auditoría de 88 equipos y 2151 jugadores terminó sin errores ni advertencias.
+- [x] **Nueva carrera en Windows.** Los siete archivos de datos actualizados y los tres informes de contraste conservaban permisos privados de la carpeta temporal. Se restauró la lectura desde la cuenta del jugador sin cambiar su contenido. El importador ahora crea la copia final en la carpeta de destino antes del reemplazo. Pasaron las 18 pruebas del importador. Se abrió el formulario de nueva carrera y se verificaron las cinco divisiones, 88 clubes y 2151 jugadores desde la cuenta del jugador sin errores ni advertencias.
+- [ ] **Datos individuales pendientes.** Contrastar las edades de las fichas de Cobreloa y las nóminas individuales de las dos Terceras cuando se disponga de datos completos. Las tablas de posiciones verifican los clubes y sus zonas. Los planteles disponibles se conservaron.
+
+## 19/12/2026 — Dorsales, perfiles y encargados
+
+- [x] **Plantilla y Cantera.** Desde Ficha → Dorsal y perfil se pueden editar el dorsal, la nacionalidad, el puesto dentro de la línea de juego y las posiciones secundarias. La ficha incluye 18 banderas y muestra el país como desconocido cuando falta. Los dorsales se mantienen en la cancha, al cambiar jugadores y en las repeticiones.
+- [x] **Cobreloa.** Se incorporaron en CSV, JSON y TXT los dorsales y países de las 18 coincidencias por nombre con la [lista de 2026 del club](https://cobreloa.cl/list/plantel-2026/). Se conservaron el plantel, las edades y las posiciones originales. Respaldo en `data/LigaChilena_respaldos/20261219-232419-317059`.
+- [x] **Tácticas.** Encargados permite elegir al capitán y a los responsables de penales, tiros libres y córneres. Se comprueba quién sigue jugando. El asistente ordena a los jugadores por banda y respeta los puestos seleccionados manualmente.
+- [x] **Trayectoria.** Se guardan pasos por clubes, cesiones y regresos. Las partidas antiguas completan campos nuevos por coincidencia de club, nombre y línea de juego. La extensión opcional `PROFILE1` permite conservar ediciones al volver a cargar.
+- [x] **Comprobación.** Pasaron 369 pruebas y la validación de 88 clubes y 2151 jugadores sin errores ni advertencias. En una carrera temporal se comprobó el cambio de dorsal del 4 al 99, la selección de encargados y la persistencia. Las copias de las dos carreras de Cobreloa recuperaron 17 y 18 perfiles con país y dorsal. Ambas volvieron a cargar con el mismo club, semana, temporada, puntos, presupuesto y plantilla. Los originales conservaron sus huellas de archivo.
+- [x] **Instalación.** Se verificaron los tres ejecutables de la raíz. Respaldo en `build-ci/backups/20261219-233636-229`. Capturas de la prueba en `build-ci/qa-plantel-191226-2327`.
+- [ ] **Datos por completar.** Incorporar los dorsales y nacionalidades restantes cuando existan fuentes verificables. Los números automáticos y las posiciones secundarias sugeridas son datos del juego. La trayectoria se limita a los clubes registrados en la carrera.
+
+## 20/12/2026 — Copa Chile y Supercopa de Chile
+
+- [x] **Copa Chile.** La implementación coincide con las bases 2026. Participan 32 clubes de Primera y Primera B en ocho grupos regionales de cuatro, con seis jornadas de ida y vuelta. Los dos primeros avanzan a octavos, cuartos y semifinales de ida y vuelta. La final se juega a partido único en sede neutral.
+- [x] **Grupos y partidos.** Se puede abrir Copas desde Liga y Calendario y consultar las ocho tablas, las seis jornadas, los cruces de ida y vuelta y la final. El modo detallado permite dirigir los partidos. Los resultados de copa no suman puntos ni goles a la tabla de liga.
+- [x] **Supercopa.** Se juega al cierre de temporada entre los campeones de Primera y Copa Chile. En caso de doblete entra el subcampeón de Primera. Cuando la liga del usuario tiene menos jornadas, se completan los partidos de Primera que faltan antes de decidir el título.
+- [x] **Premiación y guardado.** Se conservan los cruces, los resultados y el palmarés. La entrega del trofeo se puede repetir. Las carreras que ya jugaron su copa local conservan ese formato hasta la próxima temporada. Cargar una copa terminada ya no la reinicia.
+- [x] **Sanciones y lesiones.** Se descuentan las sanciones de los clubes de otras divisiones y de los partidos de copa. En carreras con Copa Chile se distribuye el riesgo de lesión del partido entre sus seis tramos.
+- [x] **Copa de la Liga.** Se incorporaron los 16 clubes de Primera en cuatro grupos, seis partidos por club, semifinales de ida y vuelta y final a partido único. El campeón se guarda como clasificado para la Supercopa siguiente y la tabla usa puntos, diferencia de gol, victorias, goles, goles de visita y disciplina como desempates.
+- [x] **Supercopa de enero.** La edición 2026 quedó programada para el 20, 21 y 25 de enero en Sausalito. La edición 2027 queda programada para el 19, 20 y 24 de enero en Francisco Sánchez Rumoroso. Se guardan las semifinales, la final, la sede y los cuatro clasificados.
+- [x] **Guardado y compatibilidad.** Las partidas antiguas conservan la Copa Chile que ya tenían. Las partidas nuevas incorporan el estado de la Copa de la Liga y de la Supercopa sin reescribir los resultados existentes.
+- [x] **Compilación en Windows.** Se retiraron las funciones sin uso del formato antiguo de Segunda División. Al recompilar `season_transition.cpp` para los tres objetivos de `out/build` ya no aparece el aviso `-Wunused-function`.
+- [x] **Verificación.** La validación de 88 clubes y 2.151 jugadores terminó sin errores ni avisos. Se verificaron los 32 participantes, las ocho tablas, las seis jornadas de grupos, las llaves de ida y vuelta y la final única.
+- [x] **Compatibilidad e instalación.** Se comprobó la carga y el guardado sobre copias de las dos partidas de Cobreloa. La de la semana 6 conservó su ronda y la de la semana 1 recibió los 88 clubes. Se verificaron los tres ejecutables instalados. Respaldo en `build-ci/backups/20261220-133104-801` y comprobaciones en `build-ci/qa-copas-201226-1314`.
+- [ ] **Competiciones internacionales.** La Libertadores, la Sudamericana y sus cupos quedan pendientes hasta que existan las demás ligas.
+
+## 21/12/2026 — Copa de la Liga y Supercopa de enero
+
+- [x] **Copa Chile actualizada.** Se reemplazó el formato antiguo de 88 clubes por el formato vigente de 32 clubes, ocho grupos, ida y vuelta y final única. La pestaña **Liga → Copas** muestra los grupos, cruces y tablas.
+- [x] **Copa de la Liga jugable.** Se mantienen sus 16 clubes, cuatro grupos, seis partidos por club, semifinales de ida y vuelta, final y clasificación a la Supercopa.
+- [x] **Supercopa con fechas reales.** Se incorporaron las dos semifinales y la final de enero, con fechas 2026 y 2027, hora de inicio a las 19:00 y sedes neutrales.
+- [x] **Calendario y descanso.** Los partidos se integran al calendario del club, respetan 72 horas entre inicios y no alteran los puntos de la liga.
+- [x] **Pruebas.** Pasaron 378 pruebas y la auditoría de 88 clubes y 2.151 jugadores. Las simulaciones cubrieron las cinco divisiones, los guardados entre rondas y la interfaz de Copas.
+- [x] **Capturas.** La prueba visual quedó en `build-ci/qa-super-201226-1430`, con las vistas de calendario, Supercopa y Copa de la Liga.
+
+## 20/12/2026 — Descanso entre partidos de liga y copa
+
+- [x] **Calendario.** Los clubes tienen un mínimo de 72 horas entre inicios de partido en liga, Copa Chile y Supercopa. El cálculo incluye el horario del visitante, el cambio de semana y los partidos ya jugados. Los partidos de liga se reprograman dentro de la misma jornada y los clubes con pase directo no reservan fecha de copa.
+- [x] **Miércoles de copa.** La primera eliminatoria de 2026 se programa para el 4 de febrero a las 20:30. En temporadas de 26 o 30 fechas se usan las semanas 2, 6, 10, 14, 18, 22 y 26. En la de 13 fechas corresponden las semanas 2, 3, 5, 7, 9, 11 y 13. En las carreras anteriores se conservan las rondas ya jugadas.
+- [x] **Cierre.** Al finalizar una división corta se simulan automáticamente las fechas que quedan en Primera con sus respectivos días de juego y recuperación. La Supercopa tiene su propio miércoles y la temporada siguiente empieza el lunes posterior.
+- [x] **Preparación.** Recuperación diaria de condición física y fatiga. La IA favorece a jugadores frescos cuando hay partidos cercanos. La alineación de los clubes humanos sigue bajo el control de sus entrenadores.
+- [x] **Interfaz.** Calendario incluye la copa en los próximos partidos, muestra el descanso y marca los aplazamientos. Se amplió la columna de fecha y hora. Jugar copa permite completar el encuentro del miércoles sin avanzar el día ni repetirlo tras volver a cargar.
+- [x] **Verificación.** Pasaron las 378 pruebas y la auditoría de 88 clubes y 2.151 jugadores. En dos temporadas por división se comprobaron los intervalos de descanso sin ninguno inferior a 72 horas. Las ligas mantuvieron partidos los siete días de la semana. En una copia de Cobreloa se comprobaron la interfaz y el descanso hasta el partido de liga. Las dos partidas originales conservaron su contenido.
+- [x] **Instalación.** Se verificaron los tres ejecutables locales. Respaldo en `build-ci/backups/20261220-135202-991`. Pruebas y capturas en `build-ci/qa-descanso-201226-1343`.
+- [ ] **Seguimiento.** Recoger la experiencia del usuario sobre el cansancio y las rotaciones en semanas de doble partido.
+
+<a id="estado-del-proyecto-20261217"></a>
+<a id="estado-del-proyecto-20261218"></a>
+<a id="estado-del-proyecto-20261219"></a>
+
+<a id="estado-del-proyecto-20261220"></a>
+
+## 20/12/2026 — Resumen y pendientes de Chilean Footballito
+
+- [x] **Publicado en GitHub.** El 13 de diciembre se publicó `5a34c5f` en `main`. Incluye las ventanas personalizadas, los ajustes del Match Center 2D, las mejoras de rendimiento y la navegación por páginas en Fichajes. Esa versión pasó 266 pruebas.
+- [x] **Instalado localmente.** Después de esa publicación se completaron el buscador de Fichajes, los filtros y el seguimiento, el orden por columnas, la comparación de jugadores, el nombre **Chilean Footballito**, la ficha con evolución e historial, la cancha interactiva con avisos y relevos sugeridos, las dos alineaciones por club, el ajuste del desplazamiento, el comparador con consejo del asistente, el informe táctico del próximo rival, el calendario de liga de lunes a domingo, la pretemporada de enero, el selector de entrenamiento individual y la renovación de Cantera. El Match Center 2D incorpora la nueva interfaz, las jugadas animadas, las fichas con nota, estadísticas, energía y cambio directo al pulsar un dorsal, el aviso de gol y los cambios de formación durante el partido. Los clubes de la IA eligen entre cinco esquemas según el plantel y el rival. El partido incorpora el asistente, la reacción táctica del rival, nuevos movimientos, las órdenes individuales, los marcadores simultáneos, la tabla provisional y el resumen con notas de ambos clubes. Se incorporaron horarios, órdenes en la siguiente interrupción, cambios múltiples, descuento jugable, charlas de vestuario, repeticiones, clima variable y sonido de estadio. El resumen final incluye una galería 2D de goles, atajadas y remates con cámara lenta. Se añadió Gestión del club con prensa, vestuario, historia, premios, estadio y desarrollo del entrenador. Se agregaron dorsales personalizables, nacionalidades, puestos específicos y secundarios, trayectoria por clubes y encargados de balón parado. Se añadieron la Copa Chile, la Copa de la Liga, la Supercopa y las premiaciones. Se añadieron el descanso de 72 horas, la reprogramación de liga, la recuperación diaria y la rotación de la IA. La versión local pasó 378 pruebas, sin fallos.
+- [x] **Prueba en la partida habitual.** El usuario confirmó que el desplazamiento en Tácticas funciona bien tras corregir el destello blanco.
+- [ ] **Comparador en la partida habitual.** Recoger la opinión del usuario sobre la comparación de Principal y Rotación y la recomendación del asistente.
+- [ ] **Informe del rival en la partida habitual.** Recoger la experiencia del usuario con la vista previa y la aplicación del plan.
+- [ ] **Calendario en la partida habitual.** Recoger la opinión del usuario sobre el reparto de partidos y el filtro **Esta jornada**.
+- [ ] **Pretemporada.** Recoger la opinión del usuario sobre el ritmo de enero, los amistosos y la elección del entrenamiento semanal.
+- [ ] **Entrenamiento individual.** Recoger la opinión del usuario sobre el selector y los consejos del cuerpo técnico.
+- [ ] **Cantera.** Recoger la opinión del usuario sobre la lista, la evolución y la tarjeta individual en su partida habitual.
+- [ ] **Match Center 2D.** Recoger la opinión del usuario sobre los consejos, la marca individual, los movimientos después del descanso, la tabla provisional y la lectura del resumen al jugar su propia carrera.
+- [ ] **Experiencia en el estadio.** Probar en la partida habitual el volumen de la hinchada, el silbato y las celebraciones, el ritmo de las interrupciones y la facilidad para confirmar varios cambios y repetir un gol.
+- [ ] **Repeticiones en la partida habitual.** Recoger la opinión del usuario sobre los filtros y la cámara lenta del resumen final.
+- [ ] **Gestión del club en la partida habitual.** Recoger la opinión del usuario sobre las conferencias, las solicitudes del vestuario, las tarifas y la progresión del entrenador.
+- [ ] **Próxima publicación.** Cuando el usuario lo solicite, incluir los cambios posteriores a `5a34c5f`, las 110 pruebas nuevas del juego, el lanzador con `tools/build.ps1`, la prueba de compilación de Windows y la documentación.
+- [ ] **Pendientes anteriores.** Siguen abiertos los 42 escudos PNG propios de clubes de Tercera A y B y las seis pruebas de dificultad aplazadas del Match Center. Los anexos anteriores conservan los demás pendientes de cada etapa.
+
+## 21/12/2026 — Compatibilidad del ejecutable con Linux
+
+- [x] **Match Center visual.** Se separó la fila del estadio y la hora de la fase de la jugada, se corrigió el marcador inicial `0 - 0` y se reorganizaron las cifras de estadísticas para evitar superposiciones.
+- [x] **CMake multiplataforma.** `FootballManagerCLI` ya se genera en Windows y en sistemas POSIX. En Linux, `FootballManager` usa el menú completo de consola porque la GUI actual depende de Win32.
+- [x] **Build reproducible.** Se añadió `tools/build-linux.sh` para configurar `build-linux`, compilar `FootballManager`, `FootballManagerCLI` y `FootballManagerTests`, ejecutar CTest y validar los datos.
+- [x] **Comprobación continua.** Se añadió `.github/workflows/linux-build.yml` con compilación, pruebas y validación en Ubuntu.
+- [x] **Regresión Windows.** Se recompilaron `FootballManager`, `FootballManagerCLI` y `FootballManagerTests`; CTest pasó (1/1) y la validación terminó con 0 errores y 0 advertencias.
+- [ ] **Pendiente de entorno.** Falta ejecutar una compilación nativa Linux en una máquina Linux/WSL disponible; el entorno actual es Windows y WSL no está habilitado.
+
+## 21/12/2026 — Verificación de la media de los jugadores
+
+- [x] **Media del XI unificada.** `Team::getAverageSkill()` ahora calcula el promedio de los 11 titulares disponibles redondeando al entero más cercano, igual que las vistas de Tácticas, Comparador y el informe del asistente. Antes ese método truncaba los decimales y podía mostrar una media un punto menor.
+- [x] **Condición física coherente.** `Team::getAverageStamina()` usa el mismo redondeo para que los indicadores de carga y descanso no dependan de la vista.
+- [x] **Verificación.** CTest pasó (1/1), la validación revisó 88 equipos y 2.151 jugadores con 0 errores y 0 advertencias. El ejecutable principal se actualizó en `FootballManager.exe`; respaldo en `build-ci/backups/20261221-182514-347`.
+- [ ] **Datos oficiales.** Los CSV actuales no traen una columna de media oficial: el `skill` del juego se deriva de valor de mercado, edad y división. Si se quieren medias oficiales por jugador, queda pendiente incorporar una fuente verificable con ese dato.
+
+## 21/12/2026 — Roles dentro de los contratos
+
+- [x] **Elección de rol.** Renovaciones y fichajes permiten elegir `Sin promesa`, `Titular`, `Cambio / rotación` o `Proyecto / cantera` antes de presentar la oferta.
+- [x] **Condiciones vinculadas.** El rol seleccionado modifica la exigencia salarial, duración, dificultad de aceptación y el seguimiento de minutos del jugador.
+- [x] **Renovaciones coherentes.** Si el jugador ya tiene una promesa, esa opción aparece inicialmente seleccionada. Elegir `Sin promesa` elimina la promesa anterior al firmar.
+- [x] **CLI y compatibilidad.** El menú de consola muestra los mismos nombres de rol. CTest pasó (1/1), la validación revisó 88 equipos y 2.151 jugadores sin errores ni advertencias.
+- [x] **Instalación.** Se actualizaron `FootballManager.exe`, `FootballManagerCLI.exe` y `FootballManagerTests.exe`; respaldo en `build-ci/backups/20261221-185346-790`.
+
+## 21/12/2026 — Rol visible al comprar un jugador
+
+- [x] **Confirmación de fichaje.** Antes de formalizar una compra se muestra el rol acordado con un nombre claro: `Titular`, `Cambio / rotación`, `Proyecto / cantera` o `Sin promesa`.
+- [x] **Rol seleccionado respetado.** Si se cambia el rol durante la negociación, la formalización usa esa última elección y no la sugerencia automática inicial.
+- [x] **Aviso posterior.** El contrato aceptado y el mensaje de fichaje guardado muestran también el rol final del jugador.
+- [x] **Verificación e instalación.** CTest pasó (1/1), la validación quedó en 0 errores y 0 advertencias. Ejecutable actualizado con respaldo en `build-ci/backups/20261221-185955-958`.
+
+## 21/12/2026 — Negociaciones con sala de negociación
+
+- [x] **Estilo Football Manager.** Las negociaciones de traspaso, contrato y renovación muestran una mesa con ronda actual, máximo de rondas y nivel de acuerdo.
+- [x] **Lectura rápida.** El nivel se etiqueta como `muy favorable`, `en camino`, `tensa` o `en riesgo`, junto a la contraoferta del club o del representante.
+- [x] **Continuidad del rol.** La sala mantiene visible el rol elegido y la confirmación final formaliza exactamente esa elección.
+- [x] **Verificación.** CTest pasó (1/1), la validación terminó con 0 errores y 0 advertencias. Ejecutable actualizado con respaldo en `build-ci/backups/20261221-191020-545`.
+
+## 21/12/2026 — Conferencias de prensa según el resultado
+
+- [x] **Victoria, empate y derrota.** La rueda posterior identifica el resultado y ofrece respuestas distintas: celebrar con foco, rescatar el punto o proteger al vestuario, según corresponda.
+- [x] **Efectos coherentes.** Cada respuesta modifica moral, confianza de la directiva y estrés del entrenador con consecuencias diferentes para ganar, empatar o perder.
+- [x] **Interfaz.** La conferencia muestra `VICTORIA`, `EMPATE` o `DERROTA`, el marcador desde la perspectiva del club y una explicación del impacto de cada declaración.
+- [x] **Verificación e instalación.** CTest pasó (1/1), la auditoría revisó 88 equipos y 2.151 jugadores sin errores ni advertencias. El ejecutable se actualizó en `FootballManager.exe`; respaldo en `build-ci/backups/20261221-184005-018`.

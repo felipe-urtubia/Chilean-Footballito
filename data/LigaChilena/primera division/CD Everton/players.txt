@@ -19,7 +19,7 @@
 - Felipe Villagrán | DEF (Felipe Villagrán Central Midfield) | Edad: 28 | Nº: N/A | Valor: €300k
 - Emiliano Ramos | MED (Emiliano Ramos Left Winger) | Edad: 20 | Nº: N/A | Valor: €500k
 - Braian Martínez | DEL (Braian Martínez Left Winger) | Edad: 26 | Nº: N/A | Valor: €450k
-- Alan Medina | MED (Alan Medina Right Winger) | Edad: 27 | Nº: N/A | Valor: €1.30m
+- Alan Medina | DEL (Right Winger) | Edad: 27 | Nº: N/A | Valor: €1.30m
 - Julián Alfaro | DEL (Julián Alfaro Right Winger) | Edad: 25 | Nº: N/A | Valor: €400k
 - Sebastián Sosa | DEL (Sebastián Sosa Centre-Forward) | Edad: 31 | Nº: N/A | Valor: €450k
 - Martín Cárcamo | MED (Martín Cárcamo Centre-Forward) | Edad: 22 | Nº: N/A | Valor: €125k

@@ -2,6 +2,7 @@
 #include "career/career_runtime.h"
 #include "career/game_events_system.h"
 #include "career/team_management.h"
+#include "transfers/negotiation_system.h"
 #include "transfers/transfer_market.h"
 #include "utils.h"
 
@@ -62,6 +63,9 @@ void CareerService::processIncomingOffers() {
     ensureTeamIdentity(*career.myTeam);
     ensureTeamIdentity(*bidder);
     long long maxOffer = max(player.value, player.value * (105 + randInt(0, 40)) / 100);
+    const bool roleAtRisk = player.promisedRole != "Sin promesa" &&
+                            promiseAtRisk(player, career.currentWeek);
+    if (roleAtRisk) maxOffer = maxOffer * 108 / 100;
     if (areRivalClubs(*bidder, *career.myTeam)) maxOffer = maxOffer * 112 / 100;
     maxOffer = max(maxOffer, static_cast<long long>(player.value * (100 + teamPrestigeScore(*bidder) / 10) / 100));
     long long offer = max(player.value * 9 / 10, maxOffer * 85 / 100);
@@ -72,7 +76,8 @@ void CareerService::processIncomingOffers() {
     emitUiMessage("");
     emitUiMessage("Oferta recibida por " + player.name + " desde " + bidder->name + ": $" + to_string(offer) +
                   " (tope estimado del mercado: $" + to_string(maxOffer) + ")" +
-                  (areRivalClubs(*bidder, *career.myTeam) ? " [rival directo]" : ""));
+                  (areRivalClubs(*bidder, *career.myTeam) ? " [rival directo]" : "") +
+                  (roleAtRisk ? " [rol en riesgo · prima de mercado]" : ""));
 
     int choice = (offer >= maxOffer || (player.wantsToLeave && offer >= player.value)) ? 1 : 3;
     long long counter = 0;
@@ -98,7 +103,7 @@ void CareerService::processIncomingOffers() {
         moved.onLoan = false;
         moved.parentClub.clear();
         moved.loanWeeksRemaining = 0;
-        bidder->addPlayer(moved);
+        bidder->addPlayer(moved, career.currentSeason);
         emitUiMessage("Transferencia aceptada. " + player.name + " vendido a " + bidder->name + ".");
         career.addNews(player.name + " es vendido a " + bidder->name + " por $" + to_string(offer) + ".");
         career_events::EventNotificationSystem::recordEvent(
@@ -122,7 +127,7 @@ void CareerService::processIncomingOffers() {
             moved.onLoan = false;
             moved.parentClub.clear();
             moved.loanWeeksRemaining = 0;
-            bidder->addPlayer(moved);
+            bidder->addPlayer(moved, career.currentSeason);
             emitUiMessage("Contraoferta aceptada. " + player.name + " vendido a " + bidder->name + " por $" +
                           to_string(counter));
             career.addNews(player.name + " es vendido a " + bidder->name + " tras contraoferta por $" +

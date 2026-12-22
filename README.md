@@ -4,7 +4,7 @@
 
 ### Simulador de gestión futbolística desarrollado en C++17
 
-**Versión actual: `v0.1.2.2-alpha`**
+**Versión objetivo: `v0.2.0-alpha` (candidato de release)**
 
 Motor de simulación propio • Arquitectura modular • IA táctica • Match Center interactivo • Modo Carrera
 
@@ -35,17 +35,15 @@ La arquitectura continúa evolucionando para separar responsabilidades entre mot
 
 ---
 
-# 📦 Última versión publicada
+# 📦 Estado de release
 
-La versión pública actual es:
+La rama `main` contiene el candidato de release que se está preparando para publicar:
 
-## `v0.1.2.2-alpha`
+## `v0.2.0-alpha`
 
-Release:
+La etiqueta y la página de GitHub Release se crearán después de confirmar este commit en GitHub.
 
-https://github.com/felipe-urtubia/Juego/releases/tag/v0.1.2.2-alpha
-
-### Cambios principales
+### Cambios principales del candidato
 
 - Editor táctico personalizable con formación, mentalidad, presión, ritmo, anchura, línea defensiva, marcaje e instrucciones.
 - Selección manual de los 11 titulares.
@@ -56,6 +54,11 @@ https://github.com/felipe-urtubia/Juego/releases/tag/v0.1.2.2-alpha
 - Convocatoria automática y aplicación manual.
 - Integración real de XI y banca con el Match Center.
 - Persistencia de la alineación y suplentes mediante el sistema de guardado existente.
+- Roles contractuales, reuniones, promesas y cláusulas con seguimiento por minutos reales.
+- Calendario doméstico con liga, Copa Chile, Copa de la Liga y Supercopa.
+- Descanso, carga de trabajo y rotación conectados con las fechas de los partidos.
+- Tablero táctico con plan de partido, roles, duties, presión y campo visual.
+- Validación de datos y flujo de compilación Linux documentados.
 
 # 🚀 Estado actual del proyecto
 
@@ -89,13 +92,13 @@ Actualmente dispone de:
 - ✅ Interfaz Win32.
 - ✅ Frontend CLI.
 
-La release `v0.1.2.2-alpha` fue verificada con:
+El candidato `v0.2.0-alpha` fue verificado con:
 
 - Build completo correcto.
 - 100% de los tests configurados aprobados.
 - 5 divisiones validadas.
-- 90 equipos revisados.
-- 2200 jugadores auditados.
+- 88 equipos revisados.
+- 2151 jugadores auditados.
 - 0 errores.
 - 0 advertencias.
 
@@ -104,6 +107,35 @@ La release `v0.1.2.2-alpha` fue verificada con:
 # ⭐ Características principales
 
 ## 🏟️ Gestión del Club
+
+### Dorsales, puestos y encargados
+
+En **Plantilla → Ficha → Dorsal y perfil** puedes elegir un número libre del 1 al 99, indicar la nacionalidad, precisar el puesto dentro de la línea del jugador y marcar varias posiciones secundarias. En Cantera también puedes abrir la ficha. Al pulsar **Aplicar**, el cambio queda en la carrera activa. Guarda la partida para conservarlo.
+
+El juego reserva los números disponibles en los datos de cada club y asigna los huecos restantes sin repetir dorsales. Ante una coincidencia de número en un traspaso, el recién llegado recibe otro libre. En la ficha aparece «País sin dato» si no se conoce la nacionalidad. El editor ofrece 18 países con bandera. También conserva otros nombres de países recibidos del importador.
+
+La trayectoria registra los clubes de esta carrera, las cesiones y los regresos. En **Fichajes → Ficha → Trayectoria** puedes consultar el recorrido del jugador. Al abrir una partida antigua se completan los datos nuevos cuando coinciden el club, el nombre y la línea de juego con la base local. El historial anterior a esa partida queda sin fecha si se desconoce.
+
+En **Tácticas → Encargados** puedes nombrar al capitán y elegir quién lanza penales, tiros libres y córneres. Los selectores indican liderazgo o habilidad a balón parado. Si el encargado sale del campo, otro jugador del once puede ejecutar el lanzamiento.
+
+### Copas nacionales
+
+Abre **Liga → Copas** o **Calendario → Copas**. En **Grupos y cruces** puedes consultar la programación, las tablas y los cruces que siguen en cada competencia. Los resultados ya disputados se conservan al guardar la partida. El panel indica la fecha, el rival de tu club y la sede.
+
+- **Copa Chile.** Participan los 32 clubes de Primera y Primera B. Se distribuyen en ocho grupos regionales de cuatro. Cada equipo juega seis partidos, tres de local y tres de visita. Los dos primeros de cada grupo avanzan a octavos. Octavos, cuartos y semifinales se juegan en ida y vuelta. La final es a partido único en sede neutral y los empates de las llaves se resuelven por diferencia de goles y penales. El calendario conserva los miércoles disponibles y no agrega clubes de Segunda ni ANFA.
+- **Copa de la Liga.** Los 16 clubes de Primera se reparten en cuatro grupos de cuatro. Cada equipo juega seis partidos, tres de ida y tres de vuelta. Los líderes disputan semifinales de ida y vuelta y una final a partido único. El campeón queda clasificado para la Supercopa siguiente. La pestaña **Copa de la Liga** muestra grupos, fechas, cruces y tablas con puntos, goles y disciplina.
+- **Supercopa de Chile.** Se juega en enero con dos semifinales y una final, todo en sede neutral. La edición 2026 usa Sausalito los días 20, 21 y 25 a las 19:00. La edición 2027 usa Francisco Sánchez Rumoroso los días 19, 20 y 24 a las 19:00. Participan el primero y segundo de Primera, el campeón de Copa Chile y el campeón de Copa de la Liga. Si hay un cupo repetido, se utiliza el siguiente club elegible según la tabla. La pestaña **Supercopa** muestra los cruces y sus fechas.
+- **Resultados y Palmarés.** Consulta los marcadores, incluidos los penales. Cuando tu club gana un título, aparece la entrega del trofeo. También puedes elegir un título en **Palmarés** y pulsar **Ver premiación**.
+
+Las carreras anteriores en la primera semana, con la copa pendiente de estreno, pueden entrar en la Copa Chile al cargarlas. Si la copa ya comenzó, conserva su formato hasta el cambio de temporada.
+
+### Descanso y rotaciones
+
+En **Calendario → Próximos 5** aparecen los cruces de copa y de liga. Si faltan horas de descanso para alguno de los dos clubes, el partido de liga se mueve al primer día posible de esa jornada manteniendo su hora de inicio. En la columna **Estado** se indica «Reprogramado». El mínimo de 72 horas se mide de inicio a inicio y se aplica también al cambiar de semana. Un pase directo no obliga a mover el partido de liga.
+
+El miércoles de copa se completa el sorteo pendiente. Pulsa **Jugar copa** para disputar el cruce sin avanzar de día. La recuperación física se distribuye entre los días que pasan y la IA prioriza a los jugadores más descansados en calendarios apretados. Los equipos dirigidos por personas conservan su alineación.
+
+### Opciones del club
 
 El Modo Carrera permite gestionar distintos aspectos deportivos e institucionales.
 
@@ -339,7 +371,7 @@ Una parte importante del desarrollo reciente se ha centrado en reducir la lógic
 - Actualizaciones físicas.
 - Simulación de divisiones.
 - Simulación de liga activa.
-- Copa.
+- Copa Chile y Supercopa de Chile.
 - Comunicaciones del staff.
 - Noticias de plantilla.
 - Narrativas semanales.
@@ -435,7 +467,7 @@ Juego/
 ├── CMakePresets.json
 ├── README.md
 ├── CHANGELOG.md
-├── TODO.md
+├── HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md
 └── INDEX.md
 ```
 
@@ -583,6 +615,32 @@ El bridge interactivo permite enviar decisiones desde la GUI al partido en curso
 
 ---
 
+# Planteles de Chilean Footballito
+
+El lanzador `actualizar_planteles.bat` busca una instalación de Python con `requests` y `beautifulsoup4`. Para usar Python directamente, instala las dependencias con `python -m pip install requests beautifulsoup4` y ejecuta `python scrape_transfermarkt.py` con las mismas opciones.
+
+| Comando en PowerShell | Resultado |
+| --- | --- |
+| `.\actualizar_planteles.bat --check-local` | Revisa los clubes activos según los archivos `teams.txt` y las reglas del juego, sin descargar. |
+| `.\actualizar_planteles.bat --contrastar` | Compara el plantel publicado por Cobreloa y las tablas de Tercera A y B de 2026. Solo genera informes. |
+| `.\actualizar_planteles.bat --temporada 2026 --division "primera b" --equipo "CD Cobreloa"` | Prepara una comparación de un equipo. |
+| `.\actualizar_planteles.bat --season 2026 --division "primera division" --write-json --write-txt` | Descarga esa división y añade los formatos opcionales al CSV. |
+| `.\actualizar_planteles.bat --season 2026` | Solicita las cinco divisiones. Puede tardar porque algunas fuentes requieren consultar la ficha de cada jugador. |
+| `.\actualizar_planteles.bat --from-dir .\Importacion --division "primera b" --season 2026` | Compara plantillas locales de `Importacion/primera b/<club>/players.csv` en lugar de consultar las webs. |
+| `.\actualizar_planteles.bat --apply --season 2026` | Instala exclusivamente la última vista previa válida, tras comprobar sus archivos y la base de datos local. |
+
+**Revisa antes de instalar.** La carpeta `LigaChilena` de la raíz guarda `informe.json`, `cambios.csv` y las plantillas propuestas. Para usar otra carpeta, indica el mismo `--outdir` al preparar y aplicar. Las altas y bajas son diferencias entre plantillas. No certifican un traspaso. Las bajas de jugadores generados se distinguen en el informe. El CSV conserva las siete columnas compatibles con el juego y añade `nationality` y `player_id`. Los datos desconocidos se muestran como `N/A`.
+
+La temporada predeterminada es 2026. El lector contrasta el año visible con el selector de Transfermarkt. Para Tercera A y B se pueden indicar páginas de temporada mediante `--tercera-a-url` y `--tercera-b-url`. Si una página falla o una plantilla incumple la validación, la ejecución termina con error y bloquea la instalación de ese lote. Las descargas parciales quedan en `incompletas`. Para corregirlas, prepara una carpeta de importación aparte y vuelve a comparar con `--from-dir`. Indica el año que corresponde a tus CSV locales.
+
+Al instalar se actualizan los archivos de `data/LigaChilena` y se respaldan los anteriores en `data/LigaChilena_respaldos/<fecha-hora>`. Las divisiones completas pueden cambiar el listado de clubes. La actualización de un solo equipo respeta el listado vigente. Los archivos de partidas guardadas quedan fuera de la operación. Las nacionalidades y los dorsales exportados son datos de la plantilla y su visualización depende del lector del juego.
+
+**Contraste de 2026.** La opción `--contrastar` consulta la [lista oficial de Cobreloa](https://cobreloa.cl/list/plantel-2026/) y las tablas de [Tercera A](https://3division.cl/joomsport_season/tercera-a-2026/), [Tercera B Norte](https://3division.cl/joomsport_season/tercera-b-norte-2026/) y [Tercera B Sur](https://3division.cl/joomsport_season/tercera-b-sur-2026/). En `LigaChilena/contraste-2026`, revisa primero `estado.txt` para saber qué informes se actualizaron. `Cobreloa.csv` muestra coincidencias por nombre y casos que requieren revisión. `Terceras.csv` contrasta los clubes y las zonas. Los recuentos de jugadores en este último archivo proceden de la base local. Los informes se mantienen separados de las vistas previas instalables.
+
+Para ejecutar las pruebas locales del importador con las dependencias instaladas, usa `python -B -m unittest discover -s tests -p test_scrape_transfermarkt.py`.
+
+---
+
 # 🔨 Compilación del Proyecto
 
 Chilean Footballito utiliza **CMake**.
@@ -625,11 +683,53 @@ También puede mantenerse un árbol independiente para desarrollo o CI.
 
 # 🏗️ Compilación
 
+En Windows, ejecuta `build.bat` desde el Explorador para compilar y abrir **Chilean Footballito**. El archivo usa `tools/build.ps1` con Windows PowerShell 5.1. Cierra el juego después de guardar si quieres reemplazar un ejecutable que está en uso.
+
+| Comando en PowerShell | Resultado |
+| --- | --- |
+| `.\build.bat` o `.\build.bat --gui` | Compila el juego y lo abre. |
+| `.\build.bat --cli` | Compila y ejecuta la consola. |
+| `.\build.bat --tests` | Compila y ejecuta la suite de pruebas. |
+| `.\build.bat --validate` | Compila la consola y valida el proyecto y las plantillas. |
+| `.\build.bat --all` | Compila los tres ejecutables, pasa las pruebas y abre el juego. |
+| `.\build.bat --verify` | Compila los tres, ejecuta las pruebas y valida los datos sin abrir el juego. |
+| `.\build.bat --gui --run-tests` | Incluye las pruebas antes de abrir el juego. |
+| `.\build.bat --all --no-run` | Solo compila e instala. Omite las pruebas, la validación y la apertura. |
+
+El script reutiliza el generador Ninja o MinGW Makefiles configurado en `build-ci`. Si la carpeta es nueva, prefiere Ninja. Compila en paralelo con hasta cinco trabajos por defecto. Para cambiar ese número puedes ajustar `CMAKE_BUILD_PARALLEL_LEVEL`. Los resultados de CMake se crean en `build-ci/bin`.
+
+Solo se instalan los ejecutables solicitados después de superar las comprobaciones elegidas. Las versiones anteriores de la raíz se guardan en `build-ci/backups/<fecha-hora>` cuando cambian. Un error interrumpe el proceso y devuelve un código distinto de cero. Si necesitas restaurar una versión, cierra el juego y copia el ejecutable respaldado a la raíz.
+
+Si faltan CMake o los generadores para un árbol nuevo, el script usa directamente MinGW con `g++` y, para la interfaz, `windres`. Esta compilación se guarda aparte en `build-ci/fallback/bin`. Puedes forzarla con `FM_FORCE_FALLBACK=1`. La variable `FM_SKIP_RUN=1` equivale a `--no-run`.
+
+El script configura `FM_COPY_TO_ROOT=OFF` en ese árbol para controlar la instalación. Al usar CMake manualmente en el mismo árbol, encontrarás los ejecutables en `build-ci/bin`. Para recuperar la copia automática de CMake, vuelve a configurar con `-DFM_COPY_TO_ROOT=ON`.
+
 Con `build-ci` previamente configurado:
 
 ```powershell
 cmake --build .\build-ci
 ```
+
+## Linux y otros sistemas POSIX
+
+La compilación Linux usa la misma lógica del juego y genera dos ejecutables de consola: `FootballManager` y `FootballManagerCLI`. La interfaz gráfica Win32 solo se incluye en Windows; en Linux el menú completo, las carreras, la simulación y la validación se ejecutan desde la terminal.
+
+Requisitos: CMake 3.16 o superior, un compilador C++17 (por ejemplo `g++`) y `bash`.
+
+```bash
+bash tools/build-linux.sh
+```
+
+El script configura `build-linux`, compila los tres objetivos, ejecuta CTest y valida los datos. Para compilar manualmente:
+
+```bash
+cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DFM_COPY_TO_ROOT=OFF
+cmake --build build-linux --parallel
+./build-linux/bin/FootballManager
+./build-linux/bin/FootballManagerCLI --validate
+```
+
+Ejecuta los binarios desde la carpeta del proyecto o conserva la estructura `data/`, porque el juego detecta esa carpeta para cargar ligas, plantillas y partidas.
 
 Targets principales:
 
@@ -640,6 +740,12 @@ Targets principales:
 ---
 
 # 🧪 Sistema de Pruebas
+
+Para comprobar en Windows que `build.bat` respeta los errores y los respaldos, ejecuta la prueba aislada con MinGW instalado. Crea un proyecto de ejemplo en la carpeta temporal. Algunos fallos son intencionales y la prueba comprueba sus códigos de salida.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\build_windows.ps1
+```
 
 Para ejecutar la suite:
 
@@ -679,12 +785,12 @@ La CLI incluye un modo de auditoría general:
 .\build-ci\bin\FootballManagerCLI.exe --validate
 ```
 
-Resultado verificado para `v0.1.2.0-alpha`:
+Resultado verificado para el candidato `v0.2.0-alpha`:
 
 ```text
 Divisiones: 5
-Equipos revisados: 90
-Jugadores crudos: 2200
+Equipos revisados: 88
+Jugadores auditados: 2151
 Errores: 0
 Advertencias: 0
 Resultado: sin fallas
@@ -699,7 +805,7 @@ La release para Windows contiene únicamente lo necesario para jugar.
 Estructura:
 
 ```text
-FootballManager-v0.1.2.2-alpha/
+FootballManager-v0.2.0-alpha/
 ├── assets/
 ├── data/
 ├── saves/
@@ -813,7 +919,7 @@ El desarrollo posterior a `v0.1.2.0-alpha` parte de una base donde el Match Cent
 - Mantener `FootballManagerCLI --validate` como gate.
 - Añadir simulaciones largas de balance.
 - Añadir smoke tests del paquete final.
-- Mantener README, CHANGELOG, TODO, INDEX y arquitectura sincronizados.
+- Mantener README, CHANGELOG, HISTORIAL_Y_PENDIENTES_FOOTBALLITO, INDEX y arquitectura sincronizados.
 
 ---
 
@@ -823,7 +929,7 @@ La documentación principal se organiza de la siguiente forma:
 
 - `README.md` — descripción general y estado actual.
 - `CHANGELOG.md` — cambios por versión.
-- `TODO.md` — historial de desarrollo y verificaciones.
+- `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md` — historial de desarrollo y verificaciones.
 - `INDEX.md` — índice general.
 - `docs/ARCHITECTURE.md` — arquitectura actual.
 - `docs/ROADMAP.md` — prioridades futuras.

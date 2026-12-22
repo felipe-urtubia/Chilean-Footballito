@@ -319,7 +319,7 @@ void processCpuTransfers(Career& career) {
                 applyNegotiatedPromise(newPlayer, promise);
             }
             newPlayer.wantsToLeave = false;
-            team->addPlayer(newPlayer);
+            team->addPlayer(newPlayer, career.currentSeason);
             team_mgmt::detachPlayerFromSelections(*seller, newPlayer.name);
             seller->players.erase(seller->players.begin() + sellerIdx);
             if (top.expectedFee >= 250000 || top.urgentNeed || top.availableForLoan) {
@@ -351,7 +351,7 @@ void processCpuTransfers(Career& career) {
                 promoted.contractWeeks = 156;
                 promoted.wage = max(2500LL, promoted.wage / 2);
                 promoted.releaseClause = max(promoted.value * 3, 120000LL);
-                team->addPlayer(promoted);
+                team->addPlayer(promoted, career.currentSeason);
                 career.addNews("[Cantera IA] " + team->name + " promueve a " + promoted.name +
                                " para cubrir " + targetPosition + ".");
                 continue;
@@ -362,13 +362,13 @@ void processCpuTransfers(Career& career) {
             if (team->budget >= fee) {
                 team->budget -= fee;
                 generated.releaseClause = max(generated.value * 2, fee * 2);
-                team->addPlayer(generated);
+                team->addPlayer(generated, career.currentSeason);
             } else if (team->players.size() < 21) {
                 generated.value = max(10000LL, generated.value / 3);
                 generated.wage = max(1500LL, generated.wage * 2 / 3);
                 generated.releaseClause = max(50000LL, generated.value * 2);
                 generated.contractWeeks = randInt(26, 78);
-                team->addPlayer(generated);
+                team->addPlayer(generated, career.currentSeason);
                 career.addNews("[Mercado IA] " + team->name + " suma agente libre: " + generated.name + ".");
             }
         }
@@ -401,7 +401,7 @@ void processLoanReturns(Career& career) {
             returning.onLoan = false;
             returning.parentClub.clear();
             returning.loanWeeksRemaining = 0;
-            parent->addPlayer(returning);
+            parent->addPlayer(returning, career.currentSeason);
             career.addNews(returning.name + " regresa desde prestamo a " + parent->name + ".");
             team_mgmt::detachPlayerFromSelections(team, returning.name);
             team.players.erase(team.players.begin() + static_cast<long long>(i));

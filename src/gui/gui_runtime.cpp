@@ -1,7 +1,9 @@
 #include "career/league_fixture_dates.h"
 #include "gui/gui_internal.h"
+#include "gui/match_formation.h"
 
 #include "gui/gui_audio.h"
+#include "gui/gui_dialogs.h"
 #include "gui/gui_view_builders.h"
 
 #ifdef _WIN32
@@ -24,6 +26,8 @@ std::vector<HWND> pageRefreshTargets(const AppState& state) {
     if (state.currentPage == GuiPage::NewCareer) return {};
     // WM_SETREDRAW(TRUE) volveria a mostrar el filtro sobre el campo de busqueda.
     const bool searching = state.currentPage == GuiPage::Transfers && state.globalSearchActive;
+    const bool youth = state.currentPage == GuiPage::Youth;
+    const bool customPanel = youth || state.currentPage == GuiPage::Tactics;
     return {
         state.divisionLabel, state.teamLabel, state.managerLabel, state.managerHelpLabel,
         state.divisionCombo, state.teamCombo, state.managerEdit,
@@ -32,12 +36,16 @@ std::vector<HWND> pageRefreshTargets(const AppState& state) {
         state.dashboardButton, state.squadButton, state.tacticsButton, state.calendarButton, state.leagueButton,
         state.transfersButton, state.financesButton, state.youthButton, state.boardButton, state.newsButton,
         state.pageTitleLabel, state.breadcrumbLabel, state.infoLabel,
-        searching ? nullptr : state.filterLabel, searching ? nullptr : state.filterCombo,
-        state.summaryLabel, state.summaryEdit, state.tableLabel, state.tableList,
+        state.currentPage == GuiPage::Transfers ? nullptr : state.filterLabel, searching ? nullptr : state.filterCombo,
+        youth ? nullptr : state.summaryLabel, youth ? nullptr : state.summaryEdit,
+        // WM_SETREDRAW(TRUE) volvería a mostrar la tabla sobre la cancha o la ficha juvenil.
+        customPanel ? nullptr : state.tableLabel, customPanel ? nullptr : state.tableList,
         state.squadLabel, state.squadList, state.transferLabel, state.transferList,
         state.detailLabel, state.detailEdit, state.newsLabel, state.newsList, state.statusLabel,
         state.scoutActionButton, state.shortlistButton, state.followShortlistButton, state.buyButton,
-        state.preContractButton, state.loanButton, state.renewButton, state.sellButton, state.planButton, state.instructionButton,
+        state.preContractButton, state.loanButton, state.renewButton, state.sellButton,
+        // WM_SETREDRAW(TRUE) volvería a activar el botón oculto al terminar enero.
+        state.currentPage == GuiPage::Calendar ? nullptr : state.planButton, state.instructionButton,
         state.youthUpgradeButton, state.trainingUpgradeButton, state.scoutingUpgradeButton, state.stadiumUpgradeButton,
         state.menuContinueButton, state.menuPlayButton, state.menuSettingsButton, state.menuLoadButton,
         state.menuDeleteSaveButton,
@@ -124,6 +132,10 @@ std::string pageCacheSignature(const AppState& state, GuiPage page) {
     if (page == GuiPage::Transfers) {
         mixDigest(digest, state.globalSearchActive);
         if (state.globalSearchActive) mixDigest(digest, state.globalSearchQuery);
+        else if (state.currentFilter == kCombinedTransferFilter) {
+            mixDigest(digest, digestLines(state.combinedTransferFilters.criteria));
+            mixDigest(digest, state.combinedTransferFilters.query);
+        }
     }
     mixDigest(digest, digestLines(career.newsFeed));
     mixDigest(digest, digestLines(career.managerInbox));
@@ -202,7 +214,7 @@ std::string friendlyPanelTitle(const std::string& title) {
     if (title == "TeamMoraleWidget") return "Estado del vestuario";
     if (title == "PlayerTableView") return "Plantilla";
     if (title == "YouthPlayerTableView") return "Cantera";
-    if (title == "PlayerProfilePanel") return "Ficha del jugador";
+    if (title == "PlayerProfilePanel") return "Informe del jugador";
     if (title == "PlayerComparisonPanel") return "Comparador";
     if (title == "SquadSummaryPanel") return "Resumen de plantilla";
     if (title == "YouthSummaryPanel") return "Resumen de cantera";
@@ -222,6 +234,7 @@ std::string friendlyPanelTitle(const std::string& title) {
     if (title == "RaceContext") return "Contexto de la tabla";
     if (title == "SeasonRecords") return "Historial reciente";
     if (title == "CompetitionReport") return "Informe de liga";
+    if (title == "TransferOverview") return "Resumen del mercado";
     if (title == "TransferSearchPanel") return "Radar de mercado";
     if (title == "TransferMarketView") return "Mercado de fichajes";
     if (title == "TransferTargetCard") return "Objetivo observado";
@@ -260,11 +273,11 @@ std::vector<std::string> filterOptionsForPage(GuiPage page) {
         case GuiPage::Dashboard: return {"Todo", "Alertas", "Lesiones", "Contratos"};
         case GuiPage::Squad: return {"Todos", "XI", "ARQ", "DEF", "MED", "DEL", "Lesionados"};
         case GuiPage::Tactics: return {"Balanceado", "Presion alta", "Bloque bajo"};
-        case GuiPage::Calendar: return {"Proximos 5", "Proximos 10", "Toda la fase"};
+        case GuiPage::Calendar: return {"Proximos 5", "Proximos 10", "Toda la fase", "Esta jornada"};
         case GuiPage::League: return {"Grupo actual", "Tabla general"};
-        case GuiPage::Transfers: return {"Todos", "ARQ", "DEF", "MED", "DEL", "Sub-23", "Potencial 75+", "Precio accesible", "Salario bajo"};
+        case GuiPage::Transfers: return transferFilterOptions();
         case GuiPage::Finances: return {"Resumen", "Salarios", "Infraestructura"};
-        case GuiPage::Youth: return {"Todos", "Sub-21", "Elite", "Cedidos"};
+        case GuiPage::Youth: return {"Todos", "Sub-21", "Elite", "Cedidos", "Margen de 8 o más", "Sin partidos"};
         case GuiPage::Board: return {"Resumen", "Objetivos", "Historial"};
         case GuiPage::News: return {"Todo", "Alertas", "Mercado", "Resultados"};
     }
@@ -282,8 +295,22 @@ void renderFeed(HWND list, const std::vector<std::string>& lines) {
 }
 
 void renderListPanel(AppState& state, HWND label, HWND list, const ListPanelModel& model) {
-    updateDynamicStaticText(state, label, friendlyPanelTitle(model.title));
+    const bool youth = model.title == "YouthPlayerTableView";
+    const auto order = youth ? state.youthSort : state.currentModel.appliedTransferSort;
+    const bool ordered = (youth || model.title == "TransferMarketView") && order.column >= 0 &&
+                         static_cast<size_t>(order.column) < model.columns.size();
+    std::string title = friendlyPanelTitle(model.title);
+    std::wstring marker;
+    if (ordered) {
+        marker = order.ascending ? L"\u25b2 " : L"\u25bc ";
+        title = (youth ? "Juveniles  " : "Mercado  ") + wideToUtf8(marker + model.columns[order.column].first);
+        if (youth && model.rows.empty()) title = "Sin juveniles para este filtro";
+    }
+    updateDynamicStaticText(state, label, title);
 
+    if (list && list == state.squadList) {
+        ListView_SetExtendedListViewStyleEx(list, LVS_EX_GRIDLINES, youth ? 0 : LVS_EX_GRIDLINES);
+    }
     if (list == state.transferList) {
         const bool actionPanel =
             state.currentPage == GuiPage::Dashboard &&
@@ -298,6 +325,13 @@ void renderListPanel(AppState& state, HWND label, HWND list, const ListPanelMode
         }
     }
     resetListViewColumns(list, model.columns);
+    if (ordered && !youth) {
+        std::wstring heading = marker + model.columns[order.column].first;
+        LVCOLUMNW column{};
+        column.mask = LVCF_TEXT;
+        column.pszText = heading.data();
+        SendMessageW(list, LVM_SETCOLUMNW, order.column, reinterpret_cast<LPARAM>(&column));
+    }
     clearListView(list);
     for (const auto& row : model.rows) {
         addListViewRow(list, row);
@@ -369,12 +403,26 @@ void renderListPanel(AppState& state, HWND label, HWND list, const ListPanelMode
 void syncTransferPlayerControls(AppState& state) {
     const auto& model = state.currentModel;
     const int index = model.selectedTransferIndex;
+    if (state.transferPinButton) {
+        const bool pinned = !state.comparisonPlayer.empty();
+        setWindowTextUtf8(state.transferPinButton, pinned ? "Quitar" : "Fijar para comparar");
+        EnableWindow(state.transferPinButton, (pinned || index >= 0) && !state.actionInProgress);
+        EnableWindow(state.transferCompareButton, pinned && index >= 0 && !state.currentPlayerPinned() &&
+                     !state.actionInProgress);
+        setWindowTextUtf8(state.transferPinLabel, pinned ? "Fijo: " + state.comparisonPlayer.player : "");
+    }
+    if (state.shortlistButton) {
+        const bool listed = model.selectedTransferOnShortlist();
+        setWindowTextUtf8(state.shortlistButton, listed ? "En lista" : "Shortlist");
+        EnableWindow(state.shortlistButton, index >= 0 && !listed && !state.actionInProgress);
+    }
     if (!model.transferResults || index < 0 || !state.transferPrevPlayer) return;
     const int total = static_cast<int>(model.transferResults->size());
     EnableWindow(state.transferPrevPlayer, index > 0);
     EnableWindow(state.transferNextPlayer, index + 1 < total);
+    // Dejar espacio para Ficha incluso al mostrar miles de resultados.
     updateDynamicStaticText(state, state.detailLabel,
-                            "Jugador " + std::to_string(index + 1) + " de " + std::to_string(total));
+                            "Jugador " + std::to_string(index + 1) + "/" + std::to_string(total));
 }
 
 void syncTransferPager(AppState& state) {
@@ -496,6 +544,9 @@ void autosizeVisibleLists(AppState& state) {
 void refreshFilterComboOptions(AppState& state) {
     if (!state.filterCombo) return;
     std::vector<std::string> options = filterOptionsForPage(state.currentPage);
+    if (state.currentPage == GuiPage::Transfers && state.currentFilter == kCombinedTransferFilter) {
+        options.emplace_back(kCombinedTransferFilter);
+    }
     if (std::find(options.begin(), options.end(), state.currentFilter) == options.end()) {
         state.currentFilter = options.empty() ? std::string() : options.front();
     }
@@ -511,13 +562,8 @@ void refreshFilterComboOptions(AppState& state) {
 }
 
 void refreshTacticsEditorControls(AppState& state) {
-    const std::vector<std::string> formations = {
-        "4-4-2",
-        "4-3-3",
-        "3-5-2",
-        "5-3-2",
-        "3-4-3"
-    };
+    std::vector<std::string> formations;
+    for (const auto& scheme : match_formation::schemes) formations.emplace_back(scheme.name);
 
     const std::vector<std::string> mentalities = {
         "Defensiva",
@@ -597,7 +643,7 @@ void refreshTacticsEditorControls(AppState& state) {
             std::find(
                 formations.begin(),
                 formations.end(),
-                team->formation);
+                tacticsFormation(state));
 
         if (formationIt != formations.end()) {
             formationIndex =
@@ -813,6 +859,12 @@ int playerContextMenuHitTest(const AppState& state, POINT point) {
 
 void executePlayerContextCommand(AppState& state, int commandId) {
     switch (commandId) {
+        case IDC_PLAYER_SHEET:
+            openPlayerSheet(state);
+            break;
+        case IDC_INDIVIDUAL_TRAINING:
+            runIndividualTrainingAction(state);
+            break;
         case IDC_SHORTLIST_BUTTON:
             runShortlistAction(state);
             break;
@@ -1152,11 +1204,7 @@ void syncSetupButtonsAndHints(AppState& state) {
         state.simulateButton,
         busy
             ? "Procesando..."
-            : (hasCareer &&
-               footballito_calendar::canPlayManagedLeagueMatchToday(
-                   state.career)
-                   ? "Jugar partido"
-                   : "Avanzar día")
+            : (hasCareer ? footballito_calendar::advanceButtonLabel(state.career) : "Avanzar día")
     );
 
     // Una carrera desempleada valida tambien puede avanzar dias.
@@ -1361,6 +1409,7 @@ void setStatus(AppState& state, const std::string& text) {
 void refreshCurrentPage(AppState& state) {
     // Los paneles del club se reconstruyen al cerrar la vista del partido.
     if (state.pageRefreshInProgress || state.simulationProgressActive) return;
+    cancelTacticsSelection(state);
     state.pageRefreshInProgress = true;
     ScopedRefreshRedrawLock redrawLock(state);
     const DWORD refreshStart = GetTickCount();
@@ -1381,6 +1430,7 @@ void refreshCurrentPage(AppState& state) {
     }
     check_game_ready(state);
     refreshFilterComboOptions(state);
+    if (state.currentPage == GuiPage::Tactics && state.tacticLineupDraftDirty) ensureTacticsLineupDraft(state);
     refreshTacticsEditorControls(state);
     refreshTacticsLineupSlotControl(state);
     const std::string cacheKey = pageCacheKey(state, state.currentPage);
@@ -1431,7 +1481,7 @@ void refreshCurrentPage(AppState& state) {
             actionLabel = dashboardShowsPostWeekDigest(state) ? "Decidir" : "Reunion";
         }
         else if (state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth) actionLabel = "Hablar";
-        else if (state.currentPage == GuiPage::Board) actionLabel = "Staff";
+        else if (state.currentPage == GuiPage::Board) actionLabel = "Gestión";
         else if (state.currentPage == GuiPage::News) actionLabel = "Decidir";
         else if (state.currentPage == GuiPage::Tactics || state.currentPage == GuiPage::Calendar) actionLabel = "Plan rival";
         setWindowTextUtf8(state.instructionButton, actionLabel);
@@ -1439,6 +1489,7 @@ void refreshCurrentPage(AppState& state) {
     if (state.planButton) {
         std::string planLabel = "Plan";
         if (state.currentPage == GuiPage::Tactics) planLabel = "Auto convocatoria";
+        else if (state.currentPage == GuiPage::Calendar) planLabel = "Entrenamiento";
         else if (state.currentPage == GuiPage::Squad) planLabel = "Instrucc.";
         setWindowTextUtf8(state.planButton, planLabel);
     }
@@ -1456,6 +1507,7 @@ void refreshCurrentPage(AppState& state) {
     if (state.renewButton) {
         setWindowTextUtf8(
             state.renewButton,
+            state.currentPage==GuiPage::Calendar || state.currentPage==GuiPage::League ? "Copas" :
             state.currentPage == GuiPage::Tactics ? "Suplente" : "Renovar");
     }
 
@@ -1479,7 +1531,12 @@ void refreshCurrentPage(AppState& state) {
     renderFeed(state.newsList, state.currentModel.feed.lines);
     syncSaveBrowserSelection(state);
 
-    bool showTable = !frontMenuPage && state.currentPage != GuiPage::Tactics && !dashboardEmptyState;
+    const bool youth = state.currentPage == GuiPage::Youth;
+    if (youth) {
+        setControlVisibility(state, state.summaryLabel, false);
+        setControlVisibility(state, state.summaryEdit, false);
+    }
+    bool showTable = !frontMenuPage && state.currentPage != GuiPage::Tactics && !youth && !dashboardEmptyState;
     bool showTableLabel = showTable;
     bool showSquad = !frontMenuPage && !dashboardEmptyState;
     bool showSquadLabel = showSquad;
@@ -1497,9 +1554,21 @@ void refreshCurrentPage(AppState& state) {
     setControlVisibility(state, state.squadLabel, showSquadLabel);
     setControlVisibility(state, state.transferList, showFooter);
     setControlVisibility(state, state.transferLabel, showFooterLabel);
-    setControlVisibility(state, state.filterLabel, showFilter);
+    setControlVisibility(state, state.filterLabel, showFilter && state.currentPage != GuiPage::Transfers);
     setControlVisibility(state, state.filterCombo, showFilter);
     setControlVisibility(state, state.globalSearchEdit, showGlobalSearch);
+    if (state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth) {
+        // Reservar la cabecera que comparte el informe con el botón Ficha.
+        setControlVisibility(state, state.detailLabel, true);
+    }
+    if (state.currentPage == GuiPage::Transfers) {
+        // WM_SETREDRAW oculta los titulos. El layout necesita reservar su altura al buscar.
+        setControlVisibility(state, state.summaryLabel, true);
+        setControlVisibility(state, state.detailLabel, true);
+        if (state.transferSearchToggle) {
+            setWindowTextUtf8(state.transferSearchToggle, showGlobalSearch ? "Volver a filtros" : "Buscar");
+        }
+    }
 
     if (state.filterLabel) {
         setWindowTextUtf8(
@@ -1630,9 +1699,18 @@ void restorePanelPositions(const AppState& state, const PagePosition& pos) {
 
 void resetCareerNavigation(AppState& state) {
     stopWheelScroll(state);
+    cancelTacticsSelection(state);
+    state.tacticLineupDraftXI.clear();
+    state.tacticLineupDraftBench.clear();
+    state.tacticLineupTeamKey.clear();
+    state.lineupDraftFormation.clear();
+    state.tacticLineupDraftDirty = false;
     state.pagePositions.clear();
     state.transferPage = 0;
     state.transferSearchPage = 0;
+    state.transferSort = state.transferSearchSort = {-1, true};
+    state.combinedTransferFilters = {};
+    state.comparisonPlayer = {};
     state.selectedTransferPlayer.clear();
     state.selectedTransferClub.clear();
     state.modelCache.clear();
@@ -1641,6 +1719,8 @@ void resetCareerNavigation(AppState& state) {
     state.pageScrollY = 0;
     state.currentFilter = "Todo";
     state.globalSearchActive = false;
+    state.playerBeforeSearch.clear();
+    state.clubBeforeSearch.clear();
     state.globalSearchQuery.clear();
     if (state.globalSearchEdit) SetWindowTextW(state.globalSearchEdit, L"");
 }
@@ -1661,7 +1741,8 @@ void setCurrentPage(AppState& state, GuiPage page, const std::string& requestedF
     const bool restore = requestedFilter.empty() && saved != state.pagePositions.end();
     if (restore) position = saved->second;
     else position.filter = requestedFilter;
-    if (std::find(options.begin(), options.end(), position.filter) == options.end()) {
+    const bool restoreCombined = restore && page == GuiPage::Transfers && position.filter == kCombinedTransferFilter;
+    if (!restoreCombined && std::find(options.begin(), options.end(), position.filter) == options.end()) {
         position.filter = options.empty() ? std::string() : options.front();
     }
     state.currentPage = page;
@@ -1694,28 +1775,13 @@ void queuePageTransition(AppState& state, GuiPage page) {
     PostMessageW(state.window, kGuiPageTransitionMessage, static_cast<WPARAM>(static_cast<int>(page)), 0);
 }
 
-std::vector<std::string> tacticLineupSlots(const Team& team) {
-    int defenders = 4;
-    int midfielders = 4;
-    int forwards = 2;
+const std::string& tacticsFormation(const AppState& state) {
+    if (state.tacticLineupDraftDirty && !state.lineupDraftFormation.empty()) return state.lineupDraftFormation;
+    return state.career.myTeam->formation;
+}
 
-    if (team.formation == "4-3-3") {
-        defenders = 4;
-        midfielders = 3;
-        forwards = 3;
-    } else if (team.formation == "3-5-2") {
-        defenders = 3;
-        midfielders = 5;
-        forwards = 2;
-    } else if (team.formation == "5-3-2") {
-        defenders = 5;
-        midfielders = 3;
-        forwards = 2;
-    } else if (team.formation == "3-4-3") {
-        defenders = 3;
-        midfielders = 4;
-        forwards = 3;
-    }
+std::vector<std::string> tacticLineupSlots(const std::string& formation) {
+    const auto scheme = match_formation::schemeFor(formation);
 
     std::vector<std::string> slots;
     slots.reserve(11);
@@ -1731,9 +1797,9 @@ std::vector<std::string> tacticLineupSlots(const Team& team) {
             }
         };
 
-    appendLine("DEF", defenders);
-    appendLine("MED", midfielders);
-    appendLine("DEL", forwards);
+    appendLine("DEF", scheme.defenders);
+    appendLine("MED", scheme.midfielders);
+    appendLine("DEL", scheme.forwards);
 
     return slots;
 }
@@ -1814,7 +1880,7 @@ void refreshTacticsLineupSlotControl(AppState& state) {
     }
 
     const std::vector<std::string> starterSlots =
-        tacticLineupSlots(team);
+        tacticLineupSlots(tacticsFormation(state));
 
     std::vector<std::string> destinations =
         starterSlots;
@@ -1894,12 +1960,40 @@ void refreshTacticsLineupSlotControl(AppState& state) {
         oldSuppress;
 }
 
-void assignSelectedTacticLineupSlot(
-    AppState& state) {
+std::string tacticsPlayerAt(const AppState& state, int slot) {
+    if (slot < 0 || slot >= 18) return {};
+    const auto& group = slot < 11 ? state.tacticLineupDraftXI : state.tacticLineupDraftBench;
+    const size_t index = static_cast<size_t>(slot < 11 ? slot : slot - 11);
+    return index < group.size() ? group[index] : std::string{};
+}
 
-    if (!state.career.myTeam) {
-        return;
-    }
+void cancelTacticsSelection(AppState& state) {
+    const auto& pointer = state.tacticsPointer;
+    if (pointer.pressed < 0 && pointer.selected < 0) return;
+    const bool release = pointer.pressed >= 0 && state.window && GetCapture() == state.window;
+    state.tacticsPointer = {};
+    if (release) ReleaseCapture();
+    if (state.window) InvalidateRect(state.window, &state.layout.primaryPanel.body, FALSE);
+}
+
+void discardTacticsLineup(AppState& state) {
+    if (!state.tacticLineupDraftDirty || state.currentPage != GuiPage::Tactics || !state.career.myTeam) return;
+    state.tacticLineupDraftDirty = false;
+    state.modelCache.clear();
+    state.modelCacheSignatures.clear();
+    ensureTacticsLineupDraft(state);
+    refreshCurrentPage(state);
+    setStatus(state, "Se descartaron los cambios pendientes de la convocatoria.");
+}
+
+void assignSelectedTacticLineupSlot(AppState& state) {
+    const int target = static_cast<int>(SendMessageW(state.tacticLineupSlotCombo, CB_GETCURSEL, 0, 0));
+    assignTacticLineupSlot(state, target);
+}
+
+void assignTacticLineupSlot(AppState& state, int target) {
+    if (state.currentPage != GuiPage::Tactics || !state.career.myTeam || state.actionInProgress ||
+        state.pageRefreshInProgress || state.simulationProgressActive || state.matchCenter.live) return;
 
     ensureTacticsLineupDraft(state);
 
@@ -1923,7 +2017,7 @@ void assignSelectedTacticLineupSlot(
     }
 
     const std::vector<std::string> starterSlots =
-        tacticLineupSlots(team);
+        tacticLineupSlots(tacticsFormation(state));
 
     const int starterSlotCount =
         static_cast<int>(
@@ -1934,14 +2028,6 @@ void assignSelectedTacticLineupSlot(
     const int outsideDestination =
         starterSlotCount +
         benchSlotCount;
-
-    const int target =
-        static_cast<int>(
-            SendMessageW(
-                state.tacticLineupSlotCombo,
-                CB_GETCURSEL,
-                0,
-                0));
 
     if (target < 0 ||
         target > outsideDestination) {
@@ -2189,6 +2275,7 @@ void ensureTacticsLineupDraft(AppState& state) {
         state.tacticLineupDraftXI.clear();
         state.tacticLineupDraftBench.clear();
         state.tacticLineupTeamKey.clear();
+        state.lineupDraftFormation.clear();
         state.tacticLineupDraftDirty = false;
         return;
     }
@@ -2205,6 +2292,7 @@ void ensureTacticsLineupDraft(AppState& state) {
         return;
     }
 
+    state.lineupDraftFormation.clear();
     state.tacticLineupDraftXI.clear();
     state.tacticLineupDraftBench.clear();
 
@@ -2356,6 +2444,7 @@ void autoSelectTacticsLineup(AppState& state) {
     }
 
     Team automaticTeam = *state.career.myTeam;
+    automaticTeam.formation = tacticsFormation(state);
 
     automaticTeam.preferredXI.clear();
     automaticTeam.preferredBench.clear();
@@ -2414,10 +2503,10 @@ void autoSelectTacticsLineup(AppState& state) {
         "Convocatoria automatica preparada. Revisa y pulsa Aplicar convocatoria.");
 }
 
-void applyTacticsLineup(AppState& state) {
+static bool validTacticsDraft(AppState& state) {
     if (!state.career.myTeam) {
         setStatus(state, "No hay equipo activo.");
-        return;
+        return false;
     }
 
     ensureTacticsLineupDraft(state);
@@ -2426,14 +2515,14 @@ void applyTacticsLineup(AppState& state) {
         setStatus(
             state,
             "La convocatoria necesita exactamente 11 titulares.");
-        return;
+        return false;
     }
 
     if (state.tacticLineupDraftBench.size() != 7) {
         setStatus(
             state,
             "La convocatoria necesita exactamente 7 suplentes.");
-        return;
+        return false;
     }
 
     Team& team = *state.career.myTeam;
@@ -2483,10 +2572,53 @@ void applyTacticsLineup(AppState& state) {
             return true;
         };
 
-    if (!validateGroup(state.tacticLineupDraftXI) ||
-        !validateGroup(state.tacticLineupDraftBench)) {
-        return;
-    }
+    return validateGroup(state.tacticLineupDraftXI) && validateGroup(state.tacticLineupDraftBench);
+}
+
+static bool canEditPresets(const AppState& state) {
+    return state.currentPage == GuiPage::Tactics && state.career.myTeam &&
+           !state.actionInProgress && !state.pageRefreshInProgress &&
+           !state.simulationProgressActive && !state.matchCenter.live;
+}
+
+bool saveLineupPreset(AppState& state, size_t index) {
+    if (!canEditPresets(state) || index >= state.career.myTeam->lineupPresets.size() ||
+        !validTacticsDraft(state)) return false;
+    LineupPreset preset{tacticsFormation(state), state.tacticLineupDraftXI, state.tacticLineupDraftBench};
+    if (!preset.valid()) return false;
+    state.career.myTeam->lineupPresets[index] = std::move(preset);
+    setStatus(state, "Alineación guardada en el club. Guarda la partida para conservarla.");
+    return true;
+}
+
+bool loadLineupPreset(AppState& state, size_t index) {
+    if (!canEditPresets(state)) return false;
+    auto plan = state.career.myTeam->prepareLineupPreset(index);
+    if (!plan.valid()) return false;
+    ensureTacticsLineupDraft(state);
+    state.lineupDraftFormation = std::move(plan.formation);
+    state.tacticLineupDraftXI = std::move(plan.starters);
+    state.tacticLineupDraftBench = std::move(plan.bench);
+    state.tacticLineupDraftDirty = true;
+    state.modelCache.clear();
+    state.modelCacheSignatures.clear();
+    refreshCurrentPage(state);
+    setStatus(state, "Revisa la formación y pulsa Aplicar convocatoria para confirmar.");
+    return true;
+}
+
+void openLineupPresets(AppState& state) {
+    if (!canEditPresets(state)) return;
+    cancelTacticsSelection(state);
+    ensureTacticsLineupDraft(state);
+    dialogs::showLineupPresets(state);
+}
+
+void applyTacticsLineup(AppState& state) {
+    if (!validTacticsDraft(state)) return;
+    Team& team = *state.career.myTeam;
+    if (!state.lineupDraftFormation.empty()) team.formation = state.lineupDraftFormation;
+    state.lineupDraftFormation.clear();
 
     team.preferredXI = state.tacticLineupDraftXI;
     team.preferredBench = state.tacticLineupDraftBench;
@@ -2502,26 +2634,113 @@ void applyTacticsLineup(AppState& state) {
         "Convocatoria aplicada: 11 titulares, 7 suplentes y el resto fuera.");
 }
 
-void changeTransferPage(AppState& state, int page) {
-    if (state.currentPage != GuiPage::Transfers || state.pageRefreshInProgress ||
-        state.actionInProgress || state.simulationProgressActive ||
-        page < 0 || page >= state.currentModel.transferPageCount() || page == state.activeTransferPage()) return;
+void setTransferSearchActive(AppState& state, bool active) {
+    if (!state.career.myTeam || state.actionInProgress || state.pageRefreshInProgress ||
+        state.simulationProgressActive || (!active && !state.globalSearchActive)) return;
 
-    // Conservar el desplazamiento del club y no volver a evaluar el mercado.
-    state.activeTransferPage() = page;
+    if (active && !state.globalSearchActive) {
+        state.transferSearchSort = {-1, true};
+        state.playerBeforeSearch = state.selectedTransferPlayer;
+        state.clubBeforeSearch = state.selectedTransferClub;
+    } else if (!active) {
+        state.selectedTransferPlayer = state.playerBeforeSearch;
+        state.selectedTransferClub = state.clubBeforeSearch;
+        state.playerBeforeSearch.clear();
+        state.clubBeforeSearch.clear();
+    }
+
+    // Limpiar el campo sin que EN_CHANGE reconstruya el mercado por segunda vez.
+    state.globalSearchActive = false;
+    state.globalSearchQuery.clear();
+    state.transferSearchPage = 0;
+    if (state.globalSearchEdit) SetWindowTextW(state.globalSearchEdit, L"");
+    state.globalSearchActive = active;
+    setCurrentPage(state, GuiPage::Transfers);
+    if (state.window) SetFocus(active ? state.globalSearchEdit : state.window);
+    setStatus(state, active ? "Busqueda global activa. Escribe un jugador o club."
+                            : "Busqueda global cerrada. Filtros de mercado restaurados.");
+}
+
+static bool canEditMarket(const AppState& state) {
+    return state.currentPage == GuiPage::Transfers && state.career.myTeam && !state.pageRefreshInProgress &&
+           !state.actionInProgress && !state.simulationProgressActive;
+}
+
+void applyTransferFilters(AppState& state, const TransferFilters& filters) {
+    if (!canEditMarket(state) || state.globalSearchActive) return;
+    state.combinedTransferFilters = filters;
+    state.combinedTransferFilters.query = trim(filters.query);
+    const auto& active = state.combinedTransferFilters;
+    if (active.query.empty() && active.criteria.size() <= 1) {
+        state.currentFilter = active.criteria.empty() ? "Todos" : active.criteria.front();
+    } else {
+        state.currentFilter = kCombinedTransferFilter;
+    }
+    state.transferPage = 0;
+    refreshCurrentPage(state);
+}
+
+void editTransferFilters(AppState& state) {
+    if (!canEditMarket(state) || state.globalSearchActive) return;
+    auto filters = activeTransferFilters(state);
+    if (dialogs::editMarketFilters(state.window, filters)) applyTransferFilters(state, filters);
+}
+
+void toggleTransferReference(AppState& state) {
+    if (!canEditMarket(state)) return;
+    if (!state.comparisonPlayer.empty()) {
+        state.comparisonPlayer = {};
+    } else if (state.currentModel.selectedTransferIndex >= 0) {
+        state.comparisonPlayer = {state.selectedTransferClub, state.selectedTransferPlayer};
+    } else {
+        return;
+    }
+    syncTransferPlayerControls(state);
+    if (state.window) layoutWindow(state);
+}
+
+void compareTransferPlayers(AppState& state) {
+    if (!canEditMarket(state) || state.comparisonPlayer.empty() || state.currentPlayerPinned() ||
+        state.currentModel.selectedTransferIndex < 0) return;
+    const auto first = transferPreviewFor(state.career, state.comparisonPlayer);
+    const auto second = transferPreviewFor(state.career, {state.selectedTransferClub, state.selectedTransferPlayer});
+    if (!first || !second) {
+        if (!first) state.comparisonPlayer = {};
+        state.modelCache.erase(pageCacheKey(state, GuiPage::Transfers));
+        refreshCurrentPage(state);
+        dialogs::message(state.window, L"Uno de los jugadores ya no est\u00e1 disponible en el mercado.",
+                         L"Comparar jugadores", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    dialogs::showComparison(state.window, *first, *second);
+}
+
+static void renderTransferPage(AppState& state) {
+    // Reutilizar el mercado al ordenar o cambiar de página.
     updateTransferPage(state, state.currentModel);
     if (!state.tableList) return;
 
     state.pageRefreshInProgress = true;
+    const int horizontal = GetScrollPos(state.tableList, SB_HORZ);
     SendMessageW(state.tableList, WM_SETREDRAW, FALSE, 0);
     renderListPanel(state, state.tableLabel, state.tableList, state.currentModel.primary);
     autosizeListViewColumns(state, state.tableList, state.currentModel.primary.columns);
+    // ListView recalcula las barras al reactivar el dibujo de las columnas.
     SendMessageW(state.tableList, WM_SETREDRAW, TRUE, 0);
+    const int dx = horizontal - GetScrollPos(state.tableList, SB_HORZ);
+    if (dx) ListView_Scroll(state.tableList, dx, 0);
     RedrawWindow(state.tableList, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
     setWindowTextUtf8(state.detailEdit, state.currentModel.detail.content);
     updateDynamicStaticText(state, state.infoLabel, state.currentModel.infoLine);
     syncTransferPager(state);
     state.pageRefreshInProgress = false;
+}
+
+void changeTransferPage(AppState& state, int page) {
+    if (!canEditMarket(state) || page < 0 || page >= state.currentModel.transferPageCount() ||
+        page == state.activeTransferPage()) return;
+    state.activeTransferPage() = page;
+    renderTransferPage(state);
 }
 
 void handleFilterChange(AppState& state) {
@@ -2615,6 +2834,21 @@ void handleFeedSelectionChange(AppState& state, int controlId) {
     setStatus(state, "Guardado seleccionado: " + state.selectedSavePath + ".");
 }
 
+void openPlayerSheet(AppState& state) {
+    if (state.pageRefreshInProgress || !state.window) return;
+    const auto sheet = selectedPlayerSheet(state);
+    if (!sheet) return;
+    const auto action=dialogs::showPlayerSheet(state.window,*sheet);
+    if (action==dialogs::SheetAction::Training) runIndividualTrainingAction(state);
+    if (action==dialogs::SheetAction::Profile) {
+        if (sheet->confidence>=0) {
+            dialogs::message(state.window, utf8ToWide(sheet->clubs).c_str(), L"Trayectoria", MB_OK);
+        } else {
+            dialogs::showPlayerProfile(state);
+        }
+    }
+}
+
 void activateListAction(AppState& state, int controlId) {
     if (state.pageRefreshInProgress) return;
     int row = -1;
@@ -2622,6 +2856,12 @@ void activateListAction(AppState& state, int controlId) {
     if (controlId == IDC_TRANSFER_LIST) row = selectedListViewRow(state.transferList);
     if (controlId == IDC_TABLE_LIST) row = selectedListViewRow(state.tableList);
     if (row < 0) return;
+
+    if ((controlId == IDC_SQUAD_LIST && (state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth)) ||
+        (controlId == IDC_TABLE_LIST && state.currentPage == GuiPage::Transfers)) {
+        openPlayerSheet(state);
+        return;
+    }
 
     if (isDashboardActionCueList(state, controlId)) {
         const std::string destination = listViewText(state.transferList, row, 1);
@@ -2683,7 +2923,7 @@ void handlePlayerContextMenu(AppState& state, int controlId, const NMITEMACTIVAT
 
     if (managedPlayer) {
         const std::string playerName = listViewText(list, activation.iItem, 0);
-        if (playerName.empty()) return;
+        if (!state.career.myTeam || !findPlayerByName(*state.career.myTeam, playerName)) return;
         state.selectedPlayerName = playerName;
         refreshCurrentPage(state);
     } else if (!selectTransferRow(state, activation.iItem)) {
@@ -2691,8 +2931,12 @@ void handlePlayerContextMenu(AppState& state, int controlId, const NMITEMACTIVAT
     }
 
     state.playerContextMenu.entries.clear();
+    state.playerContextMenu.entries.push_back({IDC_PLAYER_SHEET, L"Ver ficha del jugador", false, !state.actionInProgress});
+    state.playerContextMenu.entries.push_back({0, L"", true, false});
     if (transferTarget) {
-        state.playerContextMenu.entries.push_back({IDC_SHORTLIST_BUTTON, L"Agregar a shortlist", false, !state.actionInProgress});
+        const bool listed = state.currentModel.selectedTransferOnShortlist();
+        state.playerContextMenu.entries.push_back({IDC_SHORTLIST_BUTTON,
+            listed ? L"Ya en la shortlist" : L"Agregar a shortlist", false, !listed && !state.actionInProgress});
         state.playerContextMenu.entries.push_back({0, L"", true, false});
         state.playerContextMenu.entries.push_back({IDC_BUY_BUTTON, L"Comprar", false, !state.actionInProgress});
         state.playerContextMenu.entries.push_back({IDC_PRECONTRACT_BUTTON, L"Precontrato", false, !state.actionInProgress});
@@ -2702,12 +2946,10 @@ void handlePlayerContextMenu(AppState& state, int controlId, const NMITEMACTIVAT
         state.playerContextMenu.entries.push_back({IDC_RENEW_BUTTON, L"Renovar contrato", false, !state.actionInProgress});
         state.playerContextMenu.entries.push_back({IDC_SELL_BUTTON, L"Vender", false, !state.actionInProgress});
         state.playerContextMenu.entries.push_back({0, L"", true, false});
-        state.playerContextMenu.entries.push_back({
-            IDC_PLAN_BUTTON,
-            state.currentPage == GuiPage::Youth ? L"Cambiar plan de desarrollo" : L"Cambiar instruccion individual",
-            false,
-            !state.actionInProgress
-        });
+        state.playerContextMenu.entries.push_back({IDC_INDIVIDUAL_TRAINING, L"Entrenamiento individual", false, !state.actionInProgress});
+        if (state.currentPage == GuiPage::Squad) {
+            state.playerContextMenu.entries.push_back({IDC_PLAN_BUTTON, L"Cambiar instrucción individual", false, !state.actionInProgress});
+        }
         state.playerContextMenu.entries.push_back({IDC_INSTRUCTION_BUTTON, L"Hablar con jugador", false, !state.actionInProgress});
     }
 
@@ -2715,12 +2957,25 @@ void handlePlayerContextMenu(AppState& state, int controlId, const NMITEMACTIVAT
 }
 void handleListColumnClick(AppState& state, const NMLISTVIEW& view) {
     if (state.pageRefreshInProgress) return;
+    if (canEditMarket(state) && view.hdr.idFrom == IDC_TABLE_LIST) {
+        if (view.iSubItem < 0 || static_cast<size_t>(view.iSubItem) >= state.currentModel.primary.columns.size() ||
+            !state.currentModel.transferPageCount()) return;
+        auto& order = state.activeTransferSort();
+        if (order.column != view.iSubItem) order = {view.iSubItem, true};
+        else if (order.ascending) order.ascending = false;
+        else order = {-1, true};
+        state.activeTransferPage() = 0;
+        renderTransferPage(state);
+        return;
+    }
     if ((state.currentPage == GuiPage::Squad || state.currentPage == GuiPage::Youth) && view.hdr.idFrom == IDC_SQUAD_LIST) {
-        if (state.squadSort.column == view.iSubItem) {
-            state.squadSort.ascending = !state.squadSort.ascending;
+        if (view.iSubItem < 0 || static_cast<size_t>(view.iSubItem) >= state.currentModel.secondary.columns.size()) return;
+        auto& order = state.currentPage == GuiPage::Youth ? state.youthSort : state.squadSort;
+        if (order.column == view.iSubItem) {
+            order.ascending = !order.ascending;
         } else {
-            state.squadSort.column = view.iSubItem;
-            state.squadSort.ascending = true;
+            order.column = view.iSubItem;
+            order.ascending = state.currentPage != GuiPage::Youth || view.iSubItem < 3;
         }
         refreshCurrentPage(state);
     }

@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 project(FootballManagerGame LANGUAGES CXX)
 
 include(CTest)
+option(FM_COPY_TO_ROOT "Copy built executables to the source directory after linking" ON)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,8 +38,12 @@ set(FM_CAREER_SOURCES
     src/career/career_service_background.cpp
     src/career/career_service_matches.cpp
     src/career/career_service_cup.cpp
+    src/career/season_cup.cpp
+    src/career/domestic_calendar.cpp
+    src/career/fixture_rest.cpp
     src/career/career_service_communications.cpp
     src/career/career_service_management.cpp
+    src/career/club_management.cpp
     src/career/week_match_helpers.cpp
     src/career/career_service_finances.cpp
     src/career/career_service_physical.cpp
@@ -85,6 +90,7 @@ set(FM_ENGINE_SOURCES
     src/engine/game_settings.cpp
     src/engine/league_table.cpp
     src/engine/models.cpp
+    src/engine/player_identity.cpp
     src/engine/team_selection.cpp
     src/engine/social_system.cpp
     src/engine/manager_stress.cpp
@@ -305,26 +311,34 @@ function(fm_configure_target target_name)
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
     )
 
-    add_custom_command(TARGET ${target_name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:${target_name}>
-            ${CMAKE_SOURCE_DIR}/$<TARGET_FILE_NAME:${target_name}>
-        VERBATIM
-    )
+    # build.bat installs only the requested targets after successful checks.
+    if(FM_COPY_TO_ROOT)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:${target_name}>
+                ${CMAKE_SOURCE_DIR}/$<TARGET_FILE_NAME:${target_name}>
+            VERBATIM
+        )
+    endif()
 endfunction()
 
 fm_configure_target(FootballManager)
 if(WIN32)
     set_target_properties(FootballManager PROPERTIES WIN32_EXECUTABLE TRUE)
+else()
+    # There is no Win32 window entry point on POSIX; make the console mode
+    # explicit instead of relying only on the _WIN32 fallback in GameController.
+    target_compile_definitions(FootballManager PRIVATE FM_CONSOLE_DEFAULT=1)
 endif()
 
-if(WIN32)
-    add_executable(FootballManagerCLI
-        ${FM_FOOTBALLMANAGER_CLI_SOURCES}
-    )
-    target_compile_definitions(FootballManagerCLI PRIVATE FM_CONSOLE_DEFAULT=1)
-    fm_configure_target(FootballManagerCLI)
-endif()
+# The CLI is the portable entry point.  Keep it available on every platform so
+# Linux and other POSIX builds produce the same validation/simulation binary as
+# Windows, where it is also useful alongside the Win32 GUI.
+add_executable(FootballManagerCLI
+    ${FM_FOOTBALLMANAGER_CLI_SOURCES}
+)
+target_compile_definitions(FootballManagerCLI PRIVATE FM_CONSOLE_DEFAULT=1)
+fm_configure_target(FootballManagerCLI)
 
 if(BUILD_TESTING)
     add_executable(FootballManagerTests

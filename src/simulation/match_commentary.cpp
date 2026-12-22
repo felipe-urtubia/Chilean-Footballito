@@ -98,7 +98,7 @@ std::string buildCommentary(
         subjectName(event, attackingTeam);
 
     std::ostringstream text;
-    text << event.minute << "' ";
+    text << matchClock(event.minute,event.addedMinute) << " ";
 
     switch (event.type) {
         case MatchEventType::PossessionPhase:

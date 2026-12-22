@@ -3,6 +3,9 @@
 #include <map>
 #include "utils/utils.h"
 #include "career/match_analysis_store.h"
+#include "career/club_management.h"
+#include "career/season_cup.h"
+#include "career/preseason.h"
 
 #include "career/match_center_service.h"
 #include "career/career_support.h"
@@ -108,19 +111,27 @@ std::string footballitoWorldStadium1420(
         return exact->second;
     }
 
+    // Tras un ascenso o descenso solo se acepta una coincidencia inequívoca.
+    const std::string* fallback = nullptr;
     for (const auto& entry : stadiums) {
         const size_t separator = entry.first.find('|');
 
         if (separator != std::string::npos &&
             entry.first.substr(separator + 1) == homeClub) {
-            return entry.second;
+            if (fallback) return "No registrado";
+            fallback = &entry.second;
         }
     }
 
-    return "No registrado";
+    return fallback ? *fallback : "No registrado";
 }
 
 } // namespace
+std::string club_management::stadiumName(const Career& career,const Team& team) {
+    const auto& custom=club(career,team).ground.name;
+    return custom.empty() ? footballitoWorldStadium1420(team.division,team.name) : custom;
+}
+
 static std::string footballitoWorldGroup1423(
     Career& career,
     const Team& home,
@@ -183,11 +194,14 @@ void storeMatchAnalysis(Career& career,
                         bool cupMatch) {
     // FOOTBALLITO_WORLD_CAPTURE_1420
     WorldMatchRecord world{};
+    const int friendly = cupMatch ? 0 : footballito_calendar::friendlyNumber(career);
+    const string competition = friendly ? "Amistoso" : cupMatch ? season_cup::label(career) : "Liga";
     world.season = career.currentSeason;
     world.week = career.currentWeek;
-    world.round = cupMatch
-        ? career.cupRound
-        : career.currentWeek;
+    world.round = career.cups.playingSuper ? career.cups.playingSuper :
+        career.cups.playingLeague ? career.cups.playingLeague :
+        career.cups.playingNational ? career.cups.playingNational :
+        friendly ? friendly : cupMatch ? career.cupRound : career.currentWeek;
 
     world.playedDate =
         std::to_string(career.currentDate.day) + "/" +
@@ -195,13 +209,15 @@ void storeMatchAnalysis(Career& career,
         std::to_string(career.currentDate.year);
 
     world.divisionId = home.division;
-    world.groupLabel = footballitoWorldGroup1423(career, home, away, cupMatch);
-    world.competition = cupMatch ? "Copa" : "Liga";
+    world.groupLabel = !career.cups.phase.empty() ? career.cups.phase : cupMatch && career.cups.national
+        ? season_cup::stage(static_cast<int>(career.cupRemainingTeams.size()))
+        : friendly ? "Pretemporada" : footballitoWorldGroup1423(career, home, away, cupMatch);
+    world.competition = competition;
     world.homeTeam = home.name;
     world.awayTeam = away.name;
     world.homeGoals = result.homeGoals;
     world.awayGoals = result.awayGoals;
-    world.neutralVenue = cupMatch;
+    world.neutralVenue = cupMatch && (!career.cups.playingLeague || career.cups.playingLeague==9 || career.cups.playingNational==13);
     world.verdict = result.verdict;
 
     // FOOTBALLITO_WORLD_REPORT_1434
@@ -236,12 +252,11 @@ void storeMatchAnalysis(Career& career,
     world.events = result.events;
     world.reportLines = result.reportLines;
 
-    world.stadiumName = world.neutralVenue
+    world.stadiumName = career.cups.playingSuper ? domestic::venue(career) : world.neutralVenue
         ? "Sede neutral no registrada"
-        : footballitoWorldStadium1420(
-              world.divisionId, home.name
-          );
+        : club_management::stadiumName(career,home);
 
+    club_management::record(career,home,away,result,world);
     career.worldMatchHistory.push_back(world);
 
     if (!career.myTeam) return;
@@ -265,7 +280,7 @@ void storeMatchAnalysis(Career& career,
 
     if (result.weather == "No disputado") {
         career.lastMatchAnalysis =
-            string(cupMatch ? "Copa" : "Liga") + ": " +
+            competition + ": " +
             career.myTeam->name + " " +
             to_string(myGoals) + "-" +
             to_string(oppGoals) + " " +
@@ -324,7 +339,7 @@ void storeMatchAnalysis(Career& career,
     }
 
     career.lastMatchAnalysis =
-        string(cupMatch ? "Copa" : "Liga") + ": " + career.myTeam->name + " " +
+        competition + ": " + career.myTeam->name + " " +
         to_string(myGoals) + "-" + to_string(oppGoals) + " " + opponent +
         " | Tiros " + to_string(myShots) + "-" + to_string(oppShots) +
         " | Posesion " + to_string(myPoss) + "-" + to_string(oppPoss) +

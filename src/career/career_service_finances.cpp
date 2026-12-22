@@ -1,4 +1,5 @@
 #include "career/week_simulation.h"
+#include "career/preseason.h"
 
 #include "career/app_services.h"
 #include "career/career_modules.h"
@@ -87,13 +88,30 @@ long long weeklyWage(const Team& team) {
     return total * divisionWageFactor(team.division) / 100;
 }
 
+long long settleContractPerformanceBonuses(Team& team) {
+    long long total = 0;
+    for (Player& player : team.players) {
+        const int appearances = max(0, player.matchesPlayed - player.contractBonusAppearancesPaid);
+        const int goals = max(0, player.goals - player.contractBonusGoalsPaid);
+        const int cleanSheets = max(0, player.cleanSheets - player.contractBonusCleanSheetsPaid);
+        total += static_cast<long long>(appearances) * max(0LL, player.contractAppearanceBonus);
+        total += static_cast<long long>(goals) * max(0LL, player.contractGoalBonus);
+        total += static_cast<long long>(cleanSheets) * max(0LL, player.contractCleanSheetBonus);
+        player.contractBonusAppearancesPaid = max(player.contractBonusAppearancesPaid, player.matchesPlayed);
+        player.contractBonusGoalsPaid = max(player.contractBonusGoalsPaid, player.goals);
+        player.contractBonusCleanSheetsPaid = max(player.contractBonusCleanSheetsPaid, player.cleanSheets);
+    }
+    return total;
+}
+
 
 }  // namespace
 
 void CareerService::processWeeklyFinances(const unordered_map<TeamId, int>& pointsBefore) {
     Career& career = career_;
     unordered_map<TeamId, int> homeGames;
-    if (isValidWeekIndex(career, career.currentWeek)) {
+    const bool preseason = footballito_calendar::isPreseason(career);
+    if (!preseason && isValidWeekIndex(career, career.currentWeek)) {
         for (const auto& match : career.schedule[static_cast<size_t>(career.currentWeek - 1)]) {
             const ScheduledTeamRef home = scheduledTeamRef(career, match.first);
             if (home.id != kInvalidTeamId && home.team) {
@@ -114,14 +132,23 @@ void CareerService::processWeeklyFinances(const unordered_map<TeamId, int>& poin
         int pointsDelta = team->points - pointsIt->second;
         if (pointsDelta >= 3) {
             team->fanBase = clampInt(team->fanBase + 1, 10, 99);
-        } else if (pointsDelta == 0 && team->fanBase > 12 && randInt(1, 100) <= 30) {
+        } else if (!preseason && pointsDelta == 0 && team->fanBase > 12 && randInt(1, 100) <= 30) {
             team->fanBase--;
         }
 
         long long baseTicketIncome =
             static_cast<long long>(homeGames[teamId]) * (team->fanBase * 2500LL + team->stadiumLevel * 7000LL);
         long long ticketIncome = static_cast<long long>(baseTicketIncome * infraMods.ticketRevenue);
-        long long seasonTickets = (career.currentWeek % 4 == 1) ? team->fanBase * 900LL : 0LL;
+        // Un partido jugado de lunes a sábado conserva su aforo y su tarifa hasta el cierre.
+        const auto venue=career.management.clubs.find(team->name);
+        if (!preseason && venue!=career.management.clubs.end()) {
+            auto& gate=venue->second.ground;
+            if (gate.season==career.currentSeason && gate.week==career.currentWeek) {
+                ticketIncome=gate.pending;
+                gate.pending=0;
+            }
+        }
+        long long seasonTickets = (!preseason && career.currentWeek % 4 == 1) ? team->fanBase * 900LL : 0LL;
         long long merchandising = static_cast<long long>(team->fanBase) * 350LL +
                                   static_cast<long long>(teamPrestigeScore(*team)) * 180LL +
                                   static_cast<long long>(max(0, team->goalsFor - team->goalsAgainst)) * 120LL;
@@ -133,6 +160,7 @@ void CareerService::processWeeklyFinances(const unordered_map<TeamId, int>& poin
         long long sponsor = team->sponsorWeekly + max(0, pointsDelta) * 800LL + sponsorActivation;
         long long performanceBonus = pointsDelta * 4000LL;
         long long solidarity = randInt(0, 3000);
+        const long long contractPerformanceBonuses = settleContractPerformanceBonuses(*team);
         long long income = divisionBaseIncome(team->division) + sponsor + ticketIncome + seasonTickets +
                            merchandising + performanceBonus + solidarity;
         long long wages = weeklyWage(*team);
@@ -141,7 +169,7 @@ void CareerService::processWeeklyFinances(const unordered_map<TeamId, int>& poin
         long long debtInterest = max(0LL, team->debt / 250);
         long long infrastructure =
             (levels.trainingGround + levels.youthAcademy + levels.medical + levels.stadium + levels.facilities - 5) * 1250LL;
-        long long net = income - wages - debtPayment - debtInterest - infrastructure;
+        long long net = income - wages - debtPayment - debtInterest - infrastructure - contractPerformanceBonuses;
         const long long budgetAfter = team->budget + net;
         if (budgetAfter < 0) {
             team->debt += -budgetAfter;
@@ -164,6 +192,7 @@ void CareerService::processWeeklyFinances(const unordered_map<TeamId, int>& poin
                 << " / -" << debtPayment << " deuda"
                 << " / -" << debtInterest << " interes"
                 << " / -" << infrastructure << " infraestructura"
+                << " / -" << contractPerformanceBonuses << " clausulas"
                 << " = " << net
                 << " | deuda " << team->debt
                 << " | severidad " << career.debtStatus.debtSeverity << "/100";

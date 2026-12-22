@@ -26,8 +26,6 @@ public:
     
 private:
     static Career* g_career;
-    static std::string toLower(const std::string& str);
-    static bool matches(const std::string& text, const std::string& query);
 };
 
 }  // namespace global_search

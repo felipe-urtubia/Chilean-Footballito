@@ -1,6 +1,9 @@
 #include "career/board_objective.h"
+#include "career/preseason.h"
+#include "ai/team_ai.h"
 #include "career/team_management.h"
 #include "engine/models.h"
+#include "transfers/negotiation_system.h"
 
 #include "competition/competition.h"
 #include "competition/league_registry.h"
@@ -8,6 +11,7 @@
 #include "utils/utils.h"
 #include "validators/validators.h"
 
+#include "career/season_cup.h"
 #include <algorithm>
 #include <sstream>
 #include <utility>
@@ -111,16 +115,7 @@ int youthPlayersUsed(const Team& team) {
 }
 
 bool promiseCurrentlyAtRisk(const Player& player, int currentWeek) {
-    if (player.promisedRole == "Titular") {
-        return player.startsThisSeason + 2 < max(2, currentWeek * 2 / 3);
-    }
-    if (player.promisedRole == "Rotacion") {
-        return player.startsThisSeason + 1 < max(1, currentWeek / 3);
-    }
-    if (player.promisedRole == "Proyecto") {
-        return player.age <= 22 && player.startsThisSeason < max(1, currentWeek / 4);
-    }
-    return false;
+    return promiseAtRisk(player, currentWeek);
 }
 
 int promisesAtRiskForBoard(const Team& team, int currentWeek) {
@@ -137,8 +132,8 @@ Career::Career()
     : myTeam(nullptr),
       currentSeason(1),
       currentWeek(1),
-      currentDay(5),
-      currentDate{2026, 1, 30},
+      currentDay(footballito_calendar::dayOfWeek(footballito_calendar::careerStart)),
+      currentDate(footballito_calendar::careerStart),
       leagueMatchesPlayedThisWeek(false),
       leaguePointsDeltaThisWeek(0),
       saveFile("saves/career_save.txt"),
@@ -266,6 +261,7 @@ void Career::initializeLeague(bool forceReload) {
         addDivisionIfMissing({team.division, "data/teams.json", divisionDisplay(team.division)});
     }
     for (auto& team : allTeams) ensureTeamIdentity(team);
+    team_ai::initializeFormations(*this);
 
     const StartupValidationSummary startupValidation = buildStartupValidationSummary(6);
     for (const string& line : startupValidation.lines) {
@@ -375,10 +371,18 @@ void Career::resetSeason() {
             player.yellowAccumulation = 0;
             player.seasonYellowCards = 0;
             player.seasonRedCards = 0;
+            player.weeklyProgress.clear();
             player.matchesSuspended = 0;
             player.goals = 0;
             player.assists = 0;
             player.matchesPlayed = 0;
+            player.minutesThisSeason = 0;
+            player.minutesLastMatch = 0;
+            player.cleanSheets = 0;
+            player.contractBonusAppearancesPaid = 0;
+            player.contractBonusGoalsPaid = 0;
+            player.contractBonusCleanSheetsPaid = 0;
+            player.contractBonusSeasonPaid = -1;
             player.startsThisSeason = 0;
             player.wantsToLeave = false;
             player.moraleMomentum = 0;
@@ -570,9 +574,22 @@ void Career::executePendingTransfers() {
                 else if (move.promisedRole == "Rotacion") player.desiredStarts = max(player.desiredStarts, 2);
                 else if (move.promisedRole == "Proyecto") player.desiredStarts = max(player.desiredStarts, 2);
             }
+            // Un precontrato recibe el mismo paquete variable al hacerse efectivo.
+            const long long appearanceBonus = max(500LL, player.wage / 28);
+            const string position = normalizePosition(player.position);
+            player.contractAppearanceBonus = appearanceBonus;
+            player.contractGoalBonus = appearanceBonus * (position == "DEL" ? 3LL : position == "MED" ? 2LL : 1LL);
+            player.contractCleanSheetBonus =
+                (position == "ARQ" || position == "DEF") ? appearanceBonus * 2LL : 0LL;
+            player.contractPromotionBonus = max(0LL, player.wage * 4LL);
+            player.contractTitleBonus = max(0LL, player.wage * 6LL);
+            player.contractBonusAppearancesPaid = player.matchesPlayed;
+            player.contractBonusGoalsPaid = player.goals;
+            player.contractBonusCleanSheetsPaid = player.cleanSheets;
+            player.contractBonusSeasonPaid = -1;
             team_mgmt::detachPlayerFromSelections(*from, player.name);
             from->players.erase(from->players.begin() + playerIdx);
-            to->addPlayer(player);
+            to->addPlayer(player, currentSeason);
             addNews(player.name + " se incorpora a " + to->name + " por precontrato.");
         }
         pendingTransfers.erase(pendingTransfers.begin() + static_cast<long long>(i));
@@ -580,9 +597,18 @@ void Career::executePendingTransfers() {
 }
 
 void Career::initializeSeasonCup() {
+    cups.national=false;
+    cups.drawn=0;
+    cups.playedWeek=0;
+    cups.playingSuper=cups.playingLeague=cups.playingNational=0;
+    cups.phase.clear();
     cupRemainingTeams.clear();
     cupChampion.clear();
     cupRound = 0;
+    if (season_cup::startNational(*this)) {
+        domestic::initialize(*this);
+        return;
+    }
     cupActive = getActiveTeamCount() >= 4;
     if (!cupActive) return;
     for (int i = 0; i < getActiveTeamCount(); ++i) {

@@ -1,8 +1,10 @@
 #include "models.h"
+#include "engine/formations.h"
 
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -54,6 +56,8 @@ int selectionScore(const Team& team, int idx) {
     } else if (team.rotationPolicy == "Rotacion") {
         score = player.skill * 8 + player.fitness * 6 + player.currentForm * 2 + player.versatility -
                 player.matchesPlayed * 2;
+        // En semanas de doble partido, valorar la carga acumulada y la frescura del suplente.
+        score -= player.fatigueLoad * 2 + max(0,player.stamina-player.fitness)*3;
         if (player.age <= 21) score += max(0, player.potential - player.skill) * 3;
     }
     if (player.age <= 20 && player.potential >= player.skill + 8 && team.youthCoach >= 65) {
@@ -69,6 +73,64 @@ int selectionScore(const Team& team, int idx) {
 }
 
 }  // namespace
+
+bool LineupPreset::valid() const {
+    if (starters.size() != 11 || bench.size() != 7) return false;
+    if (!formations::findScheme(formation)) return false;
+    set<string> names(starters.begin(), starters.end());
+    names.insert(bench.begin(), bench.end());
+    return names.size() == 18 && !names.count("");
+}
+
+LineupPreset Team::prepareLineupPreset(size_t index) const {
+    if (index >= lineupPresets.size() || !lineupPresets[index].valid()) return {};
+    LineupPreset result = lineupPresets[index];
+    set<string> used;
+    auto keepAvailable = [&](vector<string>& names) {
+        for (auto& name : names) {
+            const auto player = find_if(players.begin(), players.end(), [&](const Player& p) {
+                return p.name == name && isAvailableForSelection(p);
+            });
+            if (player == players.end() || !used.insert(name).second) name.clear();
+        }
+    };
+    // Mantener los titulares disponibles en sus puestos antes de cubrir las bajas.
+    keepAvailable(result.starters);
+    auto replacement = [&](const string& position) {
+        int bestScore = 0;
+        bool bestFits = false;
+        string best;
+        for (size_t i = 0; i < players.size(); ++i) {
+            const auto& p = players[i];
+            if (!isAvailableForSelection(p) || p.name.empty() || used.count(p.name)) continue;
+            const int fit = position.empty() ? 0 : positionFitScore(p, position);
+            const bool fits = position.empty() || fit >= 70;
+            const int score = selectionScore(*this, static_cast<int>(i)) + fit * 6;
+            if (best.empty() || (fits && !bestFits) || (fits == bestFits && score > bestScore)) {
+                best = p.name;
+                bestFits = fits;
+                bestScore = score;
+            }
+        }
+        if (!best.empty()) used.insert(best);
+        return best;
+    };
+    int defenders, midfielders, forwards;
+    parseFormation(result.formation, defenders, midfielders, forwards);
+    for (int i = 0; i < 11; ++i) {
+        if (!result.starters[i].empty()) continue;
+        const string position = i == 0 ? "ARQ" : i <= defenders ? "DEF" :
+                                i <= defenders + midfielders ? "MED" : "DEL";
+        result.starters[i] = replacement(position);
+        if (result.starters[i].empty()) return {};
+    }
+    keepAvailable(result.bench);
+    for (auto& name : result.bench) {
+        if (name.empty()) name = replacement("");
+        if (name.empty()) return {};
+    }
+    return result;
+}
 
 vector<int> Team::getStartingXIIndices() const {
     vector<int> xi;
@@ -90,6 +152,20 @@ vector<int> Team::getStartingXIIndices() const {
             if (xi.size() >= 11) return;
         }
     };
+    // El ataque avanza hacia la derecha del tablero. La banda izquierda queda arriba.
+    auto flank = [&](int index) {
+        const auto& p=players[index];
+        const auto side=[](const string& role) {
+            if (role=="LI" || role=="MI" || role=="EI") return -1;
+            if (role=="LD" || role=="MD" || role=="ED") return 1;
+            return 0;
+        };
+        const int natural=side(p.specificPosition);
+        if (natural) return natural*2;
+        if (p.positionsEdited) for (const auto& role:p.secondaryPositions)
+            if (side(role)) return side(role);
+        return 0;
+    };
     auto pick = [&](const string& pos, int count) {
         if (xi.size() >= 11 || count <= 0) return;
         vector<int> candidates;
@@ -104,7 +180,10 @@ vector<int> Team::getStartingXIIndices() const {
             if (aScore != bScore) return aScore > bScore;
             return players[a].skill > players[b].skill;
         });
-        for (int i = 0; i < count && i < static_cast<int>(candidates.size()); ++i) {
+        // Solo ordenar los elegidos por el asistente. El once manual conserva sus puestos.
+        const int chosen=min({count,static_cast<int>(candidates.size()),11-static_cast<int>(xi.size())});
+        stable_sort(candidates.begin(),candidates.begin()+chosen,[&](int a,int b){return flank(a)<flank(b);});
+        for (int i = 0; i < chosen; ++i) {
             int idx = candidates[i];
             used[idx] = true;
             xi.push_back(idx);
@@ -231,7 +310,10 @@ int Team::getAverageSkill() const {
     if (xi.empty()) return 0;
     int total = 0;
     for (int idx : xi) total += players[idx].skill;
-    return total / static_cast<int>(xi.size());
+    const int count = static_cast<int>(xi.size());
+    // Mantener el mismo criterio que las vistas de alineacion: redondeo al
+    // entero mas cercano, no truncamiento hacia abajo.
+    return (total + count / 2) / count;
 }
 
 int Team::getAverageStamina() const {
@@ -247,7 +329,8 @@ int Team::getAverageStamina() const {
         total += players[static_cast<size_t>(idx)].stamina;
     }
 
-    return total / static_cast<int>(xi.size());
+    const int count = static_cast<int>(xi.size());
+    return (total + count / 2) / count;
 }
 
 long long Team::getSquadValue() const {

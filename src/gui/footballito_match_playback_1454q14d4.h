@@ -1,4 +1,6 @@
 #pragma once
+#include "gui/match_action.h"
+#include "simulation/match_types.h"
 // FOOTBALLITO_PLAYBACK_1454Q14D4
 // FOOTBALLITO_QUEUE_1454Q14E3
 // Presentacion visual; no simula ni modifica incidencias o resultados.
@@ -12,12 +14,7 @@ namespace footballito_match_playback_1454q14d4 {
 constexpr int kFramesPerSequence = 48;
 constexpr int kMaxLagMinutes = 3;
 constexpr std::size_t kMaxQueuedClips = 8;
-struct Clip {
-    int minute = 0;
-    int type = 0;
-    int zone = 0;
-    bool away = false;
-};
+using Clip = gui_win32::VisualMatchAction2D;
 struct Presented {
     bool active = false;
     Clip clip{};
@@ -27,6 +24,9 @@ struct Controller {
     std::vector<Clip> pending;
     std::map<std::string, unsigned int> seenOccurrences;
     Clip activeClip{};
+    Clip lastGoal{};
+    int goalFrame = -1;
+    double goalAgeMs = 0;
     bool active = false;
     int startFrame = -1;
     int lastFrame = -1;
@@ -45,9 +45,78 @@ inline bool hasSequence(int type) {
     return type == 1 || type == 2 || type == 3 || type == 4 ||
            type == 5 || type == 7 || type == 9;
 }
+
+// El motor guarda la atajada a nombre del portero. La vista necesita el
+// sentido del ataque y una sola secuencia para el remate y su resolución.
+inline void appendAction(std::vector<Clip>& actions, Clip action) {
+    if (action.type == 5) action.away = !action.away;
+    if (!actions.empty() && action.type >= 3 && action.type <= 5) {
+        auto& shot = actions.back();
+        if ((shot.type == 1 || shot.type == 2) && shot.minute == action.minute && shot.addedMinute == action.addedMinute &&
+            shot.away == action.away && shot.zone == action.zone) {
+            shot.type = action.type;
+            shot.scorer = action.scorer;
+            shot.keeper = action.keeper;
+            if (action.shooterIndex >= 0) shot.shooterIndex = action.shooterIndex;
+            if (action.assisterIndex >= 0) shot.assisterIndex = action.assisterIndex;
+            return;
+        }
+    }
+    actions.push_back(action);
+}
+
+inline void appendEvent(std::vector<Clip>& actions, const MatchEvent& event, const std::string& awayTeam) {
+    Clip action;
+    switch (event.type) {
+        case MatchEventType::Shot: action.type=1; break;
+        case MatchEventType::BigChance: action.type=2; break;
+        case MatchEventType::Goal: action.type=3; action.scorer=event.playerName; break;
+        case MatchEventType::Miss: action.type=4; break;
+        case MatchEventType::Save: action.type=5; action.keeper=event.playerName; break;
+        case MatchEventType::Foul: action.type=6; break;
+        case MatchEventType::Corner: action.type=7; break;
+        case MatchEventType::Offside: action.type=8; break;
+        case MatchEventType::Counterattack: action.type=9; break;
+        case MatchEventType::Substitution: action.type=10; break;
+        case MatchEventType::RedCard: action.type=11; break;
+        case MatchEventType::YellowCard: action.type=12; break;
+        case MatchEventType::Injury: action.type=13; break;
+        case MatchEventType::TacticalChange: action.type=14; break;
+        default: return;
+    }
+    action.minute = event.minute;
+    action.addedMinute = event.addedMinute;
+    action.zone = static_cast<int>(event.zone);
+    action.away = !awayTeam.empty() && event.teamName == awayTeam;
+    action.playerOutIndex = event.playerOutIndex;
+    action.playerInIndex = event.playerInIndex;
+    action.shooterIndex = event.shooterIndex;
+    action.assisterIndex = event.assisterIndex;
+    action.newFormation = event.newFormation;
+    appendAction(actions,action);
+}
+
+// Interpolar solo dentro de la jugada ya autorizada por la cola. Una fase
+// pendiente y el último fotograma siempre dependen del reloj de reproducción.
+inline double sampleElapsed(const Controller& state, double fraction) {
+    const int elapsed = state.lastPresentedElapsed;
+    if (elapsed >= kFramesPerSequence - 1 || !state.active) return elapsed;
+    const double rate = double(kFramesPerSequence - 1) / std::max(1, state.activeLength - 1);
+    const double limit = std::min(47.0, (elapsed / 12 + 1) * 12.0 - 0.001);
+    return std::clamp(state.visualProgress + rate * fraction, double(elapsed), limit);
+}
+
+inline void tick(int& frame, double& fraction, int elapsedMs, int interval, int speed) {
+    // Limitar el salto al recuperar el foco o al mover la ventana.
+    const double ticks = std::clamp(double(elapsedMs) / std::max(1, interval), 0.0, 2.0);
+    fraction += ticks * std::clamp(speed, 1, 4);
+    const int whole = static_cast<int>(fraction);
+    frame += whole;
+    fraction -= whole;
+}
 inline void reset(Controller& s) { s = Controller{}; }
 inline std::string clipKey(const Clip& c) {
-    return std::to_string(c.minute) + ":" + std::to_string(c.type) + ":" +
+    return std::to_string(c.minute) + "+" + std::to_string(c.addedMinute) + ":" + std::to_string(c.type) + ":" +
            std::to_string(c.zone) + ":" + (c.away ? "1" : "0");
 }
 // FOOTBALLITO_LAG_1454Q14E4 - recuperar la cola sin cortar el clip actual.
@@ -78,20 +147,23 @@ inline int clipLengthForLoad(int speed, int lagMinutes, std::size_t queued) {
 // Una misma incidencia conserva su identidad aunque cambie el orden de los
 // snapshots. Incidencias indistinguibles usan ordinal dentro del snapshot.
 // Sin identificadores permanentes del motor se prioriza no repetir escenas.
-template <typename EventSequence>
-inline Presented update(Controller& state, const EventSequence& events,
+inline Presented update(Controller& state, const std::vector<Clip>& events,
                         int shownMinute, int animationFrame,
                         const std::string& homeTeam, const std::string& awayTeam,
-                        bool halftime, int playbackSpeed = 1) {
+                        bool halftime, int playbackSpeed = 1, int intervalMs = 100) {
     const bool anotherMatch = state.lastFrame >= 0 &&
         (animationFrame < state.lastFrame || shownMinute < state.lastMinute ||
          homeTeam != state.home || awayTeam != state.away);
     if (anotherMatch) reset(state);
+    if (state.goalFrame >= 0)
+        state.goalAgeMs += (animationFrame - state.lastFrame) * double(std::max(1, intervalMs)) /
+                           std::clamp(playbackSpeed, 1, 4);
     const bool entersSecondHalf = state.lastFrame >= 0 &&
         state.lastMinute <= 45 && shownMinute > 45;
 
     // Limpieza de vestuarios y cambio de campo; nunca repetir escenas viejas.
     if (halftime || entersSecondHalf) {
+        state.goalFrame = -1;
         state.pending.clear();
         state.active = false;
         state.lastPresentedElapsed = 0;
@@ -101,10 +173,9 @@ inline Presented update(Controller& state, const EventSequence& events,
     // Escanear los snapshots enteros; NO reiniciar al reducirse su tamano.
     // Una clave es minuto/tipo/zona/equipo + ordinal dentro del snapshot.
     std::map<std::string, unsigned int> countThisSnapshot;
-    for (const auto& e : events) {
-        if (e.minute < 1 || e.minute > shownMinute ||
-            !hasSequence(e.type) || e.zone < 1 || e.zone > 9) continue;
-        const Clip clip{e.minute, e.type, e.zone, e.away};
+    for (const auto& clip : events) {
+        if (clip.minute < 1 || clip.minute > shownMinute ||
+            !hasSequence(clip.type) || clip.zone < 1 || clip.zone > 9) continue;
         const std::string key = clipKey(clip);
         const unsigned int occurrence = ++countThisSnapshot[key];
         unsigned int& previouslySeen = state.seenOccurrences[key];
@@ -176,6 +247,12 @@ inline Presented update(Controller& state, const EventSequence& events,
             state.lastPresentedElapsed = std::max(state.lastPresentedElapsed, target);
         }
         out.elapsed = state.lastPresentedElapsed;
+        // El balón cruza la línea en el cuadro 42. El rótulo puede durar más que el clip.
+        if (out.clip.type == 3 && out.elapsed >= 42 && state.goalFrame < state.startFrame) {
+            state.lastGoal = out.clip;
+            state.goalFrame = animationFrame;
+            state.goalAgeMs = 0;
+        }
     }
     state.lastFrame = animationFrame;
     state.lastMinute = shownMinute;
@@ -183,5 +260,9 @@ inline Presented update(Controller& state, const EventSequence& events,
     state.home = homeTeam;
     state.away = awayTeam;
     return out;
+}
+
+inline bool showGoal(const Controller& state) {
+    return state.goalFrame >= 0 && state.goalAgeMs < 2200;
 }
 } // namespace footballito_match_playback_1454q14d4

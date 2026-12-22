@@ -1,4 +1,5 @@
 #include "development/monthly_development.h"
+#include "development/training_impact_system.h"
 
 #include "competition/competition.h"
 #include "development/youth_generation_system.h"
@@ -10,17 +11,6 @@
 using namespace std;
 
 namespace {
-
-int planAlignmentBonus(const Player& player) {
-    const string position = normalizePosition(player.position);
-    if (player.developmentPlan == "Finalizacion" && position == "DEL") return 4;
-    if (player.developmentPlan == "Creatividad" && position == "MED") return 4;
-    if (player.developmentPlan == "Defensa" && (position == "DEF" || position == "ARQ")) return 4;
-    if (player.developmentPlan == "Reflejos" && position == "ARQ") return 5;
-    if (player.developmentPlan == "Fisico") return 3;
-    if (player.developmentPlan == "Liderazgo") return 2;
-    return 1;
-}
 
 void applyPlanSpecificGrowth(Player& player) {
     const string position = normalizePosition(player.position);
@@ -71,7 +61,7 @@ MonthlyDevelopmentSummary runMonthlyDevelopmentCycle(Team& team, int currentWeek
         growthChance += min(10, player.matchesPlayed + player.startsThisSeason * 2);
         growthChance += stability / 9;
         growthChance += readiness / 14;
-        growthChance += planAlignmentBonus(player);
+        growthChance += max(1, individualGrowthBonus(player, player.developmentPlan));
         growthChance += max(0, team.youthCoach - 55) / 8;
         growthChance += max(0, team.trainingFacilityLevel - 1) * 2;
         growthChance += currentWeek >= 20 ? 2 : 0;

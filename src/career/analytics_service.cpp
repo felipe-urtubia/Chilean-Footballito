@@ -2,6 +2,7 @@
 
 #include "career/career_support.h"
 #include "simulation/player_condition.h"
+#include "transfers/negotiation_system.h"
 #include "utils/utils.h"
 
 #include <algorithm>
@@ -53,8 +54,11 @@ TeamAnalyticsSnapshot buildTeamAnalyticsSnapshot(const Career& career, const Tea
         if (player.contractWeeks <= 18) snapshot.contractRisk++;
         if (player_condition::workloadRisk(player, team) >= 55) snapshot.fatigueRisk++;
         if (player.age <= 21 && player.potential >= player.skill + 8) snapshot.youthUpside++;
-        if (player.startsThisSeason >= max(1, career.currentWeek / 3)) snapshot.roleBalance += 2;
-        if (player.promisedRole == "Titular" && player.startsThisSeason == 0) snapshot.roleBalance -= 2;
+        if (player.promisedRole != "Sin promesa") {
+            const int fulfillment = promisedRoleFulfillmentPercent(player, career.currentWeek);
+            if (fulfillment >= 100) snapshot.roleBalance += 2;
+            else if (fulfillment < 60) snapshot.roleBalance -= 2;
+        }
         if (player.position == "ARQ") goalkeepers++;
         else if (pos == "DEF") defenders++;
         else if (pos == "MED") midfielders++;

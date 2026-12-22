@@ -1,4 +1,5 @@
 ﻿#include "io/io.h"
+#include "engine/player_identity.h"
 
 #include "competition.h"
 #include "competition/league_registry.h"
@@ -102,6 +103,18 @@ Player buildLoadedPlayer(const string& name,
     player.goals = 0;
     player.assists = 0;
     player.matchesPlayed = 0;
+    player.minutesThisSeason = 0;
+    player.minutesLastMatch = 0;
+    player.cleanSheets = 0;
+    player.contractAppearanceBonus = 0;
+    player.contractGoalBonus = 0;
+    player.contractCleanSheetBonus = 0;
+    player.contractPromotionBonus = 0;
+    player.contractTitleBonus = 0;
+    player.contractBonusAppearancesPaid = 0;
+    player.contractBonusGoalsPaid = 0;
+    player.contractBonusCleanSheetsPaid = 0;
+    player.contractBonusSeasonPaid = -1;
     player.lastTrainedSeason = -1;
     player.lastTrainedWeek = -1;
     ensurePlayerProfile(player, true);
@@ -206,6 +219,8 @@ void finalizeLoadedTeam(Team& team, int minimumPlayers = 18) {
     if (maxSquad > 0) effectiveMinimum = min(effectiveMinimum, maxSquad);
     ensureMinimumSquad(team, effectiveMinimum);
     ensureCompetitiveRoleCoverage(team);
+    for (auto& p : team.players)
+        if (player_identity::broadPosition(p.specificPosition)!=p.position) p.specificPosition=p.position;
 }
 
 string jsonTextFromFile(const string& filename) {
@@ -542,6 +557,9 @@ bool loadTeamFromCsv(const string& filename, Team& team) {
 
     team.players.clear();
     unordered_set<string> seen;
+    vector<int> shirts;
+    const auto headers=splitCsvLine(lines.front());
+    const auto nationality=find(headers.begin(),headers.end(),"nationality");
     for (size_t lineIndex = 1; lineIndex < lines.size(); ++lineIndex) {
         string line = lines[lineIndex];
         if (trim(line).empty()) continue;
@@ -562,9 +580,14 @@ bool loadTeamFromCsv(const string& filename, Team& team) {
 
         if (norm == "N/A" && ageStr == "N/A" && valueStr == "N/A") continue;
 
-        team.addPlayer(buildLoadedPlayer(name, norm, parseAge(ageStr), parseMarketValue(valueStr), team.division));
+        Player p=buildLoadedPlayer(name,norm,parseAge(ageStr),parseMarketValue(valueStr),team.division);
+        const size_t column=static_cast<size_t>(nationality-headers.begin());
+        player_identity::readProfile(p,posRaw,cols[4],nationality!=headers.end() && column<cols.size() ? cols[column] : "");
+        shirts.push_back(p.shirtNumber);
+        team.addPlayer(p,1);
         seen.insert(key);
     }
+    player_identity::reserveNumbers(team,shirts);
     finalizeLoadedTeam(team);
     return !team.players.empty();
 }
@@ -579,6 +602,8 @@ bool loadTeamFromJson(const string& filename, Team& team) {
     string currentName;
     string currentPosition;
     string currentPositionRaw;
+    string currentNumber, currentNation;
+    vector<int> shirts;
     string currentAge;
     string currentValue;
     bool inObject = false;
@@ -613,11 +638,11 @@ bool loadTeamFromJson(const string& filename, Team& team) {
         if (seen.find(key) == seen.end()) {
             const string resolvedPosition = resolveRosterPosition(currentPosition, currentPositionRaw);
             if (!(resolvedPosition == "N/A" && trim(currentAge) == "N/A" && trim(currentValue) == "N/A")) {
-                team.addPlayer(buildLoadedPlayer(currentName,
-                                                 resolvedPosition,
-                                                 parseAge(currentAge),
-                                                 parseMarketValue(currentValue),
-                                                 team.division));
+                Player p=buildLoadedPlayer(currentName,resolvedPosition,parseAge(currentAge),
+                                           parseMarketValue(currentValue),team.division);
+                player_identity::readProfile(p,currentPositionRaw,currentNumber,currentNation);
+                shirts.push_back(p.shirtNumber);
+                team.addPlayer(p,1);
                 seen.insert(key);
             }
         }
@@ -633,6 +658,8 @@ bool loadTeamFromJson(const string& filename, Team& team) {
     for (string line : lines) {
         line = trim(line);
         if (line == "{") {
+            currentNumber.clear();
+            currentNation.clear();
             inObject = true;
             continue;
         }
@@ -652,14 +679,20 @@ bool loadTeamFromJson(const string& filename, Team& team) {
         if (!value.empty()) currentAge = value;
         value = readJsonValue(line, "market_value");
         if (!value.empty()) currentValue = value;
+        value = readJsonValue(line, "number");
+        if (!value.empty()) currentNumber = value;
+        value = readJsonValue(line, "nationality");
+        if (!value.empty()) currentNation = value;
     }
     if (inObject) flushCurrent();
+    player_identity::reserveNumbers(team,shirts);
 
     finalizeLoadedTeam(team);
     return !team.players.empty();
 }
 
 bool loadTeamFromPlayersTxt(const string& filename, Team& team) {
+    vector<int> shirts;
     vector<string> lines;
     if (!readTextFileLines(filename, lines)) return false;
     team.players.clear();
@@ -690,7 +723,11 @@ bool loadTeamFromPlayersTxt(const string& filename, Team& team) {
 
         int age = 24;
         long long value = 0;
+        string number, nation;
         for (const auto& seg : parts) {
+            const string part=trim(seg);
+            if (part.find("Nº:")==0 || part.find("N°:")==0) number=trim(part.substr(part.find(':')+1));
+            if (part.find("Nacionalidad:")==0) nation=trim(part.substr(part.find(':')+1));
             if (seg.find("Edad:") != string::npos) {
                 string ageStr = trim(seg.substr(seg.find("Edad:") + 5));
                 age = parseAge(ageStr);
@@ -704,9 +741,13 @@ bool loadTeamFromPlayersTxt(const string& filename, Team& team) {
         string key = toLower(name);
         if (seen.find(key) != seen.end()) continue;
 
-        team.addPlayer(buildLoadedPlayer(name, norm, age, value, team.division));
+        Player p=buildLoadedPlayer(name,norm,age,value,team.division);
+        player_identity::readProfile(p,positionRaw,number,nation);
+        shirts.push_back(p.shirtNumber);
+        team.addPlayer(p,1);
         seen.insert(key);
     }
+    player_identity::reserveNumbers(team,shirts);
     finalizeLoadedTeam(team);
     return !team.players.empty();
 }

@@ -1,6 +1,8 @@
 #include "career/career_support.h"
+#include "career/league_fixture_dates.h"
 
 #include "engine/team_personality.h"
+#include "ai/team_ai.h"
 #include "utils.h"
 
 #include <algorithm>
@@ -94,16 +96,21 @@ void takeManagerJob(Career& career, Team* newClub, const string& reason) {
 }
 
 const Team* nextOpponent(const Career& career) {
-    if (!career.myTeam) return nullptr;
-    if (career.currentWeek < 1 || career.currentWeek > static_cast<int>(career.schedule.size())) return nullptr;
-    for (const auto& match : career.schedule[static_cast<size_t>(career.currentWeek - 1)]) {
-        const Team* home = career.getActiveTeamAt(match.first);
-        const Team* away = career.getActiveTeamAt(match.second);
-        if (!home || !away) continue;
-        if (home == career.myTeam) return away;
-        if (away == career.myTeam) return home;
+    return footballito_calendar::nextManagedFixture(career).opponent;
+}
+
+MatchPreparationPlan matchPreparationFor(const Team* opponent) {
+    if (!opponent) return {"Equilibrado", "Sin rival de liga confirmado, mantén un plan equilibrado."};
+    if (opponent->defensiveLine >= 4) {
+        return {"Juego directo", "Su defensa juega adelantada. Busca pases largos a la espalda de los centrales."};
     }
-    return nullptr;
+    if (opponent->width <= 2) {
+        return {"Por bandas", "Cierra los pasillos interiores. Abre el campo y busca superioridad por fuera."};
+    }
+    if (opponent->pressingIntensity >= 4) {
+        return {"Pausar juego", "Presiona con intensidad. Usa apoyos cortos y evita forzar la salida por el centro."};
+    }
+    return {"Contra-presion", "Presiona tras perder la pelota para evitar que el rival organice la salida."};
 }
 
 int averageFitnessForLine(const Team& team, const string& line) {
@@ -156,7 +163,8 @@ string buildOpponentReport(const Career& career) {
     return opponent->name + " | estilo " + (opponent->clubStyle.empty() ? string("equilibrado") : opponent->clubStyle) +
            " | DT " + profile.coachLabel +
            " | mercado " + profile.marketLabel +
-           " | formacion " + opponent->formation +
+           " | formacion " + (career.isHumanControlledTeam(*opponent) ? opponent->formation :
+                               team_ai::chooseFormation(*opponent,career.myTeam)) +
            " | moral " + to_string(opponent->morale) +
            " | prestigio " + to_string(teamPrestigeScore(*opponent)) +
            " | amenaza " + mainThreat +
@@ -208,19 +216,11 @@ vector<string> buildNextOpponentPlanLines(const Career& career, size_t limit) {
         vulnerability = "abrir la cancha y cargar centros o segunda jugada";
     }
 
-    string suggestedInstruction = "Equilibrado";
-    if (opponent->defensiveLine >= 4) {
-        suggestedInstruction = "Juego directo";
-    } else if (opponent->width <= 2 || opponent->defensiveLine <= 2) {
-        suggestedInstruction = "Por bandas";
-    } else if (opponent->pressingIntensity >= 4 || opponent->tempo >= 4) {
-        suggestedInstruction = "Pausar juego";
-    } else if (midfieldFitness < 62) {
-        suggestedInstruction = "Contra-presion";
-    }
+    const auto plan = matchPreparationFor(opponent);
 
     push("Rival | " + opponent->name +
-         " | formacion " + opponent->formation +
+         " | formacion " + (career.isHumanControlledTeam(*opponent) ? opponent->formation :
+                             team_ai::chooseFormation(*opponent,career.myTeam)) +
          " | DT " + profile.coachLabel +
          " | moral " + to_string(opponent->morale));
     push("Amenaza | " + mainThreat +
@@ -228,8 +228,7 @@ vector<string> buildNextOpponentPlanLines(const Career& career, size_t limit) {
          " MED " + to_string(midfieldThreat) +
          " DEL " + to_string(attackThreat));
     push("Vulnerabilidad | " + vulnerability + ".");
-    push("Plan sugerido | instruccion " + suggestedInstruction +
-         " | entrenamiento " + (myHeavyLegs >= 4 ? string("Recuperacion") : string("Preparacion partido")) + ".");
+    push("Plan sugerido | instruccion " + plan.instruction + " | entrenamiento " + plan.training + ".");
 
     if (!team.clubStyle.empty()) {
         push("Sello del club | " + team.clubStyle + " | alinea el plan con la identidad del equipo.");

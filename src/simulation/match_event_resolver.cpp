@@ -1,4 +1,5 @@
 #include "simulation/match_event_resolver.h"
+#include "engine/player_identity.h"
 
 #include "simulation/match_engine_internal.h"
 #include "utils/utils.h"
@@ -12,17 +13,19 @@ namespace {
 int weightedCandidate(const Team& team,
                       const vector<int>& xi,
                       bool attackersOnly,
-                      bool creatorsOnly) {
+                      bool creatorsOnly,
+                      const vector<int>& involvement) {
     vector<pair<int, int>> weighted;
     for (int idx : xi) {
         if (idx < 0 || idx >= static_cast<int>(team.players.size())) continue;
         const Player& player = team.players[static_cast<size_t>(idx)];
         const string pos = normalizePosition(player.position);
         const string role = match_internal::compactToken(player.role);
+        const int share = idx < static_cast<int>(involvement.size()) ? involvement[idx] : 100;
         if (attackersOnly && pos == "ARQ") continue;
         if (creatorsOnly) {
             if (!(pos == "MED" || role == "enganche" || role == "organizador" || role == "interior")) continue;
-        } else if (attackersOnly && pos == "DEF" && role != "carrilero") {
+        } else if (attackersOnly && pos == "DEF" && role != "carrilero" && share <= 100) {
             continue;
         }
         int weight = player.attack * 4 + player.currentForm * 2 + player.skill * 2 + player.consistency;
@@ -32,6 +35,7 @@ int weightedCandidate(const Team& team,
         if (playerHasTrait(player, "Competidor")) weight += 12;
         if (playerHasTrait(player, "Llega al area")) weight += 8;
         if (player.injured) weight /= 2;
+        if (share != 100) weight = weight * share / 100;
         weighted.push_back({idx, max(1, weight)});
     }
     if (weighted.empty()) return xi.empty() ? -1 : xi.front();
@@ -74,10 +78,28 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
                                      const Team& defending,
                                      const vector<int>& attackingXI,
                                      const vector<int>& defendingXI,
-                                     const ChanceResolutionInput& input) {
+                                     const ChanceResolutionInput& input,
+                                     const vector<int>& involvement) {
     ChanceResolutionOutput output;
-    output.shooterIndex = weightedCandidate(attacking, attackingXI, true, false);
-    output.assisterIndex = weightedCandidate(attacking, attackingXI, false, true);
+    output.shooterIndex = weightedCandidate(attacking, attackingXI, true, false, involvement);
+    output.assisterIndex = weightedCandidate(attacking, attackingXI, false, true, involvement);
+    using Restart = ChanceResolutionInput::Restart;
+    const bool penalty = input.restart==Restart::Penalty;
+    const bool direct = penalty || input.restart==Restart::FreeKick;
+    if (direct) {
+        const int taker=player_identity::kicker(attacking,attackingXI,
+                                               penalty ? attacking.penaltyTaker : attacking.freeKickTaker);
+        if (taker>=0) output.shooterIndex=taker;
+        output.assisterIndex=-1;
+    } else if (input.restart==Restart::Corner) {
+        output.assisterIndex=player_identity::kicker(attacking,attackingXI,attacking.cornerTaker);
+        if (output.shooterIndex==output.assisterIndex) {
+            for (int i:attackingXI) {
+                if (i>=0 && i<static_cast<int>(attacking.players.size()) && i!=output.assisterIndex &&
+                    attacking.players[i].position!="ARQ") { output.shooterIndex=i; break; }
+            }
+        }
+    }
 
     const Player* shooter = (output.shooterIndex >= 0 && output.shooterIndex < static_cast<int>(attacking.players.size()))
                                 ? &attacking.players[static_cast<size_t>(output.shooterIndex)]
@@ -97,25 +119,27 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
     const double baselineQuality = clampValue(input.chanceQuality, 0.05, input.bigChance ? 0.54 : 0.34);
     // Empirical calibration from three interactive matches: 35.5 xG in 89 shots.
     // Preserve relative chance quality, but avoid around 12 xG per match.
-    const double quality = input.calibrateInteractiveGoals
+    const double quality = penalty ? 0.76 : input.calibrateInteractiveGoals
         ? baselineQuality * 0.25
         : baselineQuality;
     output.expectedGoals = quality;
 
-    const double finishing = shooter ? (shooter->attack * 0.44 + shooter->skill * 0.18 + shooter->currentForm * 0.16 +
+    const double finishing = direct && shooter ? shooter->setPieceSkill : shooter ? (shooter->attack * 0.44 + shooter->skill * 0.18 + shooter->currentForm * 0.16 +
                                         shooter->consistency * 0.10 + shooter->bigMatches * 0.12)
                                      : 55.0;
     const double goalkeeper = keeper ? (keeper->defense * 0.52 + keeper->skill * 0.28 + keeper->currentForm * 0.12 +
                                         keeper->consistency * 0.08)
                                      : 48.0;
     const double fatiguePenalty = shooter ? max(0, 60 - shooter->fitness) / 150.0 : 0.0;
-    const double onTargetProbability =
+    const double onTargetProbability = penalty ? 0.92 :
         clampProbability(0.20 + quality * 0.52 + finishing / 360.0 + input.finishingSupport * 0.10 -
                          input.defensivePressure * 0.10 - input.goalkeeperQuality * 0.05 - fatiguePenalty);
     // FOOTBALLITO_GOAL_SCOPING_1454Q11D
     // Solo se recalibra el modo interactivo. La rama automatica utiliza
     // exactamente la expresion de siempre, sin sorteos RNG adicionales.
-    const double goalProbability = input.calibrateInteractiveGoals
+    const double goalProbability = penalty
+        ? clampValue(0.82 + (finishing-goalkeeper)/350.0 - fatiguePenalty*0.25,0.55,0.96)
+        : input.calibrateInteractiveGoals
         ? clampProbability(
             quality * clampValue(
                 1.0 + (finishing - goalkeeper) / 500.0 - fatiguePenalty * 0.30,
@@ -127,10 +151,14 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
     output.attemptEvent.minute = input.minute;
     output.attemptEvent.teamName = attacking.name;
     output.attemptEvent.playerName = attackerName;
+    output.attemptEvent.shooterIndex = shooter ? output.shooterIndex : -1;
+    output.attemptEvent.assisterIndex = assister ? output.assisterIndex : -1;
     output.attemptEvent.type = input.bigChance ? MatchEventType::BigChance : MatchEventType::Shot;
     output.attemptEvent.zone = input.zone;
     output.attemptEvent.description = attackerName +
                                       (input.bigChance ? " queda frente al arco." : " encuentra linea de tiro.");
+    if (direct) output.attemptEvent.description = attackerName +
+        (penalty ? " lanza el penal." : " remata de tiro libre.");
     output.attemptEvent.impact.homeExpectedGoalsDelta = input.attackingTeamIsHome ? quality : 0.0;
     output.attemptEvent.impact.awayExpectedGoalsDelta = input.attackingTeamIsHome ? 0.0 : quality;
     output.attemptEvent.impact.homeShotsDelta = input.attackingTeamIsHome ? 1 : 0;
@@ -147,6 +175,8 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
     resolution.teamName = attacking.name;
     resolution.playerName = attackerName;
     resolution.zone = input.zone;
+    resolution.shooterIndex = output.attemptEvent.shooterIndex;
+    resolution.assisterIndex = output.attemptEvent.assisterIndex;
 
     if (output.onTarget && rand01() <= goalProbability) {
         output.scored = true;
@@ -180,7 +210,9 @@ ChanceResolutionOutput resolveChance(const Team& attacking,
         corner.teamName = attacking.name;
         corner.type = MatchEventType::Corner;
         corner.zone = input.zone;
-        corner.description = attacking.name + " fuerza un corner";
+        const int taker = player_identity::kicker(attacking,attackingXI,attacking.cornerTaker);
+        if (taker>=0) corner.playerName=attacking.players[taker].name;
+        corner.description = taker>=0 ? corner.playerName + " prepara el córner" : attacking.name + " fuerza un córner";
         if (input.attackingTeamIsHome) corner.impact.homeCornersDelta = 1;
         else corner.impact.awayCornersDelta = 1;
         output.outcomeEvents.push_back(corner);

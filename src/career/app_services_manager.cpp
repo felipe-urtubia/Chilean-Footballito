@@ -1,4 +1,5 @@
 #include "career/app_services.h"
+#include "career/career_reports.h"
 
 #include "career/dressing_room_service.h"
 #include "career/team_management.h"
@@ -20,14 +21,6 @@ ServiceResult failure(const string& message) {
     return result;
 }
 
-string nextDevelopmentPlan(const string& current) {
-    static const vector<string> plans = {"Equilibrado", "Fisico", "Defensa", "Creatividad", "Finalizacion", "Liderazgo"};
-    for (size_t i = 0; i < plans.size(); ++i) {
-        if (plans[i] == current) return plans[(i + 1) % plans.size()];
-    }
-    return plans.front();
-}
-
 string nextInstructionForPlayer(const Player& player) {
     static const vector<string> goalkeepers = {"Libre", "Conservar posicion", "Abrir campo", "Descanso medico"};
     static const vector<string> defenders = {"Libre", "Cerrar por dentro", "Marcar fuerte", "Abrir campo", "Conservar posicion", "Descanso medico"};
@@ -44,15 +37,6 @@ string nextInstructionForPlayer(const Player& player) {
     return options->front();
 }
 
-string nextTrainingFocus(const string& current) {
-    static const vector<string> focuses = {"Balanceado", "Recuperacion", "Ataque", "Defensa",
-                                           "Resistencia", "Tecnico", "Tactico", "Preparacion partido"};
-    for (size_t i = 0; i < focuses.size(); ++i) {
-        if (focuses[i] == current) return focuses[(i + 1) % focuses.size()];
-    }
-    return focuses.front();
-}
-
 string nextMatchInstruction(const string& current) {
     static const vector<string> instructions = {"Equilibrado", "Laterales altos", "Bloque bajo", "Balon parado",
                                                 "Presion final", "Por bandas", "Juego directo",
@@ -67,15 +51,31 @@ string nextMatchInstruction(const string& current) {
 
 ServiceResult cyclePlayerDevelopmentPlanService(Career& career, const string& playerName) {
     if (!career.myTeam) return failure("No hay una carrera activa.");
+    const int index = team_mgmt::playerIndexByName(*career.myTeam, playerName);
+    if (index < 0) return failure("No se encontro el jugador seleccionado.");
+    const Player& player = career.myTeam->players[static_cast<size_t>(index)];
+    const auto& plans = development::individualPlans(player);
+    const auto current = find_if(plans.begin(), plans.end(), [&](const auto& plan) {
+        return plan.key == player.developmentPlan;
+    });
+    const auto next = current == plans.end() || current + 1 == plans.end() ? plans.begin() : current + 1;
+    return setPlayerDevelopmentPlanService(career, playerName, next->key);
+}
+
+ServiceResult setPlayerDevelopmentPlanService(Career& career, const string& playerName, const string& plan) {
+    if (!career.myTeam) return failure("No hay una carrera activa.");
     Team& team = *career.myTeam;
     int index = team_mgmt::playerIndexByName(team, playerName);
     if (index < 0) return failure("No se encontro el jugador seleccionado.");
     Player& player = team.players[static_cast<size_t>(index)];
-    player.developmentPlan = nextDevelopmentPlan(player.developmentPlan);
-    career.addNews("Plan individual actualizado para " + player.name + ": " + player.developmentPlan + ".");
+    const auto* choice = development::individualPlan(player, plan);
+    if (!choice) return failure("El plan elegido no está disponible para este jugador.");
     ServiceResult result;
     result.ok = true;
-    result.messages.push_back(player.name + " cambia su plan a " + player.developmentPlan + ".");
+    if (player.developmentPlan == plan) return result;
+    player.developmentPlan = choice->key;
+    result.messages.push_back(player.name + " entrenará con el plan " + choice->label + ".");
+    career.addNews("[Entrenamiento] " + result.messages.front());
     return result;
 }
 
@@ -167,14 +167,45 @@ ServiceResult talkToPlayerService(Career& career, const string& playerName) {
             result.messages.push_back("Sigue pendiente ordenar su rol de posicion prometida (" + player.promisedPosition + ").");
         }
     }
+    if (player.contractWeeks > 0 && player.contractWeeks <= 12) {
+        result.messages.push_back("Reunion contractual: el contrato vence en " +
+                                  to_string(player.contractWeeks) + " semanas; conviene abrir una renovacion.");
+    }
+    if (player.promisedRole != "Sin promesa") {
+        result.messages.push_back("Rol acordado: " + promisedRoleStatus(player, career.currentWeek) + ".");
+        if (promiseAtRisk(player, career.currentWeek)) {
+            result.messages.push_back("El jugador pide un plan concreto de minutos o una renegociacion del rol.");
+        }
+    }
+    if (player.contractAppearanceBonus > 0) {
+        result.messages.push_back("Clausulas activas: partido " + formatMoneyValue(player.contractAppearanceBonus) +
+                                  ", gol " + formatMoneyValue(player.contractGoalBonus) +
+                                  ", valla invicta " + formatMoneyValue(player.contractCleanSheetBonus) + ".");
+    }
     career.addNews("El manager mantiene una charla individual con " + player.name + ".");
     return result;
 }
 
+const vector<string>& trainingFocusOptions() {
+    static const vector<string> focuses = {"Balanceado", "Recuperacion", "Ataque", "Defensa",
+                                           "Resistencia", "Tecnico", "Tactico", "Preparacion partido"};
+    return focuses;
+}
+
 ServiceResult cycleTrainingFocusService(Career& career) {
     if (!career.myTeam) return failure("No hay una carrera activa.");
+    const auto& options = trainingFocusOptions();
+    const auto current = find(options.begin(), options.end(), career.myTeam->trainingFocus);
+    const auto next = current == options.end() || current + 1 == options.end() ? options.begin() : current + 1;
+    return setTrainingFocusService(career, *next);
+}
+
+ServiceResult setTrainingFocusService(Career& career, const string& focus) {
+    if (!career.myTeam) return failure("No hay una carrera activa.");
+    const auto& options = trainingFocusOptions();
+    if (find(options.begin(), options.end(), focus) == options.end()) return failure("Plan de entrenamiento desconocido.");
     Team& team = *career.myTeam;
-    team.trainingFocus = nextTrainingFocus(team.trainingFocus);
+    team.trainingFocus = focus;
     ensureTeamIdentity(team);
 
     ServiceResult result;

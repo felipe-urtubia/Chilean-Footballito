@@ -85,6 +85,53 @@ int desiredStartsForPromise(NegotiationPromise promise, const Player& player) {
     return player.desiredStarts;
 }
 
+int promisedRoleProgress(const Player& player) {
+    if (player.promisedRole == "Titular") return max(0, player.startsThisSeason);
+    if (player.promisedRole == "Rotacion" || player.promisedRole == "Proyecto") {
+        // Las titularidades también son apariciones; el máximo mantiene compatibilidad
+        // con carreras antiguas que aún no guardaban el contador de PJ.
+        return max(0, max(player.matchesPlayed, player.startsThisSeason));
+    }
+    return 0;
+}
+
+int promisedRoleTarget(const Player& player, int currentWeek) {
+    const int week = max(0, currentWeek);
+    if (player.promisedRole == "Titular") return max(2, week * 2 / 3);
+    if (player.promisedRole == "Rotacion") return max(1, week / 3);
+    if (player.promisedRole == "Proyecto") return max(1, week / 4);
+    return 0;
+}
+
+int promisedRoleMinutesProgress(const Player& player) {
+    if (player.minutesThisSeason > 0) return max(0, player.minutesThisSeason);
+    const int progress = promisedRoleProgress(player);
+    return progress * (player.promisedRole == "Titular" ? 90 : 30);
+}
+
+int promisedRoleMinutesTarget(const Player& player, int currentWeek) {
+    const int target = promisedRoleTarget(player, currentWeek);
+    return target * (player.promisedRole == "Titular" ? 90 : 30);
+}
+
+int promisedRoleFulfillmentPercent(const Player& player, int currentWeek) {
+    const int target = promisedRoleMinutesTarget(player, currentWeek);
+    if (target <= 0) return 100;
+    return clampInt(promisedRoleMinutesProgress(player) * 100 / target, 0, 100);
+}
+
+string promisedRoleStatus(const Player& player, int currentWeek) {
+    if (player.promisedRole.empty() || player.promisedRole == "Sin promesa") {
+        return "Sin promesa";
+    }
+    const int progress = promisedRoleMinutesProgress(player);
+    const int target = promisedRoleMinutesTarget(player, currentWeek);
+    const int percent = promisedRoleFulfillmentPercent(player, currentWeek);
+    const string metric = "minutos";
+    return player.promisedRole + " · " + to_string(progress) + "/" + to_string(target) +
+           " " + metric + " (" + to_string(percent) + "%)";
+}
+
 string personalityLabel(const Player& player) {
     if (playerHasTrait(player, "Lider")) return "Lider";
     if (player.professionalism >= 75 && player.ambition >= 60) return "Competitivo";
@@ -126,15 +173,11 @@ string dressingRoomClimate(const Team& team) {
 }
 
 bool promiseAtRisk(const Player& player, int currentWeek) {
-    if (player.promisedRole == "Titular") {
-        return player.startsThisSeason + 2 < max(2, currentWeek * 2 / 3);
-    }
-    if (player.promisedRole == "Rotacion") {
-        return player.startsThisSeason + 1 < max(1, currentWeek / 3);
-    }
-    if (player.promisedRole == "Proyecto") {
-        return player.age <= 22 && player.startsThisSeason < max(1, currentWeek / 4);
-    }
+    const int target = promisedRoleMinutesTarget(player, currentWeek);
+    const int progress = promisedRoleMinutesProgress(player);
+    if (player.promisedRole == "Titular") return progress + 180 < target;
+    if (player.promisedRole == "Rotacion") return progress + 30 < target;
+    if (player.promisedRole == "Proyecto") return player.age <= 22 && progress < target;
     return false;
 }
 
@@ -147,7 +190,12 @@ int promisesAtRisk(const Team& team, int currentWeek) {
 }
 
 void applyNegotiatedPromise(Player& player, NegotiationPromise promise) {
-    if (promise == NegotiationPromise::None) return;
+    if (promise == NegotiationPromise::None) {
+        player.promisedRole = "Sin promesa";
+        player.promisedPosition = normalizePosition(player.position);
+        player.desiredStarts = 1;
+        return;
+    }
     player.promisedRole = promiseLabel(promise);
     player.promisedPosition = normalizePosition(player.position);
     player.desiredStarts = max(player.desiredStarts, desiredStartsForPromise(promise, player));

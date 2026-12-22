@@ -16,6 +16,6 @@
 - Alexis Ponce | DEL (Alexis Ponce Left Winger) | Edad: 24 | Nº: N/A | Valor: -
 - Matías Pérez V. | DEL (Matías Pérez V. Right Winger) | Edad: 28 | Nº: N/A | Valor: -
 - Cristián Yáñez | DEL (Cristián Yáñez Right Winger) | Edad: 22 | Nº: N/A | Valor: -
-- Javier Medina | MED (Javier Medina Right Winger) | Edad: 22 | Nº: N/A | Valor: -
+- Javier Medina | DEL (Right Winger) | Edad: 22 | Nº: N/A | Valor: -
 - Matías Belmar | MED (Matías Belmar Centre-Forward) | Edad: 23 | Nº: N/A | Valor: -
 - Juan José Sánchez | DEL (Juan José Sánchez Centre-Forward) | Edad: 22 | Nº: N/A | Valor: -

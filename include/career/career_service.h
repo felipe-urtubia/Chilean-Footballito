@@ -14,6 +14,7 @@
 // Enables dependency injection and testability
 // Reduces god object anti-pattern
 
+namespace match_day { struct Round; }
 class CareerService {
 private:
     Career& career_;
@@ -32,10 +33,11 @@ public:
     void simulateSeasonCupRound();
 
     // Simulate matches and world events in a background division
-    void simulateBackgroundDivisionWeek(const std::string& divisionId);
+    void simulateBackgroundDivisionWeek(const std::string& divisionId, int throughDay = 7, bool closeWeek = true,
+                                        match_day::Round* liveRound = nullptr);
     
     // Update physical state of all players (injuries, fitness, training effects)
-    void updatePlayerPhysicalState(const std::vector<TeamId>& activeTeamIds, const std::unordered_map<TeamId, std::vector<int>>& suspensionsBefore, bool cupWeek);
+    void updatePlayerPhysicalState(bool cupWeek);
     
     // Process financial operations (wages, sponsorships, facility costs)
     void processWeeklyFinances(const std::unordered_map<TeamId, int>& pointsBefore);

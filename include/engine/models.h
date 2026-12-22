@@ -5,6 +5,7 @@
 #include "simulation/match_types.h"
 #include "engine/social_system.h"
 #include "engine/manager_stress.h"
+#include "engine/club_management_state.h"
 #include "engine/rival_ai.h"
 #include "engine/rivalry_system.h"
 #include "engine/facilities_system.h"
@@ -15,6 +16,29 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+struct PlayerSeasonStats {
+    int season;
+    int matches;
+    int starts;
+    int goals;
+    int assists;
+    int yellowCards;
+    int redCards;
+    int skill;
+};
+
+struct PlayerProgressPoint {
+    int week;
+    int skill;
+    int form;
+};
+
+struct ClubSpell {
+    std::string club;
+    int season = 0; // Sin fecha conocida, por ejemplo al abrir una partida anterior.
+    bool loan = false;
+};
 
 struct Player {
     std::string name;
@@ -67,6 +91,19 @@ struct Player {
     int goals = 0;
     int assists = 0;
     int matchesPlayed = 0;
+    int minutesThisSeason = 0;
+    int minutesLastMatch = 0;
+    int cleanSheets = 0;
+    // Cláusulas variables del contrato: se liquidan con el rendimiento real.
+    long long contractAppearanceBonus = 0;
+    long long contractGoalBonus = 0;
+    long long contractCleanSheetBonus = 0;
+    long long contractPromotionBonus = 0;
+    long long contractTitleBonus = 0;
+    int contractBonusAppearancesPaid = 0;
+    int contractBonusGoalsPaid = 0;
+    int contractBonusCleanSheetsPaid = 0;
+    int contractBonusSeasonPaid = -1;
     int lastTrainedSeason = -1;
     int lastTrainedWeek = -1;
     std::string role;
@@ -79,6 +116,15 @@ struct Player {
     std::vector<std::string> traits;
     int lastRenewedSeason = -1;
     long long wageBeforeLoan = -1;  // Older saves only stored the wage share.
+    // El historial viaja con el jugador, incluso cuando cambia de club.
+    std::vector<PlayerSeasonStats> seasonHistory;
+    std::vector<PlayerProgressPoint> weeklyProgress;
+    int shirtNumber = 0;
+    bool automaticShirt = true;
+    bool positionsEdited = false;
+    std::string nationality;
+    std::string specificPosition;
+    std::vector<ClubSpell> clubHistory;
 };
 
 struct HeadToHeadRecord {
@@ -249,6 +295,13 @@ std::string teamExpectationLabel(const Team& team);
 std::string joinStringValues(const std::vector<std::string>& values, const std::string& separator);
 Player makeRandomPlayer(const std::string& position, int skillMin, int skillMax, int ageMin, int ageMax);
 
+struct LineupPreset {
+    std::string formation;
+    std::vector<std::string> starters;
+    std::vector<std::string> bench;
+    bool valid() const;
+};
+
 class Team {
 public:
     std::string name;
@@ -276,6 +329,7 @@ public:
     std::string markingStyle;
     std::vector<std::string> preferredXI;
     std::vector<std::string> preferredBench;
+    std::array<LineupPreset, 2> lineupPresets{};
     std::string captain;
     std::string penaltyTaker;
     std::string freeKickTaker;
@@ -320,11 +374,12 @@ public:
 
     Team(std::string n = "");
 
-    void addPlayer(const Player& p);
+    void addPlayer(const Player& p, int season = 0);
     void addHeadToHeadPoints(const std::string& opponent, int points);
     int headToHeadPointsAgainst(const std::string& opponent) const;
 
     std::vector<int> getStartingXIIndices() const;
+    LineupPreset prepareLineupPreset(std::size_t index) const;
     std::vector<int> getBenchIndices(int count = 7) const;
     int getTotalAttack() const;
     int getTotalDefense() const;
@@ -401,6 +456,32 @@ struct Career {
     std::vector<SquadPromise> activePromises;
     std::vector<HistoricalRecord> historicalRecords;
     std::vector<PendingTransfer> pendingTransfers;
+    struct Trophy {
+        int season = 0;
+        std::string competition, club, detail;
+    };
+    struct DomesticCups {
+        bool national = false;
+        int drawn = 0;       // Cruces ya extraídos, por orden.
+        int playedWeek = 0;
+        // Contexto transitorio de un partido, independiente del sorteo de Copa Chile.
+        int playingSuper = 0, playingLeague = 0, playingNational = 0;
+        std::string phase;
+        struct Super {
+            int year = 0, played = 0;
+            std::array<std::string,4> clubs{};
+            std::array<std::string,2> finalists{};
+        } super;
+        struct League {
+            std::vector<std::string> seeds;
+            std::array<int,9> weeks{};
+            int played = 0;
+            std::array<std::string,2> finalists{};
+            std::string champion;
+            std::array<int,16> reds{}, yellows{};
+        } league;
+        std::vector<Trophy> honours;
+    } cups;
     bool cupActive;
     int cupRound;
     std::vector<std::string> cupRemainingTeams;
@@ -412,6 +493,7 @@ struct Career {
     MatchCenterSnapshot lastMatchCenter;
     std::vector<MatchArchiveEntry> matchArchive;
     std::vector<WorldMatchRecord> worldMatchHistory;
+    club_management::State management;
     
     // === NUEVOS SISTEMAS DE GAMEPLAY ===
     // Dinámicas Sociales
@@ -536,6 +618,7 @@ struct MatchResult {
     MatchStats stats;
     MatchTimeline timeline;
     MatchReport report;
+    std::vector<int> homeStarters{}, awayStarters{};
 };
 
 struct TeamStrength {

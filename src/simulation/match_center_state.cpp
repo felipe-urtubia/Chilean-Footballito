@@ -9,7 +9,7 @@ namespace match_center {
 std::string eventText(const MatchEvent& event) {
     std::ostringstream text;
 
-    text << event.minute << "' ";
+    text << matchClock(event.minute,event.addedMinute) << " ";
 
     if (!event.teamName.empty()) {
         text << '[' << event.teamName << "] ";

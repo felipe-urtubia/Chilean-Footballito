@@ -105,6 +105,55 @@ int averageLoad(const vector<TrainingSessionPlan>& schedule) {
 
 namespace development {
 
+const vector<IndividualPlan>& individualPlans(const Player& player) {
+    static const vector<IndividualPlan> field = {
+        {"Equilibrado", "Equilibrado", "Mantiene el desarrollo general y acompaña el trabajo colectivo."},
+        {"Fisico", "Físico", "Trabaja la resistencia para sostener el esfuerzo durante el partido."},
+        {"Defensa", "Defensa", "Favorece el desarrollo defensivo de defensas y arqueros."},
+        {"Creatividad", "Creatividad", "Prioriza la creación de juego en el mediocampo y el balón parado."},
+        {"Finalizacion", "Finalización", "Ayuda a los delanteros a desarrollar su capacidad de ataque."},
+        {"Liderazgo", "Liderazgo", "Orienta el desarrollo hacia el liderazgo y el profesionalismo."}
+    };
+    static const auto keepers = [] {
+        auto plans = field;
+        plans.push_back({"Reflejos", "Reflejos", "Trabajo específico de arquero para mejorar su capacidad de defensa."});
+        return plans;
+    }();
+    return normalizePosition(player.position) == "ARQ" ? keepers : field;
+}
+
+const IndividualPlan* individualPlan(const Player& player, const string& key) {
+    const auto& plans = individualPlans(player);
+    const auto found = find_if(plans.begin(), plans.end(), [&](const auto& plan) { return plan.key == key; });
+    return found == plans.end() ? nullptr : &*found;
+}
+
+int individualGrowthBonus(const Player& player, const string& key) {
+    const string position = normalizePosition(player.position);
+    if (key == "Reflejos" && position == "ARQ") return 5;
+    if (key == "Finalizacion" && position == "DEL") return 4;
+    if (key == "Creatividad" && position == "MED") return 4;
+    if (key == "Defensa" && (position == "DEF" || position == "ARQ")) return 4;
+    if (key == "Fisico") return 3;
+    if (key == "Liderazgo") return 2;
+    return 0;
+}
+
+TrainingAdvice individualTrainingAdvice(const Player& player) {
+    const auto* current = individualPlan(player, player.developmentPlan);
+    const auto positionPlan = defaultDevelopmentPlanForPosition(player.position);
+    const auto keep = current ? current->key : positionPlan;
+    if (player.injured) return {keep, "Está lesionado. Retomará el trabajo individual cuando se recupere."};
+    if (player.skill >= player.potential) return {keep, "Ya alcanzó su potencial actual. Mantén el plan y revisa su evolución."};
+    if (player.stamina < 60) return {"Fisico", "Su resistencia es de " + to_string(player.stamina) +
+        "/100. Conviene reforzarla antes de especializar su juego."};
+    if (positionPlan == "Reflejos") return {positionPlan, "Es el trabajo específico para su puesto de arquero."};
+    if (positionPlan == "Defensa") return {positionPlan, "Su posición de defensa aprovecha este trabajo en los entrenamientos."};
+    if (positionPlan == "Creatividad") return {positionPlan, "Como mediocampista puede mejorar su juego y el balón parado."};
+    if (positionPlan == "Finalizacion") return {positionPlan, "Como delantero aprovecha mejor las sesiones de ataque."};
+    return {"Equilibrado", "Conviene trabajar junto al resto del plantel sin especializar el plan."};
+}
+
 vector<TrainingSessionPlan> buildWeeklyTrainingSchedule(const Team& team, bool congestedWeek) {
     const string focus = team.trainingFocus.empty() ? "Balanceado" : team.trainingFocus;
     return congestedWeek ? congestedSchedule(focus) : regularSchedule(focus);
@@ -187,7 +236,10 @@ void applyWeeklyTrainingImpact(Team& team, bool congestedWeek) {
         player.fatigueLoad = max(0, player.fatigueLoad - max(2, recovery + recoverySessions));
 
         if (tacticalSessions > 0) {
-            player.tacticalDiscipline = clampInt(player.tacticalDiscipline + tacticalSessions / 2 + analystBonus / 2, 1, 99);
+            // El plan táctico incluye una sesión específica. Evitar que la
+            // división entera anule su efecto cuando no hay analista experto.
+            const int gain = focus == "Tactico" ? max(1, tacticalSessions / 2) : tacticalSessions / 2;
+            player.tacticalDiscipline = clampInt(player.tacticalDiscipline + gain + analystBonus / 2, 1, 99);
             player.currentForm = clampInt(player.currentForm + min(2, tacticalSessions), 1, 99);
         }
         if (technicalSessions > 0) {
@@ -219,11 +271,7 @@ void applyWeeklyTrainingImpact(Team& team, bool congestedWeek) {
         baseGrowth += stability / 10;
         baseGrowth -= scheduleLoad + workload / 16 + relapse / 20;
         if (congestedWeek) baseGrowth -= 2;
-        if (player.developmentPlan == "Finalizacion" && normalized == "DEL") baseGrowth += 4;
-        else if (player.developmentPlan == "Defensa" && (normalized == "DEF" || normalized == "ARQ")) baseGrowth += 4;
-        else if (player.developmentPlan == "Creatividad" && normalized == "MED") baseGrowth += 4;
-        else if (player.developmentPlan == "Fisico") baseGrowth += 3;
-        else if (player.developmentPlan == "Liderazgo") baseGrowth += 2;
+        baseGrowth += individualGrowthBonus(player, player.developmentPlan);
         baseGrowth = clampInt(baseGrowth, 5, 32);
 
         if (player.skill < player.potential && randInt(1, 100) <= baseGrowth) {
