@@ -2,7 +2,7 @@
 
 **Revision:** 2026-12-21
 **Rama:** `main`
-**Objetivo:** dejar una fotografia verificable del estado de calidad antes del candidato `v0.2.0-alpha`.
+**Objetivo:** dejar una fotografia verificable del estado de calidad antes del candidato `v0.1.2.3-alpha`.
 
 ## 1. Persistencia y carga
 

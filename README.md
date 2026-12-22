@@ -4,7 +4,7 @@
 
 ### Simulador de gestión futbolística desarrollado en C++17
 
-**Versión objetivo: `v0.2.0-alpha` (candidato de release)**
+**Versión objetivo: `v0.1.2.3-alpha` (candidato de release)**
 
 Motor de simulación propio • Arquitectura modular • IA táctica • Match Center interactivo • Modo Carrera
 
@@ -39,7 +39,7 @@ La arquitectura continúa evolucionando para separar responsabilidades entre mot
 
 La rama `main` contiene el candidato de release que se está preparando para publicar:
 
-## `v0.2.0-alpha`
+## `v0.1.2.3-alpha`
 
 La etiqueta y la página de GitHub Release se crearán después de confirmar este commit en GitHub.
 
@@ -92,7 +92,7 @@ Actualmente dispone de:
 - ✅ Interfaz Win32.
 - ✅ Frontend CLI.
 
-El candidato `v0.2.0-alpha` fue verificado con:
+El candidato `v0.1.2.3-alpha` fue verificado con:
 
 - Build completo correcto.
 - 100% de los tests configurados aprobados.
@@ -785,7 +785,7 @@ La CLI incluye un modo de auditoría general:
 .\build-ci\bin\FootballManagerCLI.exe --validate
 ```
 
-Resultado verificado para el candidato `v0.2.0-alpha`:
+Resultado verificado para el candidato `v0.1.2.3-alpha`:
 
 ```text
 Divisiones: 5
@@ -805,7 +805,7 @@ La release para Windows contiene únicamente lo necesario para jugar.
 Estructura:
 
 ```text
-FootballManager-v0.2.0-alpha/
+FootballManager-v0.1.2.3-alpha/
 ├── assets/
 ├── data/
 ├── saves/

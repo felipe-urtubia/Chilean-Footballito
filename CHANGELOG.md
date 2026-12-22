@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0-alpha - 2026-12-21 (candidato de release)
+## v0.1.2.3-alpha - 2026-12-21 (candidato de release)
 
 ### Carrera y contratos
 - Seguimiento contractual por rol y minutos reales, incluyendo apariciones desde el banquillo.

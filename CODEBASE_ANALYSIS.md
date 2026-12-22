@@ -1,7 +1,7 @@
 # Analisis actual del codigo
 
 **Fecha:** 2026-12-21
-**Version objetivo:** `v0.2.0-alpha`
+**Version objetivo:** `v0.1.2.3-alpha`
 
 ## Resumen
 

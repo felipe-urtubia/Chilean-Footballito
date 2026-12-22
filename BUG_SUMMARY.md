@@ -1,7 +1,7 @@
 # Auditoria de incidencias - Chilean Footballito
 
 **Fecha de revision:** 2026-12-21
-**Estado:** informe vigente para el candidato `v0.2.0-alpha`
+**Estado:** informe vigente para el candidato `v0.1.2.3-alpha`
 
 Este documento reemplaza el resumen antiguo que mantenia como criticos varios problemas ya corregidos. Las incidencias historicas se conservan en Git, pero no deben usarse como una lista de bloqueos actual.
 

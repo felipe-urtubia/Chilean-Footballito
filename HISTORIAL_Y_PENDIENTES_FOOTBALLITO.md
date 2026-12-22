@@ -2,10 +2,16 @@
 
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
+## 21/12/2026 - Correccion de version del release
+
+- [x] Se corrigio la version objetivo de `v0.2.0-alpha` a `v0.1.2.3-alpha` en README, CHANGELOG, roadmap, arquitectura e informes.
+- [x] Se verifico que no quedaran referencias activas a `v0.2.0-alpha` en la documentacion de release.
+- [ ] Pendiente: crear la etiqueta y la pagina GitHub Release `v0.1.2.3-alpha`.
+
 ## 21/12/2026 - Auditoria previa al release
 
 - [x] Se actualizaron `BUG_SUMMARY.md`, `BUG_ANALYSIS_DETAILED.md`, `BUG_FIXES_GUIDE.md` y `CODEBASE_ANALYSIS.md` para reflejar el estado real del codigo y separar incidencias historicas de riesgos residuales.
-- [x] Se sincronizaron `README.md` y `CHANGELOG.md` con el candidato `v0.2.0-alpha`.
+- [x] Se sincronizaron `README.md` y `CHANGELOG.md` con el candidato `v0.1.2.3-alpha`.
 - [x] Se regenero `docs/data_cleanup_report.md`: las cinco divisiones no tienen carpetas huerfanas.
 - [x] La documentacion conserva como evidencia la ultima verificacion: CTest 1/1, 88 equipos, 2.151 jugadores, 0 errores y 0 advertencias.
 - [ ] Pendiente despues del push: crear la etiqueta y la pagina GitHub Release cuando se confirme el commit de preparacion.

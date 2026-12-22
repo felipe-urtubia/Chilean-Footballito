@@ -1,8 +1,8 @@
 # Roadmap
 
-## Base actual: v0.2.0-alpha (candidato de release)
+## Base actual: v0.1.2.3-alpha (candidato de release)
 
-La versión `v0.2.0-alpha` establece la base funcional sobre la que continuará el desarrollo del proyecto.
+La versión `v0.1.2.3-alpha` establece la base funcional sobre la que continuará el desarrollo del proyecto.
 
 Entre los sistemas ya implementados se encuentran:
 
@@ -513,4 +513,4 @@ El desarrollo futuro de Chilean Footballito busca profundizar tres pilares:
 
 Este roadmap parte del estado alcanzado en:
 
-**Chilean Footballito `v0.2.0-alpha`**
+**Chilean Footballito `v0.1.2.3-alpha`**

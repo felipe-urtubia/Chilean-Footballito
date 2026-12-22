@@ -599,7 +599,7 @@ Advertencias: 0
 Resultado: sin fallas
 ```
 
-La verificacion vigente del candidato `v0.2.0-alpha` informa 88 equipos, 2.151 jugadores, 0 errores y 0 advertencias. El detalle se mantiene en `BUG_SUMMARY.md` y `docs/data_cleanup_report.md`.
+La verificacion vigente del candidato `v0.1.2.3-alpha` informa 88 equipos, 2.151 jugadores, 0 errores y 0 advertencias. El detalle se mantiene en `BUG_SUMMARY.md` y `docs/data_cleanup_report.md`.
 
 ---
 
@@ -647,4 +647,4 @@ Entre las prioridades futuras se encuentran:
 
 Este documento refleja el estado general del proyecto correspondiente a:
 
-**Chilean Footballito `v0.2.0-alpha`**
+**Chilean Footballito `v0.1.2.3-alpha`**
