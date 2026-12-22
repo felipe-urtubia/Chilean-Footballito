@@ -2791,6 +2791,23 @@ void stepTransferPlayer(AppState& state, int direction) {
     ListView_EnsureVisible(state.tableList, row, FALSE);
 }
 
+void showNewsDetail(AppState& state, const std::string& line) {
+    if (line.empty()) return;
+
+    // La lista conserva una linea compacta. El panel de detalle separa sus
+    // metadatos para leerla completa sin perder xG, tiros, clima o figura.
+    std::string detail = "Noticia seleccionada\r\n\r\n" + line;
+    const std::string separatorText = " \xC2\xB7 ";
+    size_t separator = 0;
+    while ((separator = detail.find(separatorText, separator)) != std::string::npos) {
+        detail.replace(separator, separatorText.size(), "\r\n- ");
+        separator += 4;
+    }
+    detail += "\r\n\r\nUsa el filtro superior para consultar otras entradas.";
+    setWindowTextUtf8(state.detailEdit, detail);
+    setStatus(state, "Noticia abierta en el panel de detalle.");
+}
+
 void handleListSelectionChange(AppState& state, int controlId) {
     if (state.pageRefreshInProgress) return;
     int row = -1;
@@ -2803,6 +2820,12 @@ void handleListSelectionChange(AppState& state, int controlId) {
         const std::string destination = listViewText(state.transferList, row, 1);
         const std::string action = listViewText(state.transferList, row, 2);
         setStatus(state, "Doble click o Enter: " + action + " -> " + destination + ".");
+        return;
+    }
+
+    if (state.currentPage == GuiPage::News && controlId == IDC_TABLE_LIST) {
+        const std::string headline = listViewText(state.tableList, row, 1);
+        if (!headline.empty()) showNewsDetail(state, headline);
         return;
     }
 
@@ -2826,12 +2849,22 @@ void handleListSelectionChange(AppState& state, int controlId) {
 }
 
 void handleFeedSelectionChange(AppState& state, int controlId) {
-    if (state.pageRefreshInProgress || controlId != IDC_NEWS_LIST || state.currentPage != GuiPage::Saves) return;
+    if (state.pageRefreshInProgress || controlId != IDC_NEWS_LIST) return;
     const LRESULT row = SendMessageW(state.newsList, LB_GETCURSEL, 0, 0);
-    if (row == LB_ERR || row < 0 || row >= static_cast<LRESULT>(state.saveSlotPaths.size())) return;
-    state.selectedSavePath = state.saveSlotPaths[static_cast<size_t>(row)];
-    refreshCurrentPage(state);
-    setStatus(state, "Guardado seleccionado: " + state.selectedSavePath + ".");
+    if (row == LB_ERR || row < 0) return;
+
+    if (state.currentPage == GuiPage::Saves) {
+        if (row >= static_cast<LRESULT>(state.saveSlotPaths.size())) return;
+        state.selectedSavePath = state.saveSlotPaths[static_cast<size_t>(row)];
+        refreshCurrentPage(state);
+        setStatus(state, "Guardado seleccionado: " + state.selectedSavePath + ".");
+        return;
+    }
+
+    if (state.currentPage != GuiPage::News ||
+        row >= static_cast<LRESULT>(state.currentModel.feed.lines.size())) return;
+
+    showNewsDetail(state, state.currentModel.feed.lines[static_cast<size_t>(row)]);
 }
 
 void openPlayerSheet(AppState& state) {

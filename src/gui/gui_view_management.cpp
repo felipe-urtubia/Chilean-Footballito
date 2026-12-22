@@ -917,7 +917,7 @@ GuiPageModel buildNewsModel(AppState& state) {
     model.title = pageTitleFor(state.currentPage);
     model.breadcrumb = breadcrumbFor(state.currentPage);
     model.metrics = buildMetrics(state, alerts);
-    model.infoLine = "Centro del manager: inbox, scouting, rumores y alertas para seguir el pulso del mundo.";
+    model.infoLine = "Centro del manager: inbox, scouting, rumores y alertas para seguir el pulso del mundo. Selecciona una noticia para leerla completa.";
     model.summary.title = "ScoutingInbox";
     model.primary.title = "NewsCardList";
     model.primary.columns = {{L"Tipo", 120}, {L"Titular", 620}};
@@ -934,7 +934,12 @@ GuiPageModel buildNewsModel(AppState& state) {
         std::string lower = toLower(line);
         if (lower.find("lesion") != std::string::npos) type = "Lesiones";
         else if (lower.find("fich") != std::string::npos || lower.find("contrat") != std::string::npos) type = "Mercado";
-        else if (lower.find("copa") != std::string::npos || lower.find("campeon") != std::string::npos) type = "Resultados";
+        else if (lower.find("[liga]") != std::string::npos ||
+                 lower.find("copa") != std::string::npos ||
+                 lower.find("campeon") != std::string::npos ||
+                 (lower.find("xg ") != std::string::npos && lower.find("arco") != std::string::npos)) {
+            type = "Resultados";
+        }
         else if (lower.find("directiva") != std::string::npos || lower.find("objetivo") != std::string::npos) type = "Directiva";
         model.primary.rows.push_back({type, line});
     }

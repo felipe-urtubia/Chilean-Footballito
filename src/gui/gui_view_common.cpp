@@ -392,7 +392,15 @@ bool newsMatchesFilter(const std::string& line, const std::string& filter) {
     std::string lower = toLower(line);
     if (filter == "Alertas") return lower.find("alerta") != std::string::npos || lower.find("riesgo") != std::string::npos;
     if (filter == "Mercado") return lower.find("fich") != std::string::npos || lower.find("contrat") != std::string::npos || lower.find("shortlist") != std::string::npos;
-    if (filter == "Resultados") return lower.find("copa") != std::string::npos || lower.find("campeon") != std::string::npos || lower.find("gana") != std::string::npos;
+    if (filter == "Resultados") {
+        const bool leagueResult = lower.find("[liga]") != std::string::npos;
+        const bool advancedResult = lower.find("xg ") != std::string::npos &&
+                                    lower.find("arco") != std::string::npos;
+        return leagueResult || advancedResult ||
+               lower.find("copa") != std::string::npos ||
+               lower.find("campeon") != std::string::npos ||
+               lower.find("gana") != std::string::npos;
+    }
     if (filter == "Lesiones") return lower.find("lesion") != std::string::npos;
     if (filter == "Contratos") return lower.find("contrato") != std::string::npos || lower.find("renov") != std::string::npos;
     return true;
@@ -408,7 +416,7 @@ std::string dressingRoomPanelText(const Career& career, size_t maxAlerts) {
 
 std::vector<std::string> buildFeedLines(const Career& career, const std::string& filter, size_t limit) {
     std::vector<std::string> lines;
-    if (!career.lastMatchAnalysis.empty()) {
+    if (!career.lastMatchAnalysis.empty() && newsMatchesFilter(career.lastMatchAnalysis, filter)) {
         lines.push_back("[Ultimo partido] " + career.lastMatchAnalysis);
     }
     for (auto it = career.newsFeed.rbegin(); it != career.newsFeed.rend() && lines.size() < limit; ++it) {

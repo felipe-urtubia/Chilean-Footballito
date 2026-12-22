@@ -455,9 +455,14 @@ La base de código se organiza por dominios.
 Juego/
 │
 ├── assets/
+├── logos_equipo/         # escudos SVG de referencia
 ├── data/
 ├── docs/
+│   ├── guides/
+│   ├── archive/
+│   └── PROJECT_LAYOUT.md
 ├── include/
+├── mods/                 # overrides JSON locales opcionales
 ├── saves/
 ├── src/
 ├── tests/
@@ -470,6 +475,11 @@ Juego/
 ├── HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md
 └── INDEX.md
 ```
+
+La descripción detallada de esta distribución está en
+[`docs/PROJECT_LAYOUT.md`](docs/PROJECT_LAYOUT.md). Las salidas de compilación
+(`out/`, `build-ci/`, ejecutables, logs y cachés) se mantienen fuera del control
+de versiones.
 
 ## Principales módulos
 
@@ -831,6 +841,30 @@ No se incluyen:
 - Guardados personales.
 - Archivos de desarrollo.
 
+### Paquete Linux
+
+La compilación de Linux se ejecuta con:
+
+```bash
+bash tools/build-linux.sh
+```
+
+Para compilar, ejecutar las pruebas, validar los datos y crear el paquete Linux
+en un solo paso:
+
+```bash
+bash tools/build-linux.sh --package
+```
+
+Para crear un paquete portable validado:
+
+```bash
+bash tools/create_linux_release_package.sh
+```
+
+La guía completa está en [`docs/guides/BUILD_LINUX.md`](docs/guides/BUILD_LINUX.md).
+El workflow de GitHub también comprueba la sintaxis de los scripts Bash antes de compilar.
+
 ---
 
 # 🧭 Filosofía de Desarrollo
@@ -942,6 +976,8 @@ La documentación principal se organiza de la siguiente forma:
 - `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md` — historial de desarrollo y verificaciones.
 - `INDEX.md` — índice general.
 - `docs/ARCHITECTURE.md` — arquitectura actual.
+- `docs/PROJECT_LAYOUT.md` — mapa de carpetas y artefactos locales.
+- `docs/guides/INSTALL_MINGW.md` — guía de instalación y compilación con MinGW.
 - `docs/ROADMAP.md` — prioridades futuras.
 - `CODEBASE_ANALYSIS.md` — análisis técnico.
 - `docs/superpowers/specs/` — diseños.

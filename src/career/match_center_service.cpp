@@ -181,6 +181,7 @@ void captureLastMatchCenter(Career& career,
     snapshot.opponentName = myHome ? away.name : home.name;
     snapshot.venueLabel = (career.cups.playingSuper || career.cups.playingLeague == 9)
         ? "Sede neutral" : myHome ? "Local" : "Visita";
+    snapshot.verdict = result.verdict;
     snapshot.myGoals = myHome ? result.homeGoals : result.awayGoals;
     snapshot.oppGoals = myHome ? result.awayGoals : result.homeGoals;
     snapshot.myShots = myHome ? result.homeShots : result.awayShots;
@@ -245,6 +246,9 @@ MatchCenterView buildLastMatchCenter(const Career& career,
         view.scoreboard = snapshot.competitionLabel + " | " + snapshot.venueLabel + " vs " + snapshot.opponentName +
                           " | " + to_string(snapshot.myGoals) + "-" + to_string(snapshot.oppGoals) +
                           " | clima " + snapshot.weather;
+        if (!snapshot.verdict.empty()) {
+            view.scoreboard += " | veredicto: " + snapshot.verdict;
+        }
     }
     view.tacticalSummary = snapshot.tacticalSummary;
     view.fatigueSummary = snapshot.fatigueSummary;

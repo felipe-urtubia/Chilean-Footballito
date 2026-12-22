@@ -1,6 +1,6 @@
 # Índice de Documentación - Chilean Footballito
 
-**Versión pública actual:** `v0.1.2.2-alpha`
+**Versión pública actual:** `v0.1.2.3-alpha`
 
 Este archivo sirve como punto de entrada a la documentación principal del proyecto.
 
@@ -12,8 +12,17 @@ Descripción general del juego, funcionalidades actuales, arquitectura de alto n
 ### `CHANGELOG.md`
 Historial de cambios agrupado por versión publicada.
 
-### `TODO.md`
+### `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md`
 Registro cronológico del desarrollo, integraciones, pruebas, validaciones y releases.
+
+### `docs/PROJECT_LAYOUT.md`
+Mapa de carpetas, archivos de entrada y artefactos locales del proyecto.
+
+### `docs/guides/INSTALL_MINGW.md`
+Guía para instalar MinGW, preparar CMake y compilar en Windows.
+
+### `docs/guides/BUILD_LINUX.md`
+Compilación, validación y empaquetado portable para Linux.
 
 ### `docs/ARCHITECTURE.md`
 Descripción de la arquitectura técnica actual y de la separación entre los principales dominios del proyecto.
@@ -44,7 +53,7 @@ Documentación relacionada:
 - `docs/superpowers/specs/2026-09-19-interactive-match-center-design.md`
 - `docs/superpowers/plans/2026-09-19-interactive-match-center-plan.md`
 - `CHANGELOG.md`
-- `TODO.md`
+- `HISTORIAL_Y_PENDIENTES_FOOTBALLITO.md`
 
 ---
 
@@ -113,6 +122,6 @@ Contiene información relacionada con limpieza y consistencia de datos.
 
 ## Release actual
 
-**Chilean Footballito `v0.1.2.2-alpha`**
+**Chilean Footballito `v0.1.2.3-alpha`**
 
-https://github.com/felipe-urtubia/Juego/releases/tag/v0.1.2.2-alpha
+https://github.com/felipe-urtubia/Chilean-Footballito/releases/tag/v0.1.2.3-alpha

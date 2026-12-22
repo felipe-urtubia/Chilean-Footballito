@@ -338,6 +338,14 @@ void showInteractiveFinalSummary(
               << result.homeGoals << " - "
               << result.awayGoals << " "
               << away.name << "\n";
+    if (!result.verdict.empty()) {
+        std::cout << "Veredicto: " << result.verdict << "\n";
+    }
+    for (const std::string& line : result.reportLines) {
+        if (line.rfind("Serie de penales:", 0) == 0) {
+            std::cout << line << "\n";
+        }
+    }
     if (result.weather == "No disputado") {
         std::cout << "Resultado administrativo: "
                   << result.verdict << "\n";
@@ -359,6 +367,20 @@ void showInteractiveFinalSummary(
     std::cout << "Posesion: "
               << result.homePossession << "% - "
               << result.awayPossession << "%\n";
+    std::cout << "Tiros al arco: "
+              << result.stats.homeShotsOnTarget << " - "
+              << result.stats.awayShotsOnTarget << "\n";
+    std::cout << std::fixed << std::setprecision(2)
+              << "xG: " << result.stats.homeExpectedGoals << " - "
+              << result.stats.awayExpectedGoals << "\n"
+              << std::defaultfloat;
+    if (!result.weather.empty()) {
+        std::cout << "Clima: " << result.weather << "\n";
+    }
+    if (!result.report.playerOfTheMatch.empty()) {
+        std::cout << "Jugador del partido: "
+                  << result.report.playerOfTheMatch << "\n";
+    }
     std::cout << "Cambios: "
               << result.homeSubstitutions << " - "
               << result.awaySubstitutions << "\n";

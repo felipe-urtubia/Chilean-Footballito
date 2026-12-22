@@ -1,5 +1,144 @@
 # Lista de Tareas para Juego de Manager de Fútbol Carga de Equipos desde Archivo
 
+## 22/12/2026 - Organización del árbol del proyecto
+
+- [x] La guía de MinGW se movió a `docs/guides/INSTALL_MINGW.md`.
+- [x] El diagnóstico antiguo de compilación se conserva en `docs/archive/build_error.txt`.
+- [x] Se documentó la distribución de carpetas en `docs/PROJECT_LAYOUT.md`.
+- [x] `out/`, los `.pyc` y el diagnóstico raíz quedaron excluidos de futuros commits.
+- [x] Se retiraron la caché `__pycache__/` y el log local; ambos se regeneran automáticamente.
+- [x] Se conservaron `mods/`, `saves/` y el build local porque forman parte del flujo de desarrollo y de las partidas del usuario.
+
+## 22/12/2026 - Paquete portable para Linux
+
+- [x] Se agregó `tools/create_linux_release_package.sh` con versión centralizada y validación del contenido.
+- [x] El paquete Linux incluye los binarios `FootballManager` y `FootballManagerCLI`, `assets`, `data` y `saves` vacío.
+- [x] Se excluyen partidas personales y artefactos de desarrollo; el script muestra el SHA-256 del archivo final.
+- [x] La compilación y el empaquetado quedaron documentados en `docs/guides/BUILD_LINUX.md`.
+- [x] `tools/build-linux.sh --package` permite completar compilación, pruebas, validación y empaquetado con un solo comando.
+- [x] El workflow Linux comprueba con `bash -n` la sintaxis de `build-linux.sh` y `create_linux_release_package.sh` antes del build.
+
+## 22/12/2026 - Detalle de definiciones por penales
+
+- [x] Las eliminatorias ahora resuelven el empate con una serie de cinco lanzamientos y muerte súbita.
+- [x] Se aplican la fortaleza de lanzadores y la habilidad de balón parado de cada equipo.
+- [x] El informe del partido registra cada ronda (`G` gol, `X` fallo) junto al marcador final de penales.
+- [x] El Match Center de consola muestra el veredicto y la serie al cerrar una definición.
+
+## 22/12/2026 - Resumen avanzado del Match Center de consola
+
+- [x] El resumen final ahora muestra tiros al arco, xG, clima y jugador del partido.
+- [x] La salida usa los valores registrados por el motor, sin recalcular estadísticas.
+
+## 22/12/2026 - Veredicto persistente en el Match Center visual
+
+- [x] El veredicto final del motor se guarda junto al resumen del partido, incluyendo tandas de penales e incomparecencias.
+- [x] La ventana visual muestra `Veredicto` debajo del marcador y el informe textual lo incluye en la linea del resultado.
+- [x] La serializacion es retrocompatible: las partidas anteriores, sin este campo, siguen cargando correctamente.
+- [x] `build.bat --verify` paso CTest 1/1, validacion de datos sin errores ni advertencias y metadatos `v0.1.2.3-alpha`.
+
+## 22/12/2026 - Contexto climatico y lectura por color
+
+- [x] El resumen final muestra el clima registrado junto a la competicion, fecha y estadio.
+- [x] El veredicto usa verde para victoria, rojo para derrota y dorado para empate o historiales neutrales.
+
+## 22/12/2026 - Fase competitiva en el historial visual
+
+- [x] Los partidos del historial global muestran jornada, ronda y grupo cuando esos datos están disponibles.
+- [x] Los registros antiguos que no tienen fase competitiva siguen mostrando su resumen sin cambios.
+
+## 22/12/2026 - Estadio visible en la previa de calendario
+
+- [x] La previa del próximo partido identifica el estadio registrado del equipo local.
+- [x] Las sedes neutrales se muestran como `Sede neutral` y no se confunden con un estadio local.
+- [x] El nombre aparece en el resumen, la tabla de preparación y el detalle del rival.
+
+## 22/12/2026 - Noticias detalladas tras partidos de liga
+
+- [x] Cada partido oficial del club controlado deja una noticia con marcador, rival y veredicto.
+- [x] La noticia se genera tanto al jugar desde el Match Center como al avanzar automáticamente el día.
+- [x] No se duplican los avisos de copa ni se agregan diálogos emergentes al flujo diario.
+
+## 22/12/2026 - Conferencia coherente en tandas de penales
+
+- [x] La conferencia posterior distingue una victoria o derrota por penales aunque el marcador sea empate.
+- [x] Las respuestas, el encabezado y el resultado mostrado usan el veredicto oficial de la competición.
+- [x] Las incomparecencias también se interpretan correctamente sin alterar el marcador guardado.
+
+## 22/12/2026 - Contexto ampliado de la conferencia posterior
+
+- [x] La cabecera de prensa incorpora estadio, clima y figura del partido cuando están registrados.
+- [x] Los datos opcionales se omiten en partidas antiguas o encuentros administrativos para evitar textos engañosos.
+
+## 22/12/2026 - Noticias con lectura completa del partido
+
+- [x] Las noticias de liga incluyen ahora figura y clima además del marcador y veredicto.
+- [x] El detalle queda disponible desde Noticias sin volver a reproducir el encuentro.
+
+## 22/12/2026 - Descanso exacto en la carga del calendario
+
+- [x] El tiempo entre partidos se muestra con horas y minutos reales.
+- [x] Se elimina el redondeo engañoso que presentaba cualquier resto como `30 min`.
+
+## 22/12/2026 - Noticias con métricas avanzadas
+
+- [x] Los resultados de liga incluyen xG y tiros al arco de tu club y del rival.
+- [x] Las métricas usan los valores capturados por el motor, sin recalcular el partido.
+
+## 22/12/2026 - Noticias unificadas para todas las copas
+
+- [x] Copa de Chile, Copa de la Liga y Supercopa registran xG y tiros al arco en Noticias.
+- [x] Las noticias de copa también incorporan figura y clima cuando están disponibles.
+- [x] La información adicional no modifica clasificaciones, sorteos ni marcadores.
+
+## 22/12/2026 - Lectura ampliada de Noticias
+
+- [x] Las noticias conservan una linea compacta en la lista para no saturar el panel.
+- [x] Al seleccionar una entrada, el detalle separa marcador, veredicto, xG, tiros, clima y figura en lineas legibles.
+- [x] La tabla superior de titulares tambien abre el mismo detalle, sin obligar a buscar la noticia en la lista inferior.
+- [x] El encabezado de Noticias explica la interaccion y el filtro permite volver rapidamente al resto de entradas.
+
+## 22/12/2026 - Filtros del historial de partidos
+
+- [x] El historial permite filtrar por todos, victorias, empates o derrotas.
+- [x] La búsqueda rápida encuentra rivales, competiciones, clubes, estadios o resultados escritos por el usuario.
+- [x] La etiqueta de cada encuentro incluye el resultado calculado, tambien en tandas de penales e incomparecencias.
+- [x] Los informes archivados y las partidas guardadas no se modifican al cambiar el filtro.
+
+## 22/12/2026 - Clasificacion correcta de resultados en Noticias
+
+- [x] Los avisos `[Liga]` y sus metricas xG/Arco aparecen dentro del filtro `Resultados`.
+- [x] La tabla de titulares identifica esos avisos como resultados y no como informacion generica.
+- [x] El ultimo partido respeta el filtro seleccionado y ya no se repite en Mercado o Alertas sin corresponder.
+
+## 22/12/2026 - Prueba manual de Noticias e Historial
+
+- [x] Se comprobo el filtro `Resultados` con avisos de liga y noticias de copa.
+- [x] Se verifico la apertura del detalle desde la tabla superior y la lista inferior.
+- [x] Se probaron la busqueda por rival/competicion y los filtros de victorias, empates y derrotas.
+- [x] Los informes archivados mostraron marcador, veredicto, estadio, clima y estadisticas sin errores.
+
+## 22/12/2026 - Contador de resultados del Historial
+
+- [x] El panel informa cuantos partidos coinciden con la busqueda y el filtro actual.
+- [x] El contador se actualiza al escribir, cambiar el resultado o combinar ambos criterios.
+- [x] Cuando no hay coincidencias, el estado `Mostrando 0 de N partidos` acompana el mensaje de lista vacia.
+
+## 22/12/2026 - Exportacion de informes archivados
+
+- [x] El Historial incluye `EXPORTAR TXT` para guardar el partido seleccionado.
+- [x] El archivo incluye marcador, resultado, veredicto, estadio, clima, figura y estadisticas avanzadas.
+- [x] Tambien se exportan la linea de eventos y las valoraciones cuando existen.
+- [x] Los archivos se guardan en `exports/`, una carpeta local excluida del control de versiones.
+
+## 22/12/2026 - Correccion de compilacion Linux en GitHub Actions
+
+- [x] Se identifico que `testFairPlaySalaryCapFollowsRevenueLimit` estaba dentro de `#ifdef _WIN32`.
+- [x] Su registro de ejecucion era multiplataforma, por lo que GCC no encontraba la funcion en Linux.
+- [x] El test se movio al bloque comun y Windows conserva su compilacion habitual.
+- [x] `build.bat --verify` paso CTest 1/1, auditoria sin errores y metadatos `v0.1.2.3-alpha`.
+- [ ] Pendiente: hacer commit y push para que GitHub Actions vuelva a ejecutar el workflow con la correccion.
+
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
 ## 22/12/2026 - Paquetizacion reproducible

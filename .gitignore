@@ -4,6 +4,9 @@ build-cmake/
 build-mingw/
 build-ci/
 bin/
+/out/
+/build-linux/
+/exports/
 *.exe
 *.o
 *.obj
@@ -31,6 +34,8 @@ validation_career_save.txt
 tmp_cli_input.txt
 tmp_cli_output.txt
 build_output.txt
+/build_error.txt
+*.pyc
 
 # IDE files
 .vscode/

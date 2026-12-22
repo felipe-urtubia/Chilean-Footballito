@@ -16189,6 +16189,8 @@ void testFinancesModelShowsFairPlayPressure() {
            "El detalle financiero debe explicar las alertas de fair play.");
 }
 
+#endif
+
 void testFairPlaySalaryCapFollowsRevenueLimit() {
     Career career;
     career.allTeams.push_back(makeTeam("Revenue Cap Club", "primera division", 68, 3, 3, "Balanced", "Equilibrado", 850000));
@@ -16224,6 +16226,8 @@ void testFairPlaySalaryCapFollowsRevenueLimit() {
     expect(salaryViolation->description.find("exceeded by $1") != string::npos,
            "El exceso salarial debe calcularse contra el limite relativo a ingresos.");
 }
+
+#ifdef _WIN32
 
 void testPlayerProfileShowsFmStyleStaffReport() {
     Team team = makeTeam("Ficha Club", "primera division", 68, 3, 3, "Balanced", "Equilibrado", 850000);

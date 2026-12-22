@@ -15,7 +15,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iomanip>
 #include <optional>
+#include <sstream>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -61,6 +63,14 @@ bool isKeyMatch(const LeagueTable& table, const Team* home, const Team* away) {
     if (homeRank <= 0 || awayRank <= 0) return false;
     if (homeRank <= 3 || awayRank <= 3) return true;
     return abs(homeRank - awayRank) <= 2;
+}
+
+string xgLabel(double value) {
+    ostringstream out;
+    out.setf(ios::fixed);
+    out.precision(1);
+    out << max(0.0, value);
+    return out.str();
 }
 
 }  // namespace
@@ -320,6 +330,31 @@ void CareerService::simulateWeekMatches(const vector<pair<int, int>>& matches,
         career_match_analysis::storeMatchAnalysis(career, *home, *away, result, false);
         career_week_matches::updateRivalMemoryForUserMatch(career, *home, *away, result);
         if (userControlledMatch) {
+            const bool managedHome = fixture.home.id == managedTeamId;
+            const std::string managedClub = managedHome ? home->name : away->name;
+            const std::string opponent = managedHome ? away->name : home->name;
+            const int managedGoals = managedHome ? result.homeGoals : result.awayGoals;
+            const int opponentGoals = managedHome ? result.awayGoals : result.homeGoals;
+            std::string matchNews = "[Liga] " + managedClub + " " +
+                                    std::to_string(managedGoals) + "-" +
+                                    std::to_string(opponentGoals) + " " + opponent;
+            if (!result.verdict.empty()) {
+                matchNews += " · " + result.verdict;
+            }
+            if (!result.report.playerOfTheMatch.empty()) {
+                matchNews += " · Figura: " + result.report.playerOfTheMatch;
+            }
+            if (!result.weather.empty() && result.weather != "No disputado") {
+                matchNews += " · Clima: " + result.weather;
+            }
+            const double managedXg = managedHome ? result.stats.homeExpectedGoals : result.stats.awayExpectedGoals;
+            const double opponentXg = managedHome ? result.stats.awayExpectedGoals : result.stats.homeExpectedGoals;
+            const int managedOnTarget = managedHome ? result.stats.homeShotsOnTarget : result.stats.awayShotsOnTarget;
+            const int opponentOnTarget = managedHome ? result.stats.awayShotsOnTarget : result.stats.homeShotsOnTarget;
+            matchNews += " · xG " + xgLabel(managedXg) + "-" + xgLabel(opponentXg) +
+                         " · Arco " + std::to_string(managedOnTarget) + "-" + std::to_string(opponentOnTarget);
+            career.addNews(matchNews);
+
             if (RivalryRecord* rivalryRec = getRivalryRecord(career.rivalryDynamics, home->name, away->name)) {
                 updateRivalryRecord(*rivalryRec, result.homeGoals, result.awayGoals);
                 rivalryRec->lastMeetingWeek = career.currentWeek;

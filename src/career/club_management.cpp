@@ -33,6 +33,28 @@ const WorldMatchRecord* lastMatch(const Career& c) {
         if (it->homeTeam==c.myTeam->name || it->awayTeam==c.myTeam->name) return &*it;
     return nullptr;
 }
+PressOutcome outcomeFromMatch(const Career& c,const WorldMatchRecord& m) {
+    if (!c.myTeam) return PressOutcome::Unknown;
+    const bool home=m.homeTeam==c.myTeam->name;
+    const int lead=(m.homeGoals-m.awayGoals)*(home?1:-1);
+    if (lead>0) return PressOutcome::Victory;
+    if (lead<0) return PressOutcome::Defeat;
+
+    // En una eliminatoria el marcador puede quedar empatado y el veredicto
+    // conservar al ganador de la tanda o de una incomparecencia.
+    const size_t separator=m.verdict.find(" · ");
+    if (m.verdict.rfind("Penales",0)==0 && separator!=string::npos) {
+        const string winner=m.verdict.substr(separator+3);
+        if (winner==c.myTeam->name) return PressOutcome::Victory;
+        const string opponent=home?m.awayTeam:m.homeTeam;
+        if (winner==opponent) return PressOutcome::Defeat;
+    }
+    if (m.verdict.rfind("Victoria local",0)==0)
+        return home ? PressOutcome::Victory : PressOutcome::Defeat;
+    if (m.verdict.rfind("Victoria visitante",0)==0)
+        return home ? PressOutcome::Defeat : PressOutcome::Victory;
+    return PressOutcome::Draw;
+}
 string pressKey(const Career& c,bool post) {
     if (!c.myTeam) return {};
     if (!post) {
@@ -166,9 +188,7 @@ bool pressAvailable(const Career& c,bool post) {
 PressOutcome pressOutcome(const Career& c) {
     const auto* m=lastMatch(c);
     if (!m || !c.myTeam) return PressOutcome::Unknown;
-    const bool home=m->homeTeam==c.myTeam->name;
-    const int lead=(m->homeGoals-m->awayGoals)*(home?1:-1);
-    return lead>0 ? PressOutcome::Victory : lead<0 ? PressOutcome::Defeat : PressOutcome::Draw;
+    return outcomeFromMatch(c,*m);
 }
 ServiceResult press(Career& c,bool post,Answer answer) {
     if (!pressAvailable(c,post)) return fail("No hay una conferencia pendiente.");
@@ -193,8 +213,7 @@ ServiceResult press(Career& c,bool post,Answer answer) {
     } else {
         const auto& m=*lastMatch(c);
         const bool home=m.homeTeam==t.name;
-        const int lead=(m.homeGoals-m.awayGoals)*(home?1:-1);
-        const PressOutcome outcome=lead>0 ? PressOutcome::Victory : lead<0 ? PressOutcome::Defeat : PressOutcome::Draw;
+        const PressOutcome outcome=outcomeFromMatch(c,m);
         if (outcome==PressOutcome::Victory) {
             if (answer==Answer::Confidence) {
                 quote="El plan funcionó y el vestuario respondió. Disfrutamos la victoria sin perder el foco.";
@@ -231,6 +250,8 @@ ServiceResult press(Career& c,bool post,Answer answer) {
                            outcome==PressOutcome::Draw ? "Empate" : "Derrota";
         quote="Tras la "+label+" "+to_string(m.homeGoals)+"-"+to_string(m.awayGoals)+" ante "+
             (home ? m.awayTeam : m.homeTeam)+" · "+quote;
+        if (m.verdict.rfind("Penales",0)==0 || m.verdict.find("incomparecencia")!=string::npos)
+            quote += " Veredicto oficial: " + m.verdict + ".";
     }
     const int roleRisks=promisesAtRisk(t,c.currentWeek);
     int expiringContracts=0;

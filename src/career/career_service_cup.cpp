@@ -56,7 +56,74 @@ void maybeInvokeIdle() {
 struct Tie {
     Team* winner = nullptr;
     string score;
+    string playerOfTheMatch;
+    string weather;
+    int homeShotsOnTarget = 0;
+    int awayShotsOnTarget = 0;
+    int homeXgTenths = 0;
+    int awayXgTenths = 0;
 };
+
+struct Shootout {
+    int home = 0;
+    int away = 0;
+    vector<string> kicks;
+};
+
+Shootout resolveShootout(int homeStrength, int awayStrength) {
+    Shootout out;
+    const auto probability = [](int strength) {
+        return clampInt(70 + (strength - 60) / 2, 55, 90);
+    };
+    const int homeProbability = probability(homeStrength);
+    const int awayProbability = probability(awayStrength);
+    const auto kick = [](int chance) { return randInt(1, 100) <= chance; };
+    const auto addRound = [&](int round, bool homeGoal, bool awayGoal) {
+        out.home += homeGoal ? 1 : 0;
+        out.away += awayGoal ? 1 : 0;
+        out.kicks.push_back("R" + to_string(round) + " " + (homeGoal ? "G" : "X") + "-" +
+                            (awayGoal ? "G" : "X"));
+    };
+
+    for (int round = 1; round <= 5; ++round) {
+        addRound(round, kick(homeProbability), kick(awayProbability));
+        const int remaining = 5 - round;
+        if (out.home > out.away + remaining || out.away > out.home + remaining) break;
+    }
+
+    for (int round = 6; out.home == out.away && round <= 20; ++round)
+        addRound(round, kick(homeProbability), kick(awayProbability));
+
+    // Evitar un bucle infinito si todos los lanzamientos empatan.
+    if (out.home == out.away) {
+        if (homeStrength >= awayStrength) ++out.home;
+        else ++out.away;
+        out.kicks.push_back("Desempate por fortaleza");
+    }
+    return out;
+}
+
+string shootoutLine(const Shootout& shootout) {
+    string line = "Serie de penales: ";
+    for (size_t i = 0; i < shootout.kicks.size(); ++i) {
+        if (i) line += " | ";
+        line += shootout.kicks[i];
+    }
+    return line;
+}
+
+string xgText(int tenths) {
+    return to_string(max(0,tenths)/10) + "." + to_string(max(0,tenths)%10);
+}
+
+string cupNews(const string& prefix,const Tie& outcome) {
+    string news=prefix+" · "+outcome.score;
+    news+=" · xG "+xgText(outcome.homeXgTenths)+"-"+xgText(outcome.awayXgTenths);
+    news+=" · Arco "+to_string(outcome.homeShotsOnTarget)+"-"+to_string(outcome.awayShotsOnTarget);
+    if (!outcome.playerOfTheMatch.empty()) news+=" · Figura: "+outcome.playerOfTheMatch;
+    if (!outcome.weather.empty() && outcome.weather!="No disputado") news+=" · Clima: "+outcome.weather;
+    return news;
+}
 
 // Una eliminatoria conserva el desgaste, los goles individuales y la disciplina,
 // pero nunca concede puntos, victorias ni goles en la tabla de liga.
@@ -88,6 +155,12 @@ Tie playTie(Career& c,Team& home,Team& away) {
     restoreTableState(away,awayState);
     Tie outcome;
     outcome.score=home.name+"  "+to_string(result.homeGoals)+" - "+to_string(result.awayGoals)+"  "+away.name;
+    outcome.playerOfTheMatch=result.report.playerOfTheMatch;
+    outcome.weather=result.weather;
+    outcome.homeShotsOnTarget=result.stats.homeShotsOnTarget;
+    outcome.awayShotsOnTarget=result.stats.awayShotsOnTarget;
+    outcome.homeXgTenths=max(0,static_cast<int>(result.stats.homeExpectedGoals*10.0+0.5));
+    outcome.awayXgTenths=max(0,static_cast<int>(result.stats.awayExpectedGoals*10.0+0.5));
     int aTotal=result.homeGoals,bTotal=result.awayGoals;
     if (round && round<=6) {
         auto& l=c.cups.league;
@@ -121,22 +194,10 @@ Tie playTie(Career& c,Team& home,Team& away) {
         if (round==8 || nationalRound>=8) summary+=outcome.winner->name;
     } else if (knockout && decisive) {
         const int strengthA=teamPenaltyStrength(home), strengthB=teamPenaltyStrength(away);
-        if (!c.cups.national) {
-            outcome.winner=strengthA>=strengthB?&home:&away;
-            result.verdict="Penales · "+outcome.winner->name;
-        } else {
-            int a=0,b=0;
-            const int delta=clampInt((strengthA-strengthB)/3,-12,12);
-            for (int kick=1;kick<=25;++kick) {
-                if (randInt(1,100)<=75+delta) ++a;
-                if (kick<=5 && (a>b+6-kick || b>a+5-kick)) break;
-                if (randInt(1,100)<=75-delta) ++b;
-                if (kick<5 ? abs(a-b)>5-kick : a!=b) break;
-            }
-            if (a==b) { if (strengthA>=strengthB) ++a; else ++b; }
-            outcome.winner=a>b?&home:&away;
-            result.verdict="Penales "+to_string(a)+"-"+to_string(b)+" · "+outcome.winner->name;
-        }
+        const Shootout shootout=resolveShootout(strengthA,strengthB);
+        outcome.winner=shootout.home>shootout.away?&home:&away;
+        result.verdict="Penales "+to_string(shootout.home)+"-"+to_string(shootout.away)+" · "+outcome.winner->name;
+        result.reportLines.push_back(shootoutLine(shootout));
         summary+=result.verdict;
     }
     if (!summary.empty()) {
@@ -169,7 +230,7 @@ void CareerService::simulateSeasonCupRound() {
                 maybeInvokeIdle();
                 auto outcome=playTie(c,*home,*away);
                 if (home==c.myTeam || away==c.myTeam)
-                    c.addNews("Copa Chile · Jornada "+to_string(groupRound)+" · "+outcome.score);
+                    c.addNews(cupNews("Copa Chile · Jornada "+to_string(groupRound),outcome));
             }
             ++c.cupRound;
             c.cups.playingNational=0;
@@ -205,7 +266,7 @@ void CareerService::simulateSeasonCupRound() {
             auto outcome=playTie(c,*home,*away);
             if (nationalRound==13) finalScore=outcome.score;
             if (outcome.winner && (nationalRound%2==0 || nationalRound==13)) next.push_back(outcome.winner->name);
-            if (home==c.myTeam || away==c.myTeam) c.addNews("Copa Chile · "+phase+" · "+outcome.score);
+            if (home==c.myTeam || away==c.myTeam) c.addNews(cupNews("Copa Chile · "+phase,outcome));
         }
         ++c.cupRound;
         c.cups.playingNational=0;
@@ -248,7 +309,7 @@ void CareerService::simulateSeasonCupRound() {
         if (outcome.winner) next.push_back(outcome.winner->name);
         if (count==2) finalScore=outcome.score;
         if (alive[i]==c.myTeam || alive[i+1]==c.myTeam)
-            c.addNews(title+" · "+round+" · "+outcome.score);
+            c.addNews(cupNews(title+" · "+round,outcome));
     }
     c.cupRemainingTeams=std::move(next);
     c.cups.drawn=0;
@@ -332,7 +393,7 @@ void domestic::playToday(Career& c) {
         const auto outcome=playTie(c,*home,*away);
         c.cups.playingSuper=c.cups.playingLeague=0;
         c.cups.phase.clear();
-        if (c.myTeam==home || c.myTeam==away) c.addNews(title+" · "+m.stage+" · "+outcome.score);
+        if (c.myTeam==home || c.myTeam==away) c.addNews(cupNews(title+" · "+m.stage,outcome));
         if (!outcome.winner) continue;
         if (january && m.round<3) s.finalists[m.round-1]=outcome.winner->name;
         else if (!january && m.round==8) l.finalists[i]=outcome.winner->name;

@@ -17,6 +17,9 @@ struct Summary {
     std::wstring awayName;
     std::wstring managedTeam;
     std::wstring competition;
+    std::wstring stage;
+    std::wstring verdict;
+    std::wstring weather;
     std::wstring figure;
     std::wstring analysis;
     std::wstring tactics;
@@ -221,7 +224,14 @@ inline void draw(ViewState& view, HDC dc, int w, int h) {
     }
     text(dc, big, w<750 ? L"RESUMEN FINAL" : L"RESUMEN FINAL DEL PARTIDO",
          RECT{pad, 18, headingEnd, 57}, white());
-    text(dc, body, view.summary.competition,
+    std::wstring context = view.summary.competition;
+    if (!view.summary.stage.empty()) {
+        context += L"  |  " + view.summary.stage;
+    }
+    if (!view.summary.weather.empty()) {
+        context += L"  |  Clima: " + view.summary.weather;
+    }
+    text(dc, body, context,
          RECT{pad, 57, headingEnd, 84}, muted());
 
     drawBox(dc, RECT{pad, 98, w - pad, 224}, RGB(11, 37, 53), borderColor());
@@ -241,6 +251,22 @@ inline void draw(ViewState& view, HDC dc, int w, int h) {
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     text(dc, small, L"VISITANTE", RECT{w / 2 + scoreHalf, 189, w - pad - 12, 210}, muted(),
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (!view.summary.verdict.empty()) {
+        COLORREF verdictColor = gold();
+        if (!view.summary.managedTeam.empty()) {
+            const bool managedHome = view.summary.managedTeam == view.summary.homeName;
+            const int managedGoals = managedHome ? view.summary.homeGoals : view.summary.awayGoals;
+            const int opponentGoals = managedHome ? view.summary.awayGoals : view.summary.homeGoals;
+            verdictColor = managedGoals > opponentGoals
+                ? RGB(75, 213, 168)
+                : managedGoals < opponentGoals
+                    ? RGB(244, 122, 122)
+                    : gold();
+        }
+        text(dc, small, L"Veredicto: " + view.summary.verdict,
+             RECT{w / 2 - 260, 204, w / 2 + 260, 223}, verdictColor,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
 
     const int top = 242;
     const int middleBottom = 621;

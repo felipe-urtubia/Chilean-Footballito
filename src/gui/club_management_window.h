@@ -121,9 +121,19 @@ inline void draw(Window& v,HDC dc) {
                 const bool local=it->homeTeam==team.name;
                 const int gf=local?it->homeGoals:it->awayGoals;
                 const int ga=local?it->awayGoals:it->homeGoals;
-                const string result=gf>ga?"Victoria":gf<ga?"Derrota":"Empate";
+                const auto outcome=cm::pressOutcome(c);
+                const string result=outcome==cm::PressOutcome::Victory?"Victoria":
+                    outcome==cm::PressOutcome::Defeat?"Derrota":"Empate";
                 fixture=result+"  ·  "+team.name+"   "+to_string(gf)+" - "+to_string(ga)+"   "+
                         (local?it->awayTeam:it->homeTeam);
+                if (it->verdict.rfind("Penales",0)==0)
+                    fixture+="  ·  "+it->verdict;
+                if (!it->stadiumName.empty() && it->stadiumName!="Sede neutral no registrada")
+                    fixture+="  ·  Estadio: "+it->stadiumName;
+                if (!it->weather.empty() && it->weather!="No disputado")
+                    fixture+="  ·  Clima: "+it->weather;
+                if (!it->playerOfMatch.empty())
+                    fixture+="  ·  Figura: "+it->playerOfMatch;
                 break;
             }
         } else if (available && (season_cup::opponentToday(c) || domestic::opponentToday(c))) {

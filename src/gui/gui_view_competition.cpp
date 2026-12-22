@@ -4,6 +4,7 @@
 #ifdef _WIN32
 
 #include "career/career_support.h"
+#include "career/club_management.h"
 #include "ai/team_ai.h"
 #include "career/league_fixture_dates.h"
 #include "career/season_cup.h"
@@ -17,6 +18,7 @@ namespace {
 struct CalendarPreview {
     const Team* opponent = nullptr;
     std::string venue = "-";
+    std::string stadium;
     std::string date;
     bool friendly = false;
     int fixtureDensity = 0;
@@ -79,7 +81,15 @@ CalendarPreview buildCalendarPreview(const Career& career) {
     preview.date = footballito_calendar::fixtureDateLabel(career, fixture);
     preview.friendly = fixture.friendlyDay != 0;
     preview.opponent = fixture.opponent;
-    if (preview.opponent) preview.venue = fixture.neutral ? "Neutral" : fixture.home ? "Local" : "Visita";
+    if (preview.opponent) {
+        preview.venue = fixture.neutral ? "Neutral" : fixture.home ? "Local" : "Visita";
+        if (fixture.neutral) {
+            preview.stadium = "Sede neutral";
+        } else {
+            const Team* host = fixture.home ? career.myTeam : preview.opponent;
+            if (host) preview.stadium = club_management::stadiumName(career, *host);
+        }
+    }
 
     preview.fixtureDensity = countUpcomingManagedFixtures(career, 4);
     preview.heavyLegs = static_cast<int>(std::count_if(career.myTeam->players.begin(), career.myTeam->players.end(), [](const Player& player) {
@@ -201,6 +211,7 @@ std::string calendarPreviewSummary(const Career& career, const CalendarPreview& 
     }
     if (preview.opponent) {
         out << "\r\nPrevia: " << preview.venue << " vs " << preview.opponent->name
+            << " | Estadio: " << (preview.stadium.empty() ? "No registrado" : preview.stadium)
             << " | Riesgo " << calendarRiskLabel(preview.risk) << " " << preview.risk << "/100"
             << " | Foco sugerido: " << preview.focus;
         out << "\r\nRival media " << preview.opponent->getAverageSkill()
@@ -400,7 +411,9 @@ GuiPageModel buildCalendarModel(AppState& state) {
                                     preseason ? "Pretemporada" : "Sem " + std::to_string(state.career.currentWeek)});
     if (preview.opponent) {
         model.secondary.rows.push_back({"Proximo rival",
-                                        preview.venue + " vs " + preview.opponent->name,
+                                        preview.venue + " · " +
+                                            (preview.stadium.empty() ? "Estadio no registrado" : preview.stadium) +
+                                            " vs " + preview.opponent->name,
                                         "Media " + std::to_string(preview.opponent->getAverageSkill()) +
                                             " | moral " + std::to_string(preview.opponent->morale)});
         model.secondary.rows.push_back({"Riesgo de fecha",
@@ -422,7 +435,10 @@ GuiPageModel buildCalendarModel(AppState& state) {
             footballito_calendar::dayOfWeek(state.career.currentDate);
         const int minutes=days*1440+footballito_calendar::elapsedMinutes(state.career,*state.career.myTeam,time);
         if (minutes>=0 && minutes<30*1440) {
-            const std::string rest=std::to_string(minutes/60)+" h"+(minutes%60?" 30 min":"");
+            const int hours=minutes/60;
+            const int remainder=minutes%60;
+            std::string rest=std::to_string(hours)+" h";
+            if (remainder) rest+=" "+std::to_string(remainder)+" min";
             model.secondary.rows.push_back({"Descanso",rest+" entre partidos",minutes<=4*1440 ?
                 "Revisar rotaciones" : "Horario protegido"});
         }
@@ -445,6 +461,7 @@ GuiPageModel buildCalendarModel(AppState& state) {
     detail << "Previa del partido\r\n";
     if (preview.opponent) {
         detail << "- Rival: " << preview.opponent->name << " | " << preview.venue
+               << " | Estadio: " << (preview.stadium.empty() ? "No registrado" : preview.stadium)
                << " | " << (preview.friendly ? "Amistoso" : preview.venue=="Neutral" ? season_cup::label(state.career) : "Liga") << " | " << preview.date << "\r\n";
         detail << "- Riesgo: " << calendarRiskLabel(preview.risk) << " "
                << preview.risk << "/100 | " << preview.riskReason << "\r\n";

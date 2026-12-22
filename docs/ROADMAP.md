@@ -131,7 +131,10 @@ Posibles incorporaciones:
 
 El Match Center interactivo ya está implementado.
 
-El trabajo futuro se orientará a profundidad visual, feedback y cobertura.
+El resumen final conserva ahora el veredicto del motor (incluidas tandas de
+penales e incomparecencias) y lo muestra tanto en la ventana visual como en el
+informe textual. El trabajo futuro se orientará a profundidad visual, feedback
+y cobertura.
 
 ## Visualización
 
@@ -173,7 +176,10 @@ Prioridades:
 
 ## Penales
 
-Como opción futura podría incorporarse un mini-juego interactivo para definiciones por penales.
+Las eliminatorias ya generan una serie de cinco lanzamientos, muerte súbita y
+un detalle de cada ronda en el informe del partido. Como opción futura podría
+incorporarse un mini-juego interactivo para que el manager elija dirección,
+potencia y orden de los lanzadores.
 
 No forma parte del ciclo inmediato de desarrollo.
 

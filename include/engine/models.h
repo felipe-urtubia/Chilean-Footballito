@@ -195,6 +195,9 @@ struct MatchCenterSnapshot {
     std::string competitionLabel;
     std::string opponentName;
     std::string venueLabel;
+    // Veredicto final del motor (incluye incomparecencias y tandas de penales).
+    // Se mantiene opcional para que las partidas antiguas sigan cargando.
+    std::string verdict;
     int myGoals = 0;
     int oppGoals = 0;
     int myShots = 0;

@@ -297,7 +297,8 @@ string encodeMatchCenterSnapshot(const MatchCenterSnapshot& snapshot) {
         snapshot.dominanceSummary,
         snapshot.tacticalSummary,
         snapshot.fatigueSummary,
-        snapshot.postMatchImpact
+        snapshot.postMatchImpact,
+        snapshot.verdict
     });
 }
 
@@ -327,6 +328,7 @@ MatchCenterSnapshot decodeMatchCenterSnapshot(const string& encoded) {
     if (idx < fields.size()) snapshot.tacticalSummary = fields[idx++];
     if (idx < fields.size()) snapshot.fatigueSummary = fields[idx++];
     if (idx < fields.size()) snapshot.postMatchImpact = fields[idx++];
+    if (idx < fields.size()) snapshot.verdict = fields[idx++];
     return snapshot;
 }
 

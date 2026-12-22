@@ -38,6 +38,7 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <iomanip>
@@ -4512,7 +4513,13 @@ struct FootballitoArchivePicker1411 {
     const Career* career = nullptr;
     HWND list = nullptr;
     HWND open = nullptr;
+    HWND exportButton = nullptr;
     HWND close = nullptr;
+    HWND filter = nullptr;
+    HWND search = nullptr;
+    HWND count = nullptr;
+    int filterMode = 0; // 0 todos, 1 victorias, 2 empates, 3 derrotas
+    std::string searchQuery;
 };
 
 static std::wstring footballitoArchiveClub1414(
@@ -4680,6 +4687,214 @@ static std::wstring footballitoArchiveStadium1415(
 
     return footballito_final_dashboard::asWide(stadium);
 }
+
+static std::string footballitoArchiveOutcome1416(
+    const MatchArchiveEntry& item, const Career& career
+) {
+    const MatchCenterSnapshot& match = item.report;
+    const bool local = match.venueLabel == "Local" ||
+                       match.venueLabel == "local" ||
+                       match.venueLabel == "Casa";
+    std::string managedClub = item.managedClub;
+    if (managedClub.empty() && career.myTeam) managedClub = career.myTeam->name;
+
+    const int lead = (match.myGoals - match.oppGoals);
+    if (lead > 0) return "Victoria";
+    if (lead < 0) return "Derrota";
+
+    // Un empate en el marcador puede tener ganador por penales o por
+    // incomparecencia. El veredicto conserva el nombre del ganador en ambos
+    // casos cuando la eliminatoria lo necesita.
+    const std::string separator = " \xC2\xB7 ";
+    const size_t separatorPos = match.verdict.find(separator);
+    if (match.verdict.rfind("Penales", 0) == 0 && separatorPos != std::string::npos) {
+        const std::string winner = match.verdict.substr(separatorPos + separator.size());
+        return winner == managedClub ? "Victoria" : "Derrota";
+    }
+    if (match.verdict.rfind("Victoria local", 0) == 0) {
+        return local ? "Victoria" : "Derrota";
+    }
+    if (match.verdict.rfind("Victoria visitante", 0) == 0) {
+        return local ? "Derrota" : "Victoria";
+    }
+    return "Empate";
+}
+
+static void footballitoPopulateArchiveList1416(
+    FootballitoArchivePicker1411& picker
+) {
+    if (!picker.career || !picker.list) return;
+
+    SendMessageW(picker.list, LB_RESETCONTENT, 0, 0);
+    const std::array<std::string, 4> filters = {"", "Victoria", "Empate", "Derrota"};
+    const int mode = std::clamp(picker.filterMode, 0, 3);
+    const std::string& wanted = filters[static_cast<size_t>(mode)];
+    const std::string query = toLower(trim(picker.searchQuery));
+    int visible = 0;
+
+    const auto& archive = picker.career->matchArchive;
+    for (size_t n = archive.size(); n > 0; --n) {
+        const size_t i = n - 1;
+        const MatchArchiveEntry& item = archive[i];
+        const std::string outcome = footballitoArchiveOutcome1416(item, *picker.career);
+        if (!wanted.empty() && outcome != wanted) continue;
+        const std::string managedClub = wideToUtf8(
+            footballitoArchiveClub1414(item, *picker.career));
+        const std::string stadium = wideToUtf8(
+            footballitoArchiveStadium1415(item, *picker.career));
+        const std::string searchable = toLower(
+            item.report.competitionLabel + " " + item.report.opponentName + " " +
+            managedClub + " " + outcome + " " + stadium);
+        if (!query.empty() && searchable.find(query) == std::string::npos) continue;
+
+        std::wstring label = footballitoArchiveDate1414(item, *picker.career);
+        label += L"  |  ";
+        label += footballito_final_dashboard::asWide(item.report.competitionLabel);
+        label += L"  |  ";
+        label += footballitoArchiveClub1414(item, *picker.career);
+        label += L"  ";
+        label += std::to_wstring(item.report.myGoals);
+        label += L" - ";
+        label += std::to_wstring(item.report.oppGoals);
+        label += L"  ";
+        label += footballito_final_dashboard::asWide(item.report.opponentName);
+        label += L"  |  ";
+        label += footballito_final_dashboard::asWide(outcome);
+        label += L"  |  ";
+        label += footballito_final_dashboard::asWide(stadium);
+        label += L" (";
+        label += footballito_final_dashboard::asWide(item.report.venueLabel);
+        label += L")";
+
+        const LRESULT row = SendMessageW(
+            picker.list, LB_ADDSTRING, 0,
+            reinterpret_cast<LPARAM>(label.c_str()));
+        if (row >= 0) {
+            SendMessageW(
+                picker.list, LB_SETITEMDATA,
+                static_cast<WPARAM>(row), static_cast<LPARAM>(i));
+            ++visible;
+        }
+    }
+
+    if (picker.count) {
+        const std::wstring countText = L"Mostrando " +
+            std::to_wstring(visible) + L" de " +
+            std::to_wstring(archive.size()) + L" partidos";
+        SetWindowTextW(picker.count, countText.c_str());
+    }
+
+    if (visible > 0) {
+        SendMessageW(picker.list, LB_SETCURSEL, 0, 0);
+        if (picker.open) EnableWindow(picker.open, TRUE);
+    } else {
+        SendMessageW(picker.list, LB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(L"No hay partidos para este filtro."));
+        SendMessageW(picker.list, LB_SETCURSEL, -1, 0);
+        if (picker.open) EnableWindow(picker.open, FALSE);
+    }
+}
+
+static std::string footballitoArchiveSafeFilename1417(std::string value) {
+    std::string result;
+    result.reserve(value.size());
+    for (const unsigned char ch : value) {
+        if ((ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+            result.push_back(static_cast<char>(ch));
+        } else if (result.empty() || result.back() != '_') {
+            result.push_back('_');
+        }
+    }
+    while (!result.empty() && result.back() == '_') result.pop_back();
+    return result.empty() ? "partido" : result;
+}
+
+static void footballitoExportArchivedMatch1417(
+    HWND parent, FootballitoArchivePicker1411& picker
+) {
+    if (!picker.career || !picker.list) return;
+
+    const LRESULT selected = SendMessageW(picker.list, LB_GETCURSEL, 0, 0);
+    if (selected == LB_ERR) {
+        dialogs::message(parent, L"Selecciona un partido.",
+                         L"Exportar informe", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    const LRESULT data = SendMessageW(
+        picker.list, LB_GETITEMDATA, selected, 0);
+    if (data == LB_ERR || data < 0 ||
+        static_cast<size_t>(data) >= picker.career->matchArchive.size()) {
+        return;
+    }
+
+    const MatchArchiveEntry& item =
+        picker.career->matchArchive[static_cast<size_t>(data)];
+    const MatchCenterSnapshot& match = item.report;
+    const std::string date = item.playedDate.empty() ? "sin_fecha" : item.playedDate;
+    const std::string opponent = match.opponentName.empty() ? "rival" : match.opponentName;
+    const std::string fileName = "partido_" +
+        footballitoArchiveSafeFilename1417(date) + "_" +
+        footballitoArchiveSafeFilename1417(opponent) + ".txt";
+    const std::string exportDirectory = resolveProjectPath("exports");
+    if (!ensureDirectory(exportDirectory)) {
+        dialogs::message(parent, L"No se pudo crear la carpeta exports.",
+                         L"Exportar informe", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    const std::string path = resolveProjectPath("exports/" + fileName);
+    std::ofstream output(path, std::ios::binary);
+    if (!output.is_open()) {
+        dialogs::message(parent, L"No se pudo guardar el informe.",
+                         L"Exportar informe", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    output << "CHILEAN FOOTBALLITO\n";
+    output << "INFORME DE PARTIDO ARCHIVADO\n\n";
+    output << "Fecha: " << item.playedDate << "\n";
+    output << "Competicion: " << match.competitionLabel << "\n";
+    output << "Club: " << wideToUtf8(
+        footballitoArchiveClub1414(item, *picker.career)) << "\n";
+    output << "Rival: " << match.opponentName << "\n";
+    output << "Estadio: " << wideToUtf8(footballitoArchiveStadium1415(item, *picker.career)) << "\n";
+    output << "Sede: " << match.venueLabel << "\n";
+    output << "Marcador: " << match.myGoals << " - " << match.oppGoals << "\n";
+    output << "Resultado: " << footballitoArchiveOutcome1416(item, *picker.career) << "\n";
+    output << "Veredicto: " << match.verdict << "\n";
+    output << "Clima: " << match.weather << "\n";
+    output << "Figura del partido: " << item.playerOfMatch << "\n\n";
+    output << "Posesion: " << match.myPossession << "% - " << match.oppPossession << "%\n";
+    output << "Tiros: " << match.myShots << " - " << match.oppShots << "\n";
+    output << "Tiros al arco: " << match.myShotsOnTarget << " - " << match.oppShotsOnTarget << "\n";
+    output << "xG: " << (match.myExpectedGoalsTenths / 10.0) << " - "
+           << (match.oppExpectedGoalsTenths / 10.0) << "\n";
+    output << "Corners: " << match.myCorners << " - " << match.oppCorners << "\n";
+
+    if (!match.dominanceSummary.empty()) output << "\nDominio: " << match.dominanceSummary << "\n";
+    if (!match.tacticalSummary.empty()) output << "Tactica: " << match.tacticalSummary << "\n";
+    if (!match.fatigueSummary.empty()) output << "Fatiga: " << match.fatigueSummary << "\n";
+    if (!match.postMatchImpact.empty()) output << "Impacto: " << match.postMatchImpact << "\n";
+
+    const auto& timeline = match.timelineLines.empty() ? item.events : match.timelineLines;
+    if (!timeline.empty()) {
+        output << "\nLINEA DE EVENTOS\n";
+        for (const std::string& line : timeline) output << "- " << line << "\n";
+    }
+    if (!match.playerRatingLines.empty()) {
+        output << "\nVALORACIONES\n";
+        for (const std::string& line : match.playerRatingLines) output << "- " << line << "\n";
+    }
+    output.close();
+
+    dialogs::message(parent,
+                     utf8ToWide("Informe exportado en:\n" + path).c_str(),
+                     L"Exportar informe", MB_OK | MB_ICONINFORMATION);
+}
+
 static void footballitoShowArchivedMatch1411(
     HWND parent, FootballitoArchivePicker1411& picker
 ) {
@@ -4721,6 +4936,8 @@ static void footballitoShowArchivedMatch1411(
     summary.awayName = local ? opponent : club;
     summary.homeGoals = local ? match.myGoals : match.oppGoals;
     summary.awayGoals = local ? match.oppGoals : match.myGoals;
+    summary.verdict = footballito_final_dashboard::asWide(match.verdict);
+    summary.weather = footballito_final_dashboard::asWide(match.weather);
 
     summary.competition =
         footballito_final_dashboard::asWide(match.competitionLabel) +
@@ -5484,6 +5701,20 @@ static void footballitoOpenWorldReport1437(
 
         summary.homeGoals = match.homeGoals;
         summary.awayGoals = match.awayGoals;
+        summary.verdict = footballito_final_dashboard::asWide(match.verdict);
+        summary.weather = footballito_final_dashboard::asWide(match.weather);
+
+        if (!match.groupLabel.empty()) {
+            summary.stage = footballito_final_dashboard::asWide(match.groupLabel);
+        }
+        if (match.competition == "Liga" && match.week > 0) {
+            summary.stage = L"Jornada " + std::to_wstring(match.week) +
+                (summary.stage.empty() ? L"" : L"  ·  " + summary.stage);
+        } else if (match.round > 0) {
+            const std::wstring round = L"Ronda " + std::to_wstring(match.round);
+            summary.stage = round +
+                (summary.stage.empty() ? L"" : L"  ·  " + summary.stage);
+        }
 
         summary.competition = division + L" | " +
             footballito_final_dashboard::asWide(match.competition) +
@@ -6153,7 +6384,45 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
                 0, L"STATIC",
                 L"Historial de encuentros - selecciona un partido",
                 WS_CHILD | WS_VISIBLE,
-                20, 15, 810, 24,
+                20, 15, 250, 24,
+                hwnd, nullptr, instance, nullptr
+            );
+
+            CreateWindowExW(
+                0, L"STATIC", L"Buscar:",
+                WS_CHILD | WS_VISIBLE,
+                280, 15, 55, 22,
+                hwnd, nullptr, instance, nullptr
+            );
+
+            picker->search = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"EDIT", L"",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                340, 11, 220, 24,
+                hwnd, reinterpret_cast<HMENU>(45116),
+                instance, nullptr
+            );
+
+            CreateWindowExW(
+                0, L"STATIC", L"Filtrar:",
+                WS_CHILD | WS_VISIBLE,
+                590, 15, 70, 22,
+                hwnd, nullptr, instance, nullptr
+            );
+
+            picker->filter = CreateWindowExW(
+                0, L"COMBOBOX", L"",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP |
+                    CBS_DROPDOWNLIST | WS_VSCROLL,
+                660, 11, 180, 180,
+                hwnd, reinterpret_cast<HMENU>(45115),
+                instance, nullptr
+            );
+
+            picker->count = CreateWindowExW(
+                0, L"STATIC", L"Mostrando 0 partidos",
+                WS_CHILD | WS_VISIBLE,
+                20, 46, 300, 20,
                 hwnd, nullptr, instance, nullptr
             );
 
@@ -6161,7 +6430,7 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
                 WS_EX_CLIENTEDGE, L"LISTBOX", L"",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL |
                     LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
-                20, 46, 810, 340,
+                20, 70, 810, 316,
                 hwnd, reinterpret_cast<HMENU>(45111),
                 instance, nullptr
             );
@@ -6169,15 +6438,23 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
             picker->open = CreateWindowExW(
                 0, L"BUTTON", L"VER INFORME DEL PARTIDO",
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                20, 404, 270, 34,
+                20, 404, 260, 34,
                 hwnd, reinterpret_cast<HMENU>(45112),
+                instance, nullptr
+            );
+
+            picker->exportButton = CreateWindowExW(
+                0, L"BUTTON", L"EXPORTAR TXT",
+                WS_CHILD | WS_VISIBLE,
+                290, 404, 200, 34,
+                hwnd, reinterpret_cast<HMENU>(45117),
                 instance, nullptr
             );
 
             picker->close = CreateWindowExW(
                 0, L"BUTTON", L"VOLVER AL CLUB",
                 WS_CHILD | WS_VISIBLE,
-                310, 404, 190, 34,
+                500, 404, 160, 34,
                 hwnd, reinterpret_cast<HMENU>(45113),
                 instance, nullptr
             );
@@ -6185,13 +6462,14 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
             HWND worldButton = CreateWindowExW(
                 0, L"BUTTON", L"HISTORIAL GLOBAL",
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                525, 404, 280, 34,
+                670, 404, 170, 34,
                 hwnd, reinterpret_cast<HMENU>(45114),
                 instance, nullptr
             );
 
             if (!picker->list || !picker->open ||
-                !picker->close || !worldButton) {
+                !picker->exportButton || !picker->close || !worldButton || !picker->filter ||
+                !picker->search || !picker->count) {
                 return -1;
             }
 
@@ -6202,57 +6480,26 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
                          reinterpret_cast<WPARAM>(font), TRUE);
             SendMessageW(picker->open, WM_SETFONT,
                          reinterpret_cast<WPARAM>(font), TRUE);
+            SendMessageW(picker->exportButton, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(font), TRUE);
             SendMessageW(picker->close, WM_SETFONT,
                          reinterpret_cast<WPARAM>(font), TRUE);
 
-            const auto& archive = picker->career->matchArchive;
-
-            for (size_t n = archive.size(); n > 0; --n) {
-                const size_t i = n - 1;
-                const MatchArchiveEntry& item = archive[i];
-
-                std::wstring label =
-                    footballitoArchiveDate1414(item, *picker->career);
-
-                label += L"  |  ";
-                label += footballito_final_dashboard::asWide(
-                    item.report.competitionLabel);
-                label += L"  |  ";
-
-                label += footballitoArchiveClub1414(item, *picker->career);
-
-                label += L"  ";
-                label += std::to_wstring(item.report.myGoals);
-                label += L" - ";
-                label += std::to_wstring(item.report.oppGoals);
-                label += L"  ";
-                label += footballito_final_dashboard::asWide(
-                    item.report.opponentName);
-
-                label += L"  |  ";
-                label += footballitoArchiveStadium1415(
-                    item, *picker->career);
-
-                label += L" (";
-                label += footballito_final_dashboard::asWide(
-                    item.report.venueLabel);
-                label += L")";
-
-                const LRESULT row = SendMessageW(
-                    picker->list, LB_ADDSTRING, 0,
-                    reinterpret_cast<LPARAM>(label.c_str()));
-
-                if (row >= 0) {
-                    SendMessageW(
-                        picker->list, LB_SETITEMDATA,
-                        static_cast<WPARAM>(row),
-                        static_cast<LPARAM>(i));
-                }
+            SendMessageW(picker->filter, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(font), TRUE);
+            SendMessageW(picker->search, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(font), TRUE);
+            SendMessageW(picker->count, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(font), TRUE);
+            const std::array<const wchar_t*, 4> filterLabels = {
+                L"Todos", L"Victorias", L"Empates", L"Derrotas"
+            };
+            for (const wchar_t* label : filterLabels) {
+                SendMessageW(picker->filter, CB_ADDSTRING, 0,
+                             reinterpret_cast<LPARAM>(label));
             }
-
-            if (!archive.empty()) {
-                SendMessageW(picker->list, LB_SETCURSEL, 0, 0);
-            }
+            SendMessageW(picker->filter, CB_SETCURSEL, 0, 0);
+            footballitoPopulateArchiveList1416(*picker);
 
             return 0;
         }
@@ -6263,25 +6510,48 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
             const int width = static_cast<int>(LOWORD(lp));
             const int height = static_cast<int>(HIWORD(lp));
 
-            MoveWindow(picker->list, 20, 46,
+            MoveWindow(picker->list, 20, 70,
                        (width > 40 ? width - 40 : 1),
-                       (height > 138 ? height - 138 : 1), TRUE);
+                       (height > 162 ? height - 162 : 1), TRUE);
+
+            if (picker->count) {
+                MoveWindow(picker->count, 20, 46,
+                           std::max(180, width - 40), 20, TRUE);
+            }
+
+            if (picker->filter) {
+                MoveWindow(picker->filter,
+                           std::max(660, width - 220), 11,
+                           180, 180, TRUE);
+            }
+            if (picker->search) {
+                MoveWindow(picker->search, 340, 11,
+                           std::max(120, std::min(220, width - 620)),
+                           24, TRUE);
+            }
 
             MoveWindow(picker->open, 20, height - 66,
-                       270, 34, TRUE);
-            MoveWindow(picker->close, 310, height - 66,
-                       190, 34, TRUE);
+                       260, 34, TRUE);
+            MoveWindow(picker->exportButton, 290, height - 66,
+                       200, 34, TRUE);
+            MoveWindow(picker->close, 500, height - 66,
+                       160, 34, TRUE);
 
             HWND worldButton = GetDlgItem(hwnd, 45114);
             if (worldButton) {
-                MoveWindow(worldButton, 525, height - 66,
-                           280, 34, TRUE);
+                MoveWindow(worldButton, 670, height - 66,
+                           170, 34, TRUE);
             }
             return 0;
         }
 
         case WM_COMMAND:
             if (!picker) return 0;
+
+            if (LOWORD(wp) == 45117 && HIWORD(wp) == BN_CLICKED) {
+                footballitoExportArchivedMatch1417(hwnd, *picker);
+                return 0;
+            }
 
             if (LOWORD(wp) == 45114 &&
                 HIWORD(wp) == BN_CLICKED) {
@@ -6290,6 +6560,24 @@ static LRESULT CALLBACK footballitoArchiveProc1411(
                         hwnd, *picker->career
                     );
                 }
+                return 0;
+            }
+
+            if (LOWORD(wp) == 45115 &&
+                HIWORD(wp) == CBN_SELCHANGE) {
+                picker->filterMode = static_cast<int>(SendMessageW(
+                    picker->filter, CB_GETCURSEL, 0, 0));
+                footballitoPopulateArchiveList1416(*picker);
+                return 0;
+            }
+
+            if (LOWORD(wp) == 45116 &&
+                HIWORD(wp) == EN_CHANGE) {
+                wchar_t buffer[256]{};
+                GetWindowTextW(picker->search, buffer,
+                               static_cast<int>(sizeof(buffer) / sizeof(buffer[0])));
+                picker->searchQuery = wideToUtf8(buffer);
+                footballitoPopulateArchiveList1416(*picker);
                 return 0;
             }
 
