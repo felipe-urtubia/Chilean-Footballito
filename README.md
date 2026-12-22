@@ -804,6 +804,8 @@ Resultado: sin fallas
 
 La release para Windows contiene únicamente lo necesario para jugar.
 
+Archivo distribuible: `Chilean-Footballito-v0.1.2.3-alpha.zip`
+
 Estructura:
 
 ```text

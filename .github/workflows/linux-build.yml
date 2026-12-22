@@ -23,6 +23,9 @@ jobs:
           "${RUNNER_TEMP}/footballito-venv/bin/python" -m pip install --upgrade pip
           "${RUNNER_TEMP}/footballito-venv/bin/python" -m pip install -r requirements.txt
 
+      - name: Check release metadata
+        run: python3 tools/check_release_metadata.py
+
       - name: Build, test and validate
         run: bash tools/build-linux.sh
 
