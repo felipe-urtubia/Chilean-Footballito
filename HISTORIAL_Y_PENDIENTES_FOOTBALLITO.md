@@ -2,6 +2,13 @@
 
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
+## 22/12/2026 - Version centralizada para futuras releases
+
+- [x] Se creo `include/app_version.h` como fuente unica de la version visible del juego.
+- [x] La insignia de version de la interfaz usa ahora `footballito::kVersionWide` en lugar de un texto hardcodeado.
+- [x] `build.bat --verify` paso: CTest 1/1, 88 equipos, 2.151 jugadores, 0 errores y 0 advertencias.
+- [ ] Pendiente: incluir esta mejora de mantenimiento en la proxima release de codigo.
+
 ## 21/12/2026 - Version visible dentro del juego
 
 - [x] Se corrigio la insignia de version de la pantalla principal: `v0.1.2.2-alpha` -> `v0.1.2.3-alpha`.
