@@ -2,6 +2,14 @@
 
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
+## 21/12/2026 - Release v0.1.2.3-alpha publicada
+
+- [x] Paquete limpio generado: `FootballManager-v0.1.2.3-alpha.zip`.
+- [x] El paquete incluye `FootballManager.exe`, `assets`, `data`, `saves` vacio y `LEEME.txt`; no incluye CLI, tests ni partidas personales.
+- [x] Tag anotado `v0.1.2.3-alpha` creado y publicado en GitHub.
+- [x] GitHub Release publicada como prerelease: https://github.com/felipe-urtubia/Chilean-Footballito/releases/tag/v0.1.2.3-alpha.
+- [x] Asset remoto verificado: 13.468.355 bytes; SHA-256 `C0BA584F0801D6749E34D8EEAC3576E2B4294EF1BC6528123BE37EBDFEEBC512` coincide con el ZIP local.
+
 ## 21/12/2026 - Verificacion tecnica previa al release
 
 - [x] `build.bat --verify`: compilacion Release, CTest 1/1 y validacion de 88 equipos y 2.151 jugadores, sin errores ni advertencias.
