@@ -6,6 +6,7 @@
 
 - [x] Se agrego `tools/check_release_metadata.py` para comprobar version, enlace, nombre del ZIP, CHANGELOG y `LEEME.txt`.
 - [x] El workflow Linux ejecuta la comprobacion antes de compilar y validar.
+- [x] `build.bat --verify` ejecuta la misma comprobacion en Windows cuando Python esta disponible.
 - [x] La comprobacion local pasa para `v0.1.2.3-alpha`.
 - [x] `build.bat --verify` mantiene CTest 1/1 y validacion sin errores ni advertencias.
 

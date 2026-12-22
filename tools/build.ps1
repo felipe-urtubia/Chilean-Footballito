@@ -123,6 +123,17 @@ function Install-BuildOutputs {
     }
 }
 
+function Invoke-ReleaseMetadataCheck {
+    $python = Get-Command python.exe -ErrorAction SilentlyContinue
+    if (!$python) {
+        Write-Warning 'No se encontro Python; se omite la comprobacion de metadatos de release.'
+        return
+    }
+    Write-Host 'Comprobando metadatos de release...'
+    & $python.Source (Join-Path $root 'tools\check_release_metadata.py')
+    Assert-BuildExit $LASTEXITCODE 'Fallaron los metadatos de release'
+}
+
 try {
     Write-Host '=== Chilean Footballito ==='
     $mode = ''
@@ -198,6 +209,9 @@ try {
         Write-Host 'Validando el proyecto...'
         & "$bin\$cli.exe" --validate
         Assert-BuildExit $LASTEXITCODE 'Fallo la validacion'
+    }
+    if (!$skipRun -and $mode -eq '--verify') {
+        Invoke-ReleaseMetadataCheck
     }
     Install-BuildOutputs
     if ($skipRun) {
