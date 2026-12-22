@@ -4,7 +4,7 @@
 
 ### Simulador de gestión futbolística desarrollado en C++17
 
-**Versión objetivo: `v0.1.2.3-alpha` (candidato de release)**
+**Versión publicada: `v0.1.2.3-alpha` (prerelease)**
 
 Motor de simulación propio • Arquitectura modular • IA táctica • Match Center interactivo • Modo Carrera
 
@@ -37,11 +37,11 @@ La arquitectura continúa evolucionando para separar responsabilidades entre mot
 
 # 📦 Estado de release
 
-La rama `main` contiene el candidato de release que se está preparando para publicar:
+La rama `main` contiene la versión publicada como prerelease:
 
 ## `v0.1.2.3-alpha`
 
-La etiqueta y la página de GitHub Release se crearán después de confirmar este commit en GitHub.
+GitHub Release: https://github.com/felipe-urtubia/Chilean-Footballito/releases/tag/v0.1.2.3-alpha
 
 ### Cambios principales del candidato
 
