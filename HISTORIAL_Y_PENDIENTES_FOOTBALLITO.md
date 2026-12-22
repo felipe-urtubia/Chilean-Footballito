@@ -2,6 +2,13 @@
 
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
+## 21/12/2026 - Verificacion tecnica previa al release
+
+- [x] `build.bat --verify`: compilacion Release, CTest 1/1 y validacion de 88 equipos y 2.151 jugadores, sin errores ni advertencias.
+- [x] Pruebas del importador: 18 pruebas Python aprobadas en un entorno virtual con `requirements.txt`.
+- [x] Se declaran `requests` y `beautifulsoup4` en `requirements.txt` y el workflow Linux instala esas dependencias antes de probar el importador.
+- [x] `git diff --check` sin errores y sin cambios temporales pendientes en el arbol de trabajo.
+
 ## 21/12/2026 - Correccion de version del release
 
 - [x] Se corrigio la version objetivo de `v0.2.0-alpha` a `v0.1.2.3-alpha` en README, CHANGELOG, roadmap, arquitectura e informes.

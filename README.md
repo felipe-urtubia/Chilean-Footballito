@@ -619,6 +619,8 @@ El bridge interactivo permite enviar decisiones desde la GUI al partido en curso
 
 El lanzador `actualizar_planteles.bat` busca una instalación de Python con `requests` y `beautifulsoup4`. Para usar Python directamente, instala las dependencias con `python -m pip install requests beautifulsoup4` y ejecuta `python scrape_transfermarkt.py` con las mismas opciones.
 
+Las dependencias quedan declaradas en `requirements.txt`; puedes instalarlas con `python -m pip install -r requirements.txt`.
+
 | Comando en PowerShell | Resultado |
 | --- | --- |
 | `.\actualizar_planteles.bat --check-local` | Revisa los clubes activos según los archivos `teams.txt` y las reglas del juego, sin descargar. |

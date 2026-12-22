@@ -17,5 +17,16 @@ jobs:
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y cmake g++
 
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/footballito-venv"
+          "${RUNNER_TEMP}/footballito-venv/bin/python" -m pip install --upgrade pip
+          "${RUNNER_TEMP}/footballito-venv/bin/python" -m pip install -r requirements.txt
+
       - name: Build, test and validate
         run: bash tools/build-linux.sh
+
+      - name: Test roster importer
+        run: |
+          "${RUNNER_TEMP}/footballito-venv/bin/python" -B -m unittest discover \
+            -s tests -p 'test_scrape_transfermarkt.py' -v
