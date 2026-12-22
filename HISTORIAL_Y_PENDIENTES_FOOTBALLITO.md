@@ -2,6 +2,12 @@
 
 [Ir al resumen y los pendientes del 20/12/2026](#estado-del-proyecto-20261220)
 
+## 22/12/2026 - Paquetizacion reproducible
+
+- [x] Se agrego `tools/create_release_package.ps1` para generar el ZIP limpio desde la version central.
+- [x] El script excluye partidas personales, CLI, tests y artefactos de compilacion.
+- [x] El nombre generado sigue el formato `Chilean-Footballito-vX.Y.Z-alpha.zip`.
+
 ## 22/12/2026 - Comprobacion automatica de metadatos de release
 
 - [x] Se agrego `tools/check_release_metadata.py` para comprobar version, enlace, nombre del ZIP, CHANGELOG y `LEEME.txt`.

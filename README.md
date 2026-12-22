@@ -806,6 +806,12 @@ La release para Windows contiene únicamente lo necesario para jugar.
 
 Archivo distribuible: `Chilean-Footballito-v0.1.2.3-alpha.zip`
 
+Para generar un paquete limpio con la versión central y sin partidas personales:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\create_release_package.ps1
+```
+
 Estructura:
 
 ```text
